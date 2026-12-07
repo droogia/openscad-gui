@@ -259,3 +259,149 @@ export function faceSnapDelta(A, B, { center = false, tolDeg = 3 } = {}) {
   if (center) delta = add(delta, sub(v, scale(B.normal, along)));
   return { delta: delta.map((x) => (Math.abs(x) < 1e-9 ? 0 : x)), contact: c < 0 };
 }
+
+// ---------------------------------------------------------------- 2D shapes, extrusions, STL
+
+/** Signed area of a 2D polygon (positive: counter-clockwise). */
+export function polygonArea(pts) {
+  let a = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % pts.length];
+    a += x1 * y2 - x2 * y1;
+  }
+  return a / 2;
+}
+
+/** Ear-clipping triangulation of a simple polygon: triangles as index triples (CCW). */
+export function triangulate(pts) {
+  const n = pts.length;
+  if (n < 3) return [];
+  let idx = [...Array(n).keys()];
+  if (polygonArea(pts) < 0) idx.reverse();
+  const out = [];
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const inside = (p, a, b, c) => cross(a, b, p) >= -1e-12 && cross(b, c, p) >= -1e-12 && cross(c, a, p) >= -1e-12;
+  let guard = 0;
+  while (idx.length > 3 && guard++ < 10000) {
+    let cut = false;
+    for (let i = 0; i < idx.length; i++) {
+      const ia = idx[(i + idx.length - 1) % idx.length], ib = idx[i], ic = idx[(i + 1) % idx.length];
+      const a = pts[ia], b = pts[ib], c = pts[ic];
+      if (cross(a, b, c) <= 1e-12) continue; // reflex or flat corner
+      let ear = true;
+      for (const j of idx) {
+        if (j === ia || j === ib || j === ic) continue;
+        if (inside(pts[j], a, b, c)) { ear = false; break; }
+      }
+      if (!ear) continue;
+      out.push([ia, ib, ic]);
+      idx.splice(i, 1);
+      cut = true;
+      break;
+    }
+    if (!cut) break; // not a simple polygon: give up on the rest
+  }
+  if (idx.length === 3) out.push(idx);
+  return out;
+}
+
+/** linear_extrude(height, center) polygon(pts). */
+export function extrudeMesh(pts, h, center) {
+  const z0 = center ? -h / 2 : 0, z1 = z0 + h;
+  const b = meshBuilder();
+  const ccw = polygonArea(pts) >= 0 ? pts : [...pts].reverse();
+  const bot = ccw.map(([x, y]) => b.add([x, y, z0]));
+  const top = ccw.map(([x, y]) => b.add([x, y, z1]));
+  for (const [i, j, k] of triangulate(ccw)) { b.tri(top[i], top[j], top[k]); b.tri(bot[k], bot[j], bot[i]); }
+  for (let i = 0; i < ccw.length; i++) {
+    const j = (i + 1) % ccw.length;
+    b.tri(bot[i], bot[j], top[j]);
+    b.tri(bot[i], top[j], top[i]);
+  }
+  return { positions: b.positions, indices: b.indices };
+}
+
+/**
+ * rotate_extrude(angle) of a profile in the XY plane (x = distance from the axis), as
+ * OpenSCAD does it: a full turn starts at 180°, a partial one at 0°; the number of steps
+ * follows the largest x.
+ */
+export function revolveMesh(pts, angle = 360, fn = 0) {
+  const maxX = Math.max(...pts.map((q) => q[0]));
+  const full = Math.abs(angle) >= 360;
+  // OpenSCAD 2021 truncates the step count of a partial turn
+  const steps = full ? fragments(maxX, fn) : Math.max(Math.floor((fragments(maxX, fn) * Math.abs(angle)) / 360 + 1e-9), 1);
+  const start = full ? 180 : 0;
+  const ccw = polygonArea(pts) >= 0 ? pts : [...pts].reverse();
+  const b = meshBuilder();
+  const rings = [];
+  const count = full ? steps : steps + 1;
+  for (let s = 0; s < count; s++) {
+    const { c, s: sn } = cosSin(start + (s * (full ? 360 : angle)) / steps);
+    rings.push(ccw.map(([x, y]) => b.add([x * c, x * sn, y])));
+  }
+  const m = ccw.length;
+  for (let s = 0; s < (full ? steps : steps); s++) {
+    const r0 = rings[s], r1 = rings[(s + 1) % rings.length];
+    for (let i = 0; i < m; i++) {
+      const j = (i + 1) % m;
+      b.tri(r0[i], r1[i], r1[j]);
+      b.tri(r0[i], r1[j], r0[j]);
+    }
+  }
+  if (!full) {
+    const tris = triangulate(ccw);
+    const first = rings[0], last = rings[rings.length - 1];
+    for (const [i, j, k] of tris) { b.tri(first[i], first[j], first[k]); b.tri(last[k], last[j], last[i]); }
+  }
+  return { positions: b.positions, indices: b.indices };
+}
+
+/** A circle as OpenSCAD makes it: n points starting at angle 0. */
+export function circlePoints(r, fn = 0, cx = 0, cy = 0) {
+  const n = fragments(r, fn);
+  return [...Array(n).keys()].map((i) => { const { c, s } = cosSin((360 * i) / n); return [cx + r * c, cy + r * s]; });
+}
+
+/** rotate_extrude() translate([R, 0]) circle(r). */
+export function torusMesh(R, r, fn = 0) {
+  return revolveMesh(circlePoints(r, fn, R, 0), 360, fn);
+}
+
+/** STL (ASCII or binary) bytes → mesh. */
+export function parseSTL(bytes) {
+  const head = new TextDecoder().decode(bytes.subarray(0, Math.min(bytes.length, 512)));
+  const isAscii = /^\s*solid/.test(head) && /facet|endsolid/.test(new TextDecoder().decode(bytes.subarray(0, Math.min(bytes.length, 4096))));
+  const positions = [], indices = [];
+  if (isAscii) {
+    const text = new TextDecoder().decode(bytes);
+    for (const m of text.matchAll(/vertex\s+(\S+)\s+(\S+)\s+(\S+)/g)) {
+      positions.push(+m[1], +m[2], +m[3]);
+      indices.push(indices.length);
+    }
+  } else {
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const n = dv.getUint32(80, true);
+    if (84 + n * 50 > bytes.length) throw new Error('not a valid STL file');
+    for (let t = 0; t < n; t++) {
+      const o = 84 + t * 50 + 12;
+      for (let v = 0; v < 3; v++) {
+        positions.push(dv.getFloat32(o + v * 12, true), dv.getFloat32(o + v * 12 + 4, true), dv.getFloat32(o + v * 12 + 8, true));
+        indices.push(indices.length);
+      }
+    }
+  }
+  if (!indices.length) throw new Error('the STL file has no triangles');
+  return { positions, indices };
+}
+
+/** Rough box for text (the viewport has no fonts): about 0.6 × size per character. */
+export function textBox(text, size, h, halign, valign, center) {
+  const w = Math.max(1, text.length) * size * 0.6, hh = size;
+  const x0 = halign === 'center' ? -w / 2 : halign === 'right' ? -w : 0;
+  const y0 = valign === 'center' ? -hh / 2 : valign === 'top' ? -hh : valign === 'bottom' ? 0 : 0;
+  const m = cubeMesh([w, hh, h], false);
+  const z0 = center ? -h / 2 : 0;
+  for (let i = 0; i < m.positions.length; i += 3) { m.positions[i] += x0; m.positions[i + 1] += y0; m.positions[i + 2] += z0; }
+  return m;
+}

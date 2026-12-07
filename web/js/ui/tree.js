@@ -2,7 +2,7 @@
 
 import { h } from './dom.js';
 
-const ICON = { cube: '▣', cylinder: '⌭', sphere: '◯', group: '⊞', union: '∪', difference: '∖', intersection: '∩', for: '∀' };
+const ICON = { cube: '▣', cylinder: '⌭', sphere: '◯', torus: '◎', prism: '⬠', revolve: '⏚', text: 'T', import: '⇩', group: '⊞', union: '∪', difference: '∖', intersection: '∩', for: '∀' };
 const collapsed = new Set();
 let dragIds = null;
 

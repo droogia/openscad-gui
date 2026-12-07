@@ -56,10 +56,18 @@ input[type=checkbox] { accent-color: var(--acid); width: 1.05em; height: 1.05em;
 
 /* ---------------------------------------------------------------- layout */
 #main {
-  flex: 1; min-height: 0; display: grid; gap: 6px; padding: 6px;
-  grid-template-columns: minmax(400px, 24%) 1fr minmax(480px, 30%);
+  flex: 1; min-height: 0; display: grid; gap: 0; padding: 6px;
+  grid-template-columns: var(--col-left, minmax(400px, 24%)) 7px 1fr 7px var(--col-right, minmax(480px, 30%));
 }
-.column { display: flex; flex-direction: column; gap: 6px; min-height: 0; min-width: 0; }
+.column { display: flex; flex-direction: column; gap: 0; min-height: 0; min-width: 0; }
+.gutter { position: relative; z-index: 3; }
+.gutter.v { cursor: col-resize; }
+.gutter.h { cursor: row-resize; height: 7px; flex: none; }
+.gutter::after { content: ''; position: absolute; border-radius: 2px; background: transparent; transition: background .15s; }
+.gutter.v::after { left: 2px; right: 2px; top: 30%; bottom: 30%; }
+.gutter.h::after { top: 2px; bottom: 2px; left: 30%; right: 30%; }
+.gutter:hover::after, .gutter.dragging::after { background: var(--acid-dim); }
+body.resizing, body.resizing * { user-select: none !important; }
 .panel {
   background: var(--panel); border: 1px solid var(--line); border-radius: 5px;
   display: flex; flex-direction: column; min-height: 0;
@@ -253,3 +261,14 @@ textarea.manual {
 .viewcube { position: absolute; right: 8px; top: 8px; cursor: pointer; z-index: 2; }
 #facesnap-btn.on { background: #17301a; }
 .row .tag.loop { color: var(--cyan); border-color: #24586b; font-family: var(--mono); }
+
+.menu-wrap { position: relative; }
+.menu { position: absolute; left: 0; top: calc(100% + 4px); z-index: 20; display: flex; flex-direction: column; gap: 3px;
+  background: var(--panel); border: 1px solid var(--acid-dim); border-radius: 5px; padding: 5px; box-shadow: 0 4px 16px rgba(0,0,0,.5); }
+.menu[hidden] { display: none; }
+.menu button { text-align: left; }
+.points { display: grid; grid-template-columns: 1.8em 1fr 1fr auto auto; gap: 4px; align-items: center; margin: 4px 0; }
+.points > span { color: var(--dim); font-family: var(--mono); font-size: .85em; text-align: right; }
+.points input { font-family: var(--mono); min-width: 0; }
+.points button { padding: 0 6px; }
+.points .hd { color: var(--dim); font-size: .85em; text-align: left; }

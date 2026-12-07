@@ -11,6 +11,7 @@ const STYLE = {
   solid: { color: 0xb7c3c8, opacity: 1, edge: 0x27302c },
   subtract: { color: 0xff4040, opacity: 0.28, edge: 0xff6060 },
   intersect: { color: 0x3ec8ff, opacity: 0.35, edge: 0x5fd4ff },
+  placeholder: { color: 0x8a8a8a, opacity: 0.35, edge: 0xb0b0b0 },
 };
 const SELECTED_EDGE = 0x39ff14;
 
@@ -135,7 +136,7 @@ export class Viewport {
     for (const info of evaluated.instances) {
       if (!info.mesh || !info.visible) continue;
       const id = info.node.id;
-      const style = STYLE[info.role] || STYLE.solid;
+      const style = info.placeholder ? STYLE.placeholder : STYLE[info.role] || STYLE.solid;
       const sel = selected.has(id);
       const geom = new THREE.BufferGeometry();
       geom.setAttribute('position', new THREE.Float32BufferAttribute(info.mesh.positions, 3));
@@ -161,6 +162,7 @@ export class Viewport {
       holder.matrixAutoUpdate = false;
       holder.matrix.fromArray(info.world);
       holder.add(mesh, edges);
+      if (info.node.type === 'text') holder.add(textLabel(info));
       holder.userData.world = info.world;
       holder.userData.mesh = info.mesh;
       holder.userData.id = id;
@@ -205,7 +207,7 @@ export class Viewport {
     const id = (this.anim = (this.anim || 0) + 1);
     const step = (now) => {
       if (id !== this.anim) return; // a newer view request took over
-      const t = Math.min(1, (now - t0) / ms);
+      const t = ms > 0 ? Math.min(1, (now - t0) / ms) : 1;
       const e = t * t * (3 - 2 * t);
       const q = new THREE.Quaternion().slerp(turn, e);
       const dir = t < 1 ? from.clone().applyQuaternion(q) : v;
@@ -588,7 +590,7 @@ export class Viewport {
     }
     const first = st.first;
     this.stopFaceSnap();
-    this.onFaceSnap(first.face, f.face);
+    this.onFaceSnap(first, f);
   }
 
   showReadout(text) {
@@ -608,6 +610,26 @@ export class Viewport {
       width: this.el.clientWidth, height: this.el.clientHeight,
     };
   }
+}
+
+/** The text written on the top of a text object's box (the viewport has no fonts). */
+function textLabel(info) {
+  const b = G.meshBounds(info.mesh);
+  const w = b.max[0] - b.min[0], hgt = b.max[1] - b.min[1];
+  const c = document.createElement('canvas');
+  c.width = Math.min(2048, Math.max(64, Math.round(256 * (w / hgt))));
+  c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#e8eef0';
+  g.font = '200px "Liberation Sans", Arial, sans-serif';
+  g.textBaseline = 'middle';
+  g.textAlign = 'center';
+  g.fillText(info.node.text, c.width / 2, c.height / 2 + 10, c.width * 0.98);
+  const tex = new THREE.CanvasTexture(c);
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, hgt), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, color: 0x30383c }));
+  plane.position.set((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, b.max[2] + 0.02);
+  plane.raycast = () => {}; // not pickable: clicks and face snapping go to the box
+  return plane;
 }
 
 /**

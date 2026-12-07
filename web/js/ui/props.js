@@ -79,6 +79,55 @@ export function renderProps(el, app) {
     box.append(fnRow(app, n));
   }
 
+  if (n.type === 'torus') {
+    box.append(h('h4', { text: 'Torus' }));
+    box.append(exprRow(app, n, 'Ring R', 'r', () => n.r, (e) => { n.r = e; }, { arrows: 'size', title: 'Radius of the ring (centre of the tube)' }));
+    box.append(exprRow(app, n, 'Tube r', 'r2', () => n.r2, (e) => { n.r2 = e; }, { arrows: 'size', title: 'Radius of the tube' }));
+    box.append(fnRow(app, n));
+  }
+  if (n.type === 'prism') {
+    box.append(h('h4', { text: 'Prism' }, ));
+    box.append(exprRow(app, n, 'Height', 'h', () => n.h, (e) => { n.h = e; }, { arrows: 'size' }));
+    box.append(flags([check('Centered', n.center, (v) => app.commit('Center', () => { n.center = v; }))]));
+    pointsSection(box, app, n, 'Polygon', 'Corners in the XY plane, in order around the outline.');
+  }
+  if (n.type === 'revolve') {
+    box.append(h('h4', { text: 'Revolved profile' }));
+    box.append(exprRow(app, n, 'Angle', 'angle', () => n.angle, (e) => { n.angle = e; }, { title: 'How far the profile turns around Z (360 = a full turn)' }));
+    box.append(fnRow(app, n));
+    pointsSection(box, app, n, 'Profile', 'x = distance from the Z axis (0 or more), y = height. The outline is turned around Z.');
+  }
+  if (n.type === 'text') {
+    box.append(h('h4', {}, 'Text ', h('small', { text: '— the viewport shows a box of about the right size; Render shows the real letters' })));
+    const t = h('input', { type: 'text', value: n.text });
+    t.addEventListener('change', () => { if (t.value !== n.text) app.commit('Text', () => { n.text = t.value; }); });
+    box.append(row('Text', t));
+    box.append(exprRow(app, n, 'Size', 'size', () => n.size, (e) => { n.size = e; }, { arrows: 'size', title: 'Letter size (about the height of capitals)' }));
+    box.append(exprRow(app, n, 'Height', 'h', () => n.h, (e) => { n.h = e; }, { arrows: 'size', title: 'Extrusion height' }));
+    const font = h('input', { type: 'text', value: n.font, list: 'font-names', title: 'Font name as OpenSCAD knows it; add :style=Bold for bold' });
+    font.addEventListener('change', () => { if (font.value !== n.font) app.commit('Font', () => { n.font = font.value.trim(); }); });
+    box.append(row('Font', font));
+    const sel = (value, opts, set) => {
+      const x = h('select', {}, opts.map((o) => h('option', { value: o, selected: o === value ? 'selected' : null }, o)));
+      x.addEventListener('change', () => app.commit('Text alignment', () => set(x.value)));
+      return x;
+    };
+    box.append(row('Align H', sel(n.halign, ['left', 'center', 'right'], (v) => { n.halign = v; })));
+    box.append(row('Align V', sel(n.valign, ['baseline', 'bottom', 'center', 'top'], (v) => { n.valign = v; })));
+    box.append(flags([check('Centered', n.center, (v) => app.commit('Center', () => { n.center = v; }))]));
+  }
+  if (n.type === 'import') {
+    box.append(h('h4', {}, 'Imported STL ', h('small', { text: '— path relative to the .scad file, or absolute' })));
+    const f = h('input', { type: 'text', value: n.file, placeholder: 'part.stl' });
+    f.addEventListener('change', () => { const v = f.value.trim(); if (v !== n.file) app.commit('Import file', () => { n.file = v; }); });
+    box.append(row('File', f));
+    box.append(h('div', { class: 'prop flags' }, h('label'), h('span', {},
+      h('button', { onclick: () => app.chooseImport(n) }, 'Browse…'),
+      h('button', { onclick: () => app.reloadImport(n), title: 'Read the file again' }, 'Reload'))));
+    const info = app.scene.nodes.get(n.id);
+    if (info && info.placeholder) box.append(h('div', { class: 'note', text: 'Not loaded: a 10 mm placeholder cube is shown.' }));
+    else if (info && info.mesh) box.append(h('div', { class: 'readout', text: `${info.mesh.indices.length / 3} triangles` }));
+  }
   if (n.type === 'for') loopSection(box, app, n);
 
   // ---- placement
@@ -167,7 +216,9 @@ function exprRow(app, n, label, key, get, set, opts = {}) {
       input.value = cur ? print(cur) : '';
       return;
     }
-    app.setExpression(`${n.name} · ${label}`, text, curValue, set, M.scopeOf(app.project, n.id, key));
+    // a plain number typed as a rotation angle is reduced modulo 360
+    const setter = opts.arrows === 'rotate' ? (e, p) => set(e.t === 'num' ? num(M.wrapAngle(e.v)) : e, p) : set;
+    app.setExpression(`${n.name} · ${label}`, text, curValue, setter, M.scopeOf(app.project, n.id, key));
   };
   input.addEventListener('change', commit);
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); if (e.key === 'Escape') { input.value = cur ? print(cur) : ''; input.blur(); } });
@@ -246,4 +297,41 @@ function loopSection(box, app, n) {
     text = `error: ${e.message}`;
   }
   box.append(h('div', { class: 'readout', text }));
+}
+
+/** Editable list of 2D points (polygon corners or a revolved profile). */
+function pointsSection(box, app, n, title, hint) {
+  box.append(h('h4', {}, `${title} `, h('small', { text: `— ${hint}` })));
+  const grid = h('div', { class: 'points' }, h('span'), h('span', { class: 'hd', text: 'X' }), h('span', { class: 'hd', text: 'Y' }), h('span'), h('span'));
+  const scope = M.scopeOf(app.project, n.id, 'pt');
+  n.points.forEach((pt, i) => {
+    const cell = (k) => {
+      const inp = h('input', { type: 'text', value: print(pt[k]), list: 'param-names' });
+      inp.addEventListener('change', () => {
+        const t = inp.value.trim();
+        if (!t || t === print(pt[k])) { inp.value = print(pt[k]); return; }
+        app.setExpression(`${n.name} · point ${i + 1}`, t, null, (e, p) => { M.find(p, n.id).node.points[i][k] = e; }, scope);
+      });
+      return inp;
+    };
+    grid.append(
+      h('span', { text: String(i + 1) }), cell(0), cell(1),
+      h('button', {
+        title: 'Insert a point after this one (half way to the next)',
+        onclick: () => {
+          // half way to the next point, with the values as they are now
+          const ev = app.evFor(n);
+          const v = (e) => { try { return ev(e); } catch { return 0; } };
+          const a = n.points[i], b = n.points[(i + 1) % n.points.length];
+          const mid = [num((v(a[0]) + v(b[0])) / 2), num((v(a[1]) + v(b[1])) / 2)];
+          app.commit('Add point', (p) => { M.find(p, n.id).node.points.splice(i + 1, 0, mid); });
+        },
+      }, '✚'),
+      h('button', {
+        title: 'Remove this point', disabled: n.points.length <= 3 ? true : null,
+        onclick: () => app.commit('Remove point', (p) => { M.find(p, n.id).node.points.splice(i, 1); }),
+      }, '✕'),
+    );
+  });
+  box.append(grid);
 }

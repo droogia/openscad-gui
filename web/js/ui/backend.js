@@ -51,6 +51,20 @@ export function download(name, text, type = 'text/plain') {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 
+/** Browser: pick one binary file; resolves { name, bytes } or null. */
+export function pickBinary(accept) {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = accept;
+    input.onchange = async () => {
+      const f = input.files[0];
+      resolve(f ? { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : null);
+    };
+    input.click();
+  });
+}
+
 /** Browser: pick files; resolves with [{ name, text }]. */
 export function pickFiles(input) {
   return new Promise((resolve) => {

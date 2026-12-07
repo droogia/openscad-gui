@@ -11,6 +11,8 @@ import { print, isNum, num } from './expr.js';
 import { dependencyOrder } from './params.js';
 
 const IND = '    ';
+const CTX = { importPath: (f) => f };
+const str = (t) => `"${String(t).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 const WRAP_AT = 90;
 
 const isZeroVec = (v) => v.every((e) => isNum(e) && e.v === 0);
@@ -40,7 +42,8 @@ const vec = (v) => `[${v.map(print).join(', ')}]`;
 /**
  * @returns {{ text: string, lineToNode: (number|null)[] }}  lineToNode[line] = node id
  */
-export function generate(p, { title = 'untitled', version = '' } = {}) {
+export function generate(p, { title = 'untitled', version = '', importPath = (f) => f } = {}) {
+  CTX.importPath = importPath;
   const lines = [];
   const owner = [null];
   const out = (s, id = null) => { lines.push(s); owner.push(id); };
@@ -170,8 +173,37 @@ function call(n, ind, lead) {
       args = [`${n.diameter ? 'd' : 'r'} = ${print(n.r)}`];
       if (n.fn) args.push(`$fn = ${print(n.fn)}`);
       break;
+    case 'torus': {
+      const ex = n.fn ? `$fn = ${print(n.fn)}` : '';
+      return [`${ind}${lead}rotate_extrude(${ex})`, `${ind}${IND}translate([${print(n.r)}, 0])`, `${ind}${IND}${IND}circle(r = ${print(n.r2)});`];
+    }
+    case 'prism':
+      return [`${ind}${lead}linear_extrude(height = ${print(n.h)}${n.center ? ', center = true' : ''})`, ...polygonLines(n.points, ind + IND)];
+    case 'revolve': {
+      const a = [];
+      if (!(isNum(n.angle) && n.angle.v === 360)) a.push(`angle = ${print(n.angle)}`);
+      if (n.fn) a.push(`$fn = ${print(n.fn)}`);
+      return [`${ind}${lead}rotate_extrude(${a.join(', ')})`, ...polygonLines(n.points, ind + IND)];
+    }
+    case 'text': {
+      const t = [str(n.text), `size = ${print(n.size)}`];
+      if (n.font) t.push(`font = ${str(n.font)}`);
+      if (n.halign !== 'left') t.push(`halign = ${str(n.halign)}`);
+      if (n.valign !== 'baseline') t.push(`valign = ${str(n.valign)}`);
+      return [`${ind}${lead}linear_extrude(height = ${print(n.h)}${n.center ? ', center = true' : ''})`, `${ind}${IND}text(${t.join(', ')});`];
+    }
+    case 'import':
+      return [`${ind}${lead}import(${str(String(CTX.importPath(n.file)).replace(/\\/g, '/'))});`];
   }
   const one = `${ind}${lead}${name}(${args.join(', ')});`;
   if (one.length <= WRAP_AT) return [one];
   return [`${ind}${lead}${name}(`, ...args.map((a, i) => `${ind}${IND}${a}${i < args.length - 1 ? ',' : ''}`), `${ind});`];
+}
+
+/** polygon([[x, y], ...]); on one line, or one point per line when long. */
+function polygonLines(points, ind) {
+  const pts = points.map(([x, y]) => `[${print(x)}, ${print(y)}]`);
+  const one = `${ind}polygon([${pts.join(', ')}]);`;
+  if (one.length <= WRAP_AT) return [one];
+  return [`${ind}polygon([`, ...pts.map((q, i) => `${ind}${IND}${q}${i < pts.length - 1 ? ',' : ''}`), `${ind}]);`];
 }

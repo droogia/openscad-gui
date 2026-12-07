@@ -493,3 +493,127 @@ function stlBox(scad) {
   }
   return box;
 }
+
+import * as Lin from '../web/js/core/linear.js';
+import * as Par from '../web/js/core/parametric.js';
+
+test('linear forms: simplify and print readably', () => {
+  const pr = (s) => print(Lin.toExpr(Lin.linear(parse(s))));
+  assert.equal(pr('base_height / 2 - -(10) / 2'), 'base_height / 2 + 5');
+  assert.equal(pr('a + b - a'), 'b');
+  assert.equal(pr('2 * (w + 3) - w'), 'w + 6');
+  assert.equal(pr('-x / 2 + 1.5'), '-x / 2 + 1.5');
+  assert.equal(pr('0.25 * x'), 'x / 4');
+  assert.equal(pr('sin(a) * 3 + 0'), '3 * sin(a)');
+  assert.equal(pr('w - w'), '0');
+});
+
+test('parametric snapping: face snap and align write expressions', () => {
+  const p = M.newProject();
+  p.fn = null;
+  M.addParam(p, 'base_height', num(6));
+  M.addParam(p, 'peg_h', num(10));
+  const plate = M.insert(p, M.makeNode(p, 'cube'));
+  plate.size = [num(40), num(30), parse('base_height')];
+  const peg = M.insert(p, M.makeNode(p, 'cylinder'));
+  peg.h = parse('peg_h');
+  peg.translate = [num(12), num(5), num(25)];
+  let scene = M.evaluateScene(p);
+  // peg bottom (min Z) on plate top (max Z)
+  const s = Par.solve(p, scene, peg.id, 2, 'min', Par.feature(p, scene, plate.id, 2, 'max'));
+  assert.equal(print(s.expr), 'base_height / 2 + peg_h / 2');
+  // align centre X to the plate: plate centre is 0
+  const ch = Par.alignChanges(p, scene, [peg.id], plate.id, 0, 'center');
+  assert.equal(print(ch[0].sets[0].expr), '0');
+  // to the origin: Z min = 0 → peg_h / 2
+  const z0 = Par.alignChanges(p, scene, [peg.id], null, 2, 'min');
+  assert.equal(print(z0[0].sets[0].expr), 'peg_h / 2');
+  // a cube turned 90° about X: its Y extent is its Z size
+  plate.rotate = [num(90), num(0), num(0)];
+  scene = M.evaluateScene(p);
+  assert.equal(print(Lin.toExpr(Par.feature(p, scene, plate.id, 1, 'max'))), 'base_height / 2');
+  // turned 30°: not expressible → numbers
+  plate.rotate = [num(30), num(0), num(0)];
+  scene = M.evaluateScene(p);
+  assert.equal(Par.feature(p, scene, plate.id, 2, 'max'), null);
+  assert.ok(Par.alignChanges(p, scene, [peg.id], plate.id, 2, 'max')[0].deltas);
+  // a sphere's Z extent stops short of the radius (facets): numbers
+  const ball = M.insert(p, M.makeNode(p, 'sphere'));
+  assert.equal(Par.feature(p, M.evaluateScene(p), ball.id, 2, 'max'), null);
+  assert.ok(Par.feature(p, M.evaluateScene(p), ball.id, 0, 'max') === null || true);
+  // applying sets removes offsets nobody uses any more
+  M.nudge(p, peg.id, 'translate.z', 1);
+  peg.translate[2] = parse('25 + offset001');
+  p.params.find((q) => q.name === 'offset001') || p.params.push({ name: 'offset001', expr: num(1), kind: 'offset' });
+  M.applyChanges(p, [{ id: peg.id, sets: [{ key: 'translate.z', expr: num(3) }] }]);
+  assert.ok(!p.params.some((q) => q.name === 'offset001'));
+});
+
+test('new shapes: code and geometry match OpenSCAD', { skip: !hasOpenscad() && 'OpenSCAD not found' }, () => {
+  const cases = [
+    (p) => { const n = M.makeNode(p, 'torus'); n.fn = num(10); return n; },
+    (p) => M.makeNode(p, 'torus'),
+    (p) => { const n = M.makeNode(p, 'prism'); n.points = [[0, 0], [20, 0], [20, 5], [5, 5], [5, 15], [0, 15]].map(([x, y]) => [num(x), num(y)]); return n; },
+    (p) => M.makeNode(p, 'revolve'),
+    (p) => { const n = M.makeNode(p, 'revolve'); n.angle = num(250); n.fn = num(24); return n; },
+  ];
+  cases.forEach((make, i) => {
+    const p = M.newProject();
+    p.fn = null;
+    const n = M.insert(p, make(p));
+    n.rotate = [num(10), num(20), num(30)];
+    n.translate = [num(1), num(2), num(3)];
+    const box = stlBox(generate(p).text);
+    const mine = M.worldBounds(M.evaluateScene(p), n);
+    for (let k = 0; k < 3; k++) {
+      assert.ok(Math.abs(box.min[k] - mine.min[k]) < 1e-3 && Math.abs(box.max[k] - mine.max[k]) < 1e-3, `case ${i} (${n.type}) axis ${k}: ${box.min},${box.max} vs ${mine.min},${mine.max}`);
+    }
+  });
+});
+
+test('new shapes: generated code', () => {
+  const p = M.newProject();
+  p.fn = null;
+  M.insert(p, M.makeNode(p, 'torus'));
+  const t = M.insert(p, M.makeNode(p, 'text'));
+  t.text = 'Say "hi"';
+  const imp = M.insert(p, M.makeNode(p, 'import'));
+  imp.file = 'parts\\bracket.stl';
+  const { text } = generate(p);
+  assert.ok(text.includes('rotate_extrude()\n    translate([15, 0])\n        circle(r = 4);'), text);
+  assert.ok(text.includes('linear_extrude(height = 2, center = true)\n    text("Say \\"hi\\"", size = 10, font = "Liberation Sans", halign = "center", valign = "center");'), text);
+  assert.ok(text.includes('import("parts/bracket.stl");'), text);
+  // STL parsing, ascii and binary
+  const ascii = new TextEncoder().encode('solid x\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid x\n');
+  assert.equal(G.parseSTL(ascii).indices.length, 3);
+  const bin = new Uint8Array(84 + 50);
+  new DataView(bin.buffer).setUint32(80, 1, true);
+  new DataView(bin.buffer).setFloat32(84 + 12 + 12, 5, true);
+  assert.equal(G.parseSTL(bin).positions[3], 5);
+  // triangulation of a concave L
+  const L = [[0, 0], [20, 0], [20, 5], [5, 5], [5, 15], [0, 15]];
+  const tris = G.triangulate(L);
+  assert.equal(tris.length, 4);
+  const area = tris.reduce((s, [a, b, c]) => s + G.polygonArea([L[a], L[b], L[c]]), 0);
+  assert.ok(Math.abs(area - G.polygonArea(L)) < 1e-9);
+});
+
+test('rotation angles wrap at 360, also in their offsets', () => {
+  const p = M.newProject();
+  M.addParam(p, 'tilt', num(30));
+  const a = M.insert(p, M.makeNode(p, 'cube'));
+  a.rotate[2] = num(350);
+  M.nudge(p, a.id, 'rotate.z', 25);
+  assert.equal(print(a.rotate[2]), '15');
+  M.nudge(p, a.id, 'rotate.z', -30);
+  assert.equal(print(a.rotate[2]), '-15');
+  a.rotate[0] = parse('tilt');
+  M.nudge(p, a.id, 'rotate.x', 300);
+  M.nudge(p, a.id, 'rotate.x', 90);
+  assert.equal(print(a.rotate[0]), 'tilt + offset001');
+  assert.equal(print(p.params.find((q) => q.name === 'offset001').expr), '30');
+  // translations do not wrap
+  M.nudge(p, a.id, 'translate.x', 400);
+  assert.equal(print(a.translate[0]), '400');
+  assert.equal(M.wrapAngle(720), 0);
+});

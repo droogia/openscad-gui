@@ -16,11 +16,12 @@ import { validateName, evaluateParams, lookupIn } from './params.js';
 import * as G from './geometry.js';
 
 export const FORMAT = 1;
-export const PRIMITIVES = ['cube', 'cylinder', 'sphere'];
+export const PRIMITIVES = ['cube', 'cylinder', 'sphere', 'torus', 'prism', 'revolve', 'text', 'import'];
 export const CONTAINERS = ['group', 'union', 'difference', 'intersection', 'for'];
 export const LOOP_LIMIT = 500; // iterations drawn per loop
 export const TYPE_LABEL = {
-  cube: 'Cube', cylinder: 'Cylinder', sphere: 'Sphere', group: 'Group',
+  cube: 'Cube', cylinder: 'Cylinder', sphere: 'Sphere', torus: 'Torus', prism: 'Prism', revolve: 'Revolved',
+  text: 'Text', import: 'Imported STL', group: 'Group',
   union: 'Union', difference: 'Difference', intersection: 'Intersection', for: 'For',
 };
 
@@ -41,6 +42,16 @@ export function makeNode(p, type) {
     case 'cube': Object.assign(n, { size: [num(10), num(10), num(10)], center: true }); break;
     case 'cylinder': Object.assign(n, { h: num(10), r: num(5), r1: num(5), r2: num(3), diameter: false, taper: false, center: true, fn: null }); break;
     case 'sphere': Object.assign(n, { r: num(5), diameter: false, fn: null }); break;
+    // rotate_extrude() translate([r, 0]) circle(r = r2)
+    case 'torus': Object.assign(n, { r: num(15), r2: num(4), fn: null }); break;
+    // linear_extrude(height = h, center) polygon(points)
+    case 'prism': Object.assign(n, { h: num(10), center: true, points: [[0, 0], [20, 0], [0, 15]].map(([x, y]) => [num(x), num(y)]) }); break;
+    // rotate_extrude(angle) polygon(points): x = distance from the Z axis, y = height
+    case 'revolve': Object.assign(n, { angle: num(360), fn: null, points: [[5, 0], [15, 0], [15, 3], [8, 3], [8, 20], [5, 20]].map(([x, y]) => [num(x), num(y)]) }); break;
+    // linear_extrude(height = h, center) text(text, size, font, halign, valign)
+    case 'text': Object.assign(n, { text: 'Text', size: num(10), h: num(2), font: 'Liberation Sans', halign: 'center', valign: 'center', center: true }); break;
+    // import(file): a path relative to the .scad file, or absolute
+    case 'import': Object.assign(n, { file: '' }); break;
     case 'for':
       // a loop: `variable` takes the values of the range [start : step : end], or of the
       // pair [-value, value]; translate/rotate are applied in every iteration (they may
@@ -96,7 +107,12 @@ export function slots(n) {
   if (n.type === 'cube') ['x', 'y', 'z'].forEach((a, i) => add(`size.${a}`, n.size, i));
   if (n.type === 'cylinder') ['h', 'r', 'r1', 'r2'].forEach((k) => add(k, n, k));
   if (n.type === 'sphere') add('r', n, 'r');
-  if ((n.type === 'cylinder' || n.type === 'sphere') && n.fn) add('fn', n, 'fn');
+  if (n.type === 'torus') ['r', 'r2'].forEach((k) => add(k, n, k));
+  if (n.type === 'prism') add('h', n, 'h');
+  if (n.type === 'revolve') add('angle', n, 'angle');
+  if (n.type === 'text') ['size', 'h'].forEach((k) => add(k, n, k));
+  if (n.points) n.points.forEach((pt, i) => { add(`pt.${i}.x`, pt, 0); add(`pt.${i}.y`, pt, 1); });
+  if (['cylinder', 'sphere', 'torus', 'revolve'].includes(n.type) && n.fn) add('fn', n, 'fn');
   if (n.type === 'for') ['start', 'end', 'step', 'value'].forEach((k) => add(k, n, k));
   return out;
 }
@@ -228,7 +244,9 @@ export function nudge(p, id, key, delta, policy = null) {
   if (!slot) throw new Error(`no value '${key}'`);
   const e = slot.get();
   if (delta === 0) return { changed: false };
-  if (isNum(e)) { slot.set(num(e.v + delta)); return { changed: true }; }
+  // angles stay within ±360 (375 → 15, −375 → −15)
+  const wrap = key.startsWith('rotate.') ? wrapAngle : (v) => v;
+  if (isNum(e)) { slot.set(num(wrap(e.v + delta))); return { changed: true }; }
 
   const tail = trailingOffset(p, e);
   if (tail) {
@@ -237,7 +255,7 @@ export function nudge(p, id, key, delta, policy = null) {
       return { ask: { offset: tail.name, clients: u.nodes.map((x) => x.node.name).concat(u.params) } };
     }
     if (u.count === 1 || policy === 'all') {
-      const v = tail.expr.v + delta;
+      const v = wrap(tail.expr.v + delta);
       if (Math.abs(v) < 1e-9 && tail.kind === 'offset' && u.count === 1) {
         slot.set(e.a); // drop "+ offsetNNN" and the parameter
         p.params = p.params.filter((q) => q !== tail);
@@ -253,8 +271,14 @@ export function nudge(p, id, key, delta, policy = null) {
   return { changed: true, offset: name };
 }
 
+/** An angle reduced modulo 360, keeping its sign: 375 → 15, −375 → −15, 360 → 0. */
+export function wrapAngle(v) {
+  const w = v % 360;
+  return Math.abs(w) < 1e-9 ? 0 : w;
+}
+
 /** Value keys that are sizes: they must stay positive (r1/r2 of a cone may be 0). */
-export const SIZE_KEYS = new Set(['size.x', 'size.y', 'size.z', 'h', 'r', 'r1', 'r2']);
+export const SIZE_KEYS = new Set(['size.x', 'size.y', 'size.z', 'h', 'r', 'r1', 'r2', 'size']);
 
 function trailingOffset(p, e) {
   if (e.t !== 'bin' || e.op !== '+' || e.b.t !== 'var') return null;
@@ -474,7 +498,7 @@ export function loopValues(n, ev) {
  * local mesh (primitives), role ('solid' | 'subtract' | 'intersect'), visibility and
  * the loop values in effect (`scope`).
  */
-export function evaluateScene(p) {
+export function evaluateScene(p, { importMesh = () => null } = {}) {
   const evaluated = evaluateParams(p.params);
   const errors = [], seen = new Set();
   const out = new Map(), instances = [];
@@ -536,6 +560,26 @@ export function evaluateScene(p) {
       } else if (n.type === 'sphere') {
         const fn = n.fn ? val(n, 'fn', n.fn) : globalFn;
         info.mesh = G.sphereMesh(Math.max(val(n, 'r', n.r, 1) * (n.diameter ? 0.5 : 1), 0), fn);
+      } else if (n.type === 'torus') {
+        const fn = n.fn ? val(n, 'fn', n.fn) : globalFn;
+        const R = val(n, 'r', n.r, 10), r2 = Math.max(val(n, 'r2', n.r2, 1), 1e-6);
+        if (r2 >= R) report(n.id, 'r2', 'the tube radius must be smaller than the ring radius');
+        info.mesh = G.torusMesh(Math.max(R, r2 * 1.001), r2, fn);
+      } else if (n.type === 'prism' || n.type === 'revolve') {
+        const pts = n.points.map((pt, i) => [val(n, `pt.${i}.x`, pt[0]), val(n, `pt.${i}.y`, pt[1])]);
+        if (pts.length < 3) report(n.id, 'points', 'a polygon needs at least 3 points');
+        else if (Math.abs(G.polygonArea(pts)) < 1e-9) report(n.id, 'points', 'the polygon has no area');
+        else if (n.type === 'prism') info.mesh = G.extrudeMesh(pts, Math.max(val(n, 'h', n.h, 1), 1e-6), n.center);
+        else if (pts.some(([x]) => x < 0)) report(n.id, 'points', 'a revolved profile must stay on one side of the axis (x ≥ 0)');
+        else info.mesh = G.revolveMesh(pts, val(n, 'angle', n.angle, 360), n.fn ? val(n, 'fn', n.fn) : globalFn);
+      } else if (n.type === 'text') {
+        info.mesh = G.textBox(n.text, Math.max(val(n, 'size', n.size, 10), 1e-6), Math.max(val(n, 'h', n.h, 1), 1e-6), n.halign, n.valign, n.center);
+        info.approximate = true;
+      } else if (n.type === 'import') {
+        const m = n.file ? importMesh(n) : null;
+        if (m && m.error) report(n.id, 'file', m.error);
+        info.mesh = m && !m.error ? m : G.cubeMesh([10, 10, 10], true);
+        info.placeholder = !(m && !m.error);
       }
       if (!out.has(n.id)) out.set(n.id, info);
       instances.push(info);
@@ -623,7 +667,7 @@ export function alignMoves(p, scene, ids, refId, axis, mode) {
 export function sharedOffsets(p, changes) {
   const probe = JSON.parse(JSON.stringify(p));
   const asks = [];
-  for (const { id, deltas } of changes) {
+  for (const { id, deltas = [] } of changes) {
     for (const { key, delta } of deltas) {
       const r = nudge(probe, id, key, delta, null);
       if (r.ask && !asks.some((a) => a.offset === r.ask.offset)) asks.push(r.ask);
@@ -632,9 +676,20 @@ export function sharedOffsets(p, changes) {
   return asks;
 }
 
-/** Apply several changes [{ id, deltas: [{ key, delta }] }] with one policy. */
+/**
+ * Apply changes [{ id, deltas: [{ key, delta }], sets: [{ key, expr }] }]: deltas follow
+ * the offset rules with one policy, sets replace the value (parametric snapping).
+ * Offsets created by moves that are no longer used afterwards are removed.
+ */
 export function applyChanges(p, changes, policy = 'all') {
-  for (const { id, deltas } of changes) for (const { key, delta } of deltas) nudge(p, id, key, delta, policy);
+  for (const { id, deltas = [], sets = [] } of changes) {
+    const node = find(p, id).node;
+    for (const { key, expr } of sets) slots(node).find((s) => s.key === key).set(expr);
+    for (const { key, delta } of deltas) nudge(p, id, key, delta, policy);
+  }
+  if (changes.some((c) => c.sets && c.sets.length)) {
+    p.params = p.params.filter((q) => q.kind !== 'offset' || usages(p, q.name).count > 0);
+  }
 }
 
 // ---------------------------------------------------------------- undo / redo (spec §11)

@@ -10,12 +10,13 @@ import * as B from './backend.js';
 import { h, ask, info, promptText, formDialog } from './dom.js';
 import { Viewport } from './viewport.js';
 import * as G from '../core/geometry.js';
+import * as Par from '../core/parametric.js';
 import { renderTree, displayOrder } from './tree.js';
 import { renderProps } from './props.js';
 import { renderParams } from './params-panel.js';
 import { renderSource } from './source-panel.js';
 
-export const APP_VERSION = 'v000.7';
+export const APP_VERSION = 'v000.8';
 
 const DEFAULT_PREFS = {
   openscadPath: '',
@@ -30,6 +31,8 @@ const DEFAULT_PREFS = {
   gizmo: 'move',
   snapCenter: false,
   snapTolerance: 3,
+  parametricSnap: true,
+  layout: {},  // panel sizes in px: left, right (columns), tree, msg, params (heights)
 };
 
 const $ = (id) => document.getElementById(id);
@@ -57,7 +60,8 @@ window.openscadGui = app; // handy for debugging from the WebView console
 
 app.refresh = function refresh() {
   const p = app.project;
-  app.scene = M.evaluateScene(p);
+  app.scene = M.evaluateScene(p, { importMesh });
+  loadImports();
   app.ev = M.evaluator(p, app.scene.evaluated);
   app.gen = generate(p, { title: `${app.file.name}.scad`, version: APP_VERSION });
   app.selection = app.selection.filter((id) => M.find(p, id));
@@ -105,6 +109,67 @@ function pickTarget(hitId, drill) {
   return path[0].id;
 }
 
+// ---------------------------------------------------------------- imported STL files
+
+const importCache = new Map(); // resolved path or browser file name → { mesh } | { error } | 'loading'
+
+/** Absolute path of an imported file (relative paths start at the .scad file's folder). */
+function importAbs(file) {
+  if (!file) return null;
+  if (/^([A-Za-z]:[\\/]|[\\/])/.test(file)) return file;
+  if (!B.isDesktop) return file; // browser: the name of a file picked in this session
+  return app.file.scadPath ? dirName(app.file.scadPath) + file : null;
+}
+
+function importMesh(n) {
+  const abs = importAbs(n.file);
+  if (!abs) return { error: 'save the project first: the file is relative to the .scad file' };
+  const c = importCache.get(abs);
+  if (!c || c === 'loading') return null;
+  return c.mesh || { error: c.error };
+}
+
+function loadImports() {
+  for (const { node } of M.walk(app.project.root)) {
+    if (node.type !== 'import' || !node.file) continue;
+    const abs = importAbs(node.file);
+    if (!abs || importCache.has(abs) || !B.isDesktop) continue;
+    importCache.set(abs, 'loading');
+    B.readBase64(abs).then((b64) => {
+      const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+      importCache.set(abs, { mesh: G.parseSTL(bytes) });
+    }).catch((e) => {
+      importCache.set(abs, { error: `${node.file}: ${e.message || e}` });
+    }).finally(() => app.refresh());
+  }
+}
+
+/** Choose the STL file of an import node (or of a new one). */
+app.chooseImport = async function chooseImport(n) {
+  if (B.isDesktop) {
+    const path = await B.openDialog([{ name: 'STL', extensions: ['stl'] }], 'Import STL');
+    if (!path) return false;
+    let file = path;
+    const dir = app.file.scadPath ? dirName(app.file.scadPath) : null;
+    if (dir && path.startsWith(dir)) file = path.slice(dir.length); // relative to the project
+    importCache.delete(importAbs(file));
+    app.commit('Import file', (p) => { M.find(p, n.id).node.file = file; });
+    if (!app.file.scadPath) app.message('info', 'The STL path is absolute: save the project in the same folder tree to make it relative.');
+    return true;
+  }
+  const f = await B.pickBinary('.stl');
+  if (!f) return false;
+  try { importCache.set(f.name, { mesh: G.parseSTL(f.bytes) }); } catch (e) { app.message('error', `Import: ${e.message}`); return false; }
+  app.commit('Import file', (p) => { M.find(p, n.id).node.file = f.name; });
+  app.message('info', `Browser mode: “${f.name}” is shown for this session; keep it next to the .scad file for OpenSCAD.`);
+  return true;
+};
+
+app.reloadImport = function reloadImport(n) {
+  importCache.delete(importAbs(n.file));
+  app.refresh();
+};
+
 /** What the gizmo acts on: the single selected, visible object. */
 function gizmoTarget() {
   if (app.selection.length !== 1 || app.manual) return null;
@@ -129,9 +194,9 @@ app.applyChanges = async function applyChanges(label, changes) {
       { label: 'Only this object (new offset)', value: 'this' },
       { label: 'Change all', value: 'all', primary: true },
     ]);
-    if (!policy) { app.refresh(); return; }
+    if (!policy) { app.refresh(); return false; }
   }
-  app.commit(label, (p) => M.applyChanges(p, changes, policy));
+  return app.commit(label, (p) => M.applyChanges(p, changes, policy));
 };
 
 // ---------------------------------------------------------------- patterns (loops with presets)
@@ -267,26 +332,42 @@ function finishFaceSnap(a, b) {
   $('facesnap-btn').classList.remove('on');
   let r;
   try {
-    r = G.faceSnapDelta(a, b, { center: app.prefs.snapCenter, tolDeg: app.prefs.snapTolerance });
+    r = G.faceSnapDelta(a.face, b.face, { center: app.prefs.snapCenter, tolDeg: app.prefs.snapTolerance });
   } catch (e) {
     app.message('warning', `Face snap: ${e.message}.`);
     app.refresh();
     return;
   }
-  const deltas = M.worldMoveDeltas(app.scene, snapId, r.delta);
-  if (!deltas.length) { app.message('info', 'Face snap: the faces are already on the same plane.'); app.refresh(); return; }
   const name = M.find(app.project, snapId)?.node.name;
-  app.applyChanges('Face snap', [{ id: snapId, deltas }]).then(() => {
-    app.message('ok', `Face snap: “${name}” ${r.contact ? 'rests against' : 'is flush with'} the other face${app.prefs.snapCenter ? ', centred' : ''}.`);
+  // with expressions when both objects allow it, otherwise numbers
+  let changes = app.prefs.parametricSnap ? Par.faceSnapChanges(app.project, app.scene, snapId, a, b, r.delta, app.prefs.snapCenter) : null;
+  const parametric = !!changes;
+  if (!changes) {
+    const deltas = M.worldMoveDeltas(app.scene, snapId, r.delta);
+    if (!deltas.length) { app.message('info', 'Face snap: the faces are already on the same plane.'); app.refresh(); return; }
+    changes = [{ id: snapId, deltas }];
+  }
+  app.applyChanges('Face snap', changes).then((ok) => {
+    if (!ok) return;
+    const how = parametric ? ` (parametric: ${changes[0].sets.map((x) => `${x.key.slice(-1).toUpperCase()} = ${print(x.expr)}`).join(', ')})` : '';
+    app.message('ok', `Face snap: “${name}” ${r.contact ? 'rests against' : 'is flush with'} the other face${app.prefs.snapCenter ? ', centred' : ''}${how}.`);
   });
 }
 
 app.align = function align(axis, mode) {
   const ref = app.selection.length > 1 ? app.primary : null;
   let moves;
-  try { moves = M.alignMoves(app.project, app.scene, app.selection, ref, axis, mode); } catch (e) { app.message('error', `Align: ${e.message}`); return; }
+  try {
+    moves = app.prefs.parametricSnap
+      ? Par.alignChanges(app.project, app.scene, app.selection, ref, axis, mode)
+      : M.alignMoves(app.project, app.scene, app.selection, ref, axis, mode);
+  } catch (e) { app.message('error', `Align: ${e.message}`); return; }
   if (!moves.length) { app.message('info', 'Already aligned.'); return; }
-  app.applyChanges('Align', moves);
+  app.applyChanges('Align', moves).then((ok) => {
+    if (!ok) return;
+    const sets = moves.filter((m) => m.sets).map((m) => `${M.find(app.project, m.id)?.node.name}: ${m.sets.map((x) => `${x.key.slice(-1).toUpperCase()} = ${print(x.expr)}`).join(', ')}`);
+    if (sets.length) app.message('ok', `Align (parametric) — ${sets.join('; ')}`);
+  });
 };
 
 /** Run `fn(project)` as one undoable operation (spec §11). */
@@ -355,7 +436,8 @@ app.selectionDeep = function selectionDeep() {
 function addPrimitive(type) {
   if (app.prefs.gizmo !== 'off') setPref('gizmo', 'off'); // a new object starts without a gizmo
   let node;
-  if (app.commit(`Add ${type}`, (p) => { node = M.insert(p, M.makeNode(p, type), app.primary); })) app.select([node.id]);
+  if (app.commit(`Add ${type}`, (p) => { node = M.insert(p, M.makeNode(p, type), app.primary); })) { app.select([node.id]); return node; }
+  return null;
 }
 
 function wrapSelection(type) {
@@ -848,7 +930,11 @@ function renderJob() {
 /** Write the current source to a temporary file for a command-line run. */
 async function writeTemp(name) {
   const path = await tempPath(name);
-  await B.writeText(path, currentText());
+  // the temporary file lives elsewhere: imported files get absolute paths
+  const text = app.manual ? app.manual.text : generate(app.project, {
+    title: `${app.file.name}.scad`, version: APP_VERSION, importPath: (f) => importAbs(f) || f,
+  }).text;
+  await B.writeText(path, text);
   return path;
 }
 
@@ -992,11 +1078,79 @@ function applyPrefs() {
     app.viewport.setSnap({ on: p.snap, move: p.translateStep, rotate: p.rotateStep });
     app.viewport.setGizmoMode(p.gizmo);
   }
+  applyLayout();
   $('snap-btn').classList.toggle('on', p.snap);
   $('snapcenter-btn').classList.toggle('on', p.snapCenter);
   if (app.viewport) app.viewport.snapTolerance = p.snapTolerance;
   $('gz-move').classList.toggle('on', p.gizmo === 'move');
   $('gz-rotate').classList.toggle('on', p.gizmo === 'rotate');
+}
+
+// ---------------------------------------------------------------- resizable panels
+
+const SPLITS = {
+  // column widths
+  left: { css: '--col-left', axis: 'x', min: 280, max: 0.45, from: 'left' },
+  right: { css: '--col-right', axis: 'x', min: 320, max: 0.5, from: 'right' },
+  // panel heights (the panel above or below the gutter gets a fixed height)
+  tree: { panel: 'tree-panel', axis: 'y', min: 90 },
+  msg: { panel: 'msg-panel', axis: 'y', min: 60, below: true },
+  params: { panel: 'params-panel', axis: 'y', min: 90 },
+};
+
+function applyLayout() {
+  const L = app.prefs.layout || {};
+  const main = $('main');
+  for (const [k, sp] of Object.entries(SPLITS)) {
+    if (sp.css) {
+      if (L[k]) main.style.setProperty(sp.css, `${L[k]}px`); else main.style.removeProperty(sp.css);
+    } else {
+      const el = $(sp.panel);
+      if (L[k]) { el.style.flex = 'none'; el.style.height = `${L[k]}px`; } else { el.style.flex = ''; el.style.height = ''; }
+    }
+  }
+}
+
+function bindGutters() {
+  for (const g of document.querySelectorAll('.gutter')) {
+    const key = g.dataset.split, sp = SPLITS[key];
+    g.addEventListener('dblclick', () => {
+      const L = { ...(app.prefs.layout || {}) };
+      delete L[key];
+      setPref('layout', L);
+    });
+    g.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      g.setPointerCapture(e.pointerId);
+      g.classList.add('dragging');
+      document.body.classList.add('resizing');
+      const main = $('main').getBoundingClientRect();
+      const panel = sp.panel ? $(sp.panel) : null;
+      const col = panel ? panel.parentElement.getBoundingClientRect() : null;
+      const move = (ev) => {
+        let v;
+        if (sp.axis === 'x') {
+          v = sp.from === 'left' ? ev.clientX - main.left - 6 : main.right - ev.clientX - 6;
+          v = Math.max(sp.min, Math.min(v, main.width * sp.max));
+        } else {
+          v = sp.below ? col.bottom - ev.clientY - 3 : ev.clientY - panel.getBoundingClientRect().top - 3;
+          v = Math.max(sp.min, Math.min(v, col.height - 140));
+        }
+        app.prefs.layout = { ...(app.prefs.layout || {}), [key]: Math.round(v) };
+        applyLayout();
+      };
+      const up = () => {
+        g.removeEventListener('pointermove', move);
+        g.removeEventListener('pointerup', up);
+        g.classList.remove('dragging');
+        document.body.classList.remove('resizing');
+        B.savePrefs(app.prefs).catch(() => {});
+      };
+      g.addEventListener('pointermove', move);
+      g.addEventListener('pointerup', up);
+    });
+  }
 }
 
 function setPref(key, value) {
@@ -1014,7 +1168,7 @@ async function preferences() {
     const num = (v, step) => h('input', { type: 'number', value: v, step, min: 0 });
     const tStep = num(p.translateStep, 0.1), rStep = num(p.rotateStep, 1), ui = num(p.uiSize, 1), grid = num(p.gridSize, 1), tol = num(p.snapTolerance, 0.5);
     const cb = (v) => h('input', { type: 'checkbox', checked: v });
-    const autoCheck = cb(p.autoCheck), autoWrite = cb(p.autoWrite), bin = cb(p.binaryStl);
+    const autoCheck = cb(p.autoCheck), autoWrite = cb(p.autoWrite), bin = cb(p.binaryStl), param = cb(p.parametricSnap);
     form.append(
       h('label', { text: 'OpenSCAD executable' }), pathRow,
       h('div', { class: 'hint', text: 'Empty: look in the usual places. On Windows choose openscad.exe; openscad.com next to it is used for command-line runs.' }),
@@ -1024,6 +1178,7 @@ async function preferences() {
       h('label', { text: 'Grid spacing' }), grid,
       h('div', { class: 'hint', text: 'Only the drawn grid: independent of the snap. A stronger line every 10 cells.' }),
       h('label', { text: 'Face snap tolerance (°)' }), tol,
+      h('label', { text: 'Parametric snapping' }), h('label', {}, param, ' Face snap and Align write expressions (base_height / 2 + 5) when they can'),
       h('div', { class: 'hint', text: 'How far from parallel two faces may be for Face snap. Face snap is independent of Snap: it places faces exactly.' }),
       h('label', { text: 'UI text size (px)' }), ui,
       h('label', { text: 'Check with OpenSCAD' }), h('label', {}, autoCheck, ' after every change'),
@@ -1037,7 +1192,7 @@ async function preferences() {
       uiSize: Math.min(Math.max(Number(ui.value) || 16, 10), 32),
       gridSize: Math.max(Number(grid.value) || 5, 0.1),
       snapTolerance: Math.min(Math.max(Number(tol.value) || 3, 0.01), 45),
-      autoCheck: autoCheck.checked, autoWrite: autoWrite.checked, binaryStl: bin.checked,
+      autoCheck: autoCheck.checked, autoWrite: autoWrite.checked, binaryStl: bin.checked, parametricSnap: param.checked,
     });
   }, 'Save');
   if (!r) return;
@@ -1084,6 +1239,7 @@ function updateButtons() {
     undo: !locked && app.history.past.length > 0,
     redo: !locked && app.history.future.length > 0,
     addCube: !locked, addCylinder: !locked, addSphere: !locked,
+    addTorus: !locked, addPrism: !locked, addRevolve: !locked, addText: !locked, addImport: !locked,
     wrapUnion: !locked && sel > 0, wrapDifference: !locked && sel > 1, wrapIntersection: !locked && sel > 1, wrapGroup: !locked && sel > 0,
     wrapFor: !locked && sel > 0, pattern: !locked && sel > 0,
     unwrap: !locked && !!(f && f.node.children),
@@ -1111,6 +1267,9 @@ const COMMANDS = {
   new: newProject, open, save: () => save(false), saveAs: () => save(true),
   undo, redo,
   addCube: () => addPrimitive('cube'), addCylinder: () => addPrimitive('cylinder'), addSphere: () => addPrimitive('sphere'),
+  addTorus: () => addPrimitive('torus'), addPrism: () => addPrimitive('prism'), addRevolve: () => addPrimitive('revolve'),
+  addText: () => addPrimitive('text'),
+  addImport: async () => { const n = addPrimitive('import'); if (n && !(await app.chooseImport(n))) app.message('info', 'Choose the STL file in the properties (Browse…).'); },
   wrapUnion: () => wrapSelection('union'), wrapDifference: () => wrapSelection('difference'),
   wrapIntersection: () => wrapSelection('intersection'), wrapGroup: () => wrapSelection('group'),
   wrapFor: () => { wrapSelection('for'); app.message('info', 'Loop created: use its variable in the loop\'s translation or rotation (e.g. X = i * 20), or try Pattern….'); },
@@ -1129,7 +1288,10 @@ const COMMANDS = {
 };
 
 function bindUi() {
+  const menu = $('more-shapes');
   document.addEventListener('click', (e) => {
+    if (e.target.closest('#more-shapes-btn')) { menu.hidden = !menu.hidden; return; }
+    if (!menu.hidden) menu.hidden = true;
     const b = e.target.closest('[data-cmd]');
     if (b && !b.disabled) COMMANDS[b.dataset.cmd]();
     const v = e.target.closest('[data-view]');
@@ -1191,6 +1353,7 @@ async function start() {
     onFaceSnap: (a, b) => finishFaceSnap(a, b),
   });
   bindUi();
+  bindGutters();
   B.onCloseRequested(async () => confirmDiscard());
   try { app.prefs = { ...DEFAULT_PREFS, ...(await B.loadPrefs()) }; } catch (e) { app.message('error', `Preferences: ${e.message || e}`); }
   applyPrefs();

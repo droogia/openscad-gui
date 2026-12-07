@@ -27,6 +27,16 @@
     <button data-cmd="addCube" title="Add a cube">▣ Cube</button>
     <button data-cmd="addCylinder" title="Add a cylinder">⌭ Cylinder</button>
     <button data-cmd="addSphere" title="Add a sphere">◯ Sphere</button>
+    <span class="menu-wrap">
+      <button id="more-shapes-btn" title="More shapes">More ▾</button>
+      <span class="menu" id="more-shapes" hidden>
+        <button data-cmd="addTorus">◎ Torus</button>
+        <button data-cmd="addPrism">⬠ Prism (extruded polygon)</button>
+        <button data-cmd="addRevolve">⏚ Revolved profile</button>
+        <button data-cmd="addText">T Text</button>
+        <button data-cmd="addImport">⇩ Import STL…</button>
+      </span>
+    </span>
   </div>
   <div class="tb-group">
     <button data-cmd="wrapUnion" title="Union of the selected objects">∪ Union</button>
@@ -67,11 +77,13 @@
       </div>
       <div class="panel-body" id="tree"></div>
     </div>
+    <div class="gutter h" data-split="tree" title="Drag to resize (double-click: default)"></div>
     <div class="panel" id="props-panel">
       <div class="panel-head"><span>Properties</span></div>
       <div class="panel-body" id="props"></div>
     </div>
   </section>
+  <div class="gutter v" data-split="left" title="Drag to resize (double-click: default)"></div>
 
   <section id="center" class="column">
     <div class="panel" id="view-panel">
@@ -99,17 +111,20 @@
         </div>
       </div>
     </div>
+    <div class="gutter h" data-split="msg" title="Drag to resize (double-click: default)"></div>
     <div class="panel" id="msg-panel">
       <div class="panel-head"><span>Messages</span><span class="head-tools"><button data-cmd="clearMessages">Clear</button></span></div>
       <div class="panel-body" id="messages"></div>
     </div>
   </section>
+  <div class="gutter v" data-split="right" title="Drag to resize (double-click: default)"></div>
 
   <section id="right" class="column">
     <div class="panel" id="params-panel">
       <div class="panel-head"><span>Parameters</span></div>
       <div class="panel-body" id="params"></div>
     </div>
+    <div class="gutter h" data-split="params" title="Drag to resize (double-click: default)"></div>
     <div class="panel" id="source-panel">
       <div class="panel-head">
         <span>SCAD source <b id="source-mode" class="badge">GUI-managed</b></span>
@@ -130,6 +145,11 @@
 </footer>
 
 <datalist id="param-names"></datalist>
+<datalist id="font-names">
+  <option value="Liberation Sans"></option><option value="Liberation Sans:style=Bold"></option>
+  <option value="Liberation Serif"></option><option value="Liberation Mono"></option>
+  <option value="DejaVu Sans"></option><option value="Arial"></option><option value="Arial:style=Bold"></option>
+</datalist>
 <div id="modal-root"></div>
 <input type="file" id="file-input" accept=".scad,.json" multiple hidden>
 

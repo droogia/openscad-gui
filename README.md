@@ -1,6 +1,7 @@
 # OpenSCAD GUI
 
-A visual construction tool for OpenSCAD: build models from cubes, cylinders and spheres,
+A visual construction tool for OpenSCAD: build models from cubes, cylinders, spheres, tori,
+extruded polygons, revolved profiles, text and imported STL files,
 place and rotate them, combine them with union / difference / intersection, and get a
 clean, readable, parametric `.scad` file. OpenSCAD itself stays the engine that renders
 and exports the geometry.
@@ -11,7 +12,7 @@ The browser version can build, save and open projects. Launching OpenSCAD, rende
 checking and exporting need the desktop application (below), because a web page cannot
 start programs.
 
-Status: **v000.7 — M4 plus loops** (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
+Status: **v000.8 — M4, loops, parametric snapping, more shapes** (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
 
 ## What the generated code looks like
 
@@ -48,17 +49,26 @@ Every object is rotated about its own origin first and translated afterwards
 | Area | What it does |
 |---|---|
 | **Objects** (left, top) | The model tree. Click to select, Ctrl+click to add to the selection, Shift+click for a range, double-click to rename, ◉ to hide/show. Drag objects to reorder them or to move them into or out of groups and operations (drop on the middle of a group's row to put it inside). ▲ ▼ reorder, ⇥ In moves an object into the group or operation just above it, ⇤ Out moves it out. |
-| **Properties** (left, bottom) | Size, translation and rotation of the selected object. Every field takes a number, a parameter name or an expression (`base_height + 2`); a name that does not exist yet is offered for creation. The arrow buttons change the value by one step: − + for sizes, ← → ↙ ↗ ↓ ↑ to move along X, Y, Z, ↻ ↺ to rotate. Hold them to repeat (one undo step per hold); Shift gives ×10 for sizes and moves, 90° for rotations. **P** turns the value into a named parameter. **Align** moves objects so that their min, center or max along X, Y or Z match the last one selected (or, with one object, the origin: Z ⤓ puts it on the print bed). The World readout shows where the object really is. |
-| **Viewport** (centre) | Orbit with the left mouse button, pan with the right one, zoom with the wheel. Click an object to select it: objects in a group, operation or loop are selected as a whole (the top-level one), so moving, rotating and duplicating act on the whole group. Double-click to go one level inside; once inside, clicks select at that level until you click elsewhere. The tree always selects exactly what you click. **✥ Move** (T) and **⟳ Rotate** (R) show a gizmo on the selected object: drag an arrow or a plane to move it, a ring to turn it. The rings are a gimbal of OpenSCAD's `rotate([x, y, z])`, so each one changes exactly one angle. A drag is one undo step and follows the same offset rules as the arrow buttons. **Snap** makes moves land on multiples of the translation step and turns go by the rotation step. **⧉ Face snap** (S): click a face of the selected object, then a face of another one; the object moves (without turning) so that the two faces lie on the same plane, resting against each other or flush. The face under the pointer is shown in green when it is parallel, red when it is not. **Center** also centres the first face on the second. The **view cube** in the corner turns with the view: click a face, an edge or a corner to look from there, drag it to turn the view. Fit (F), perspective/orthographic, grid. In a difference the subtracted objects are red ghosts, in an intersection the operands are translucent blue. |
+| **Properties** (left, bottom) | Size, translation and rotation of the selected object. Every field takes a number, a parameter name or an expression (`base_height + 2`); a name that does not exist yet is offered for creation. The arrow buttons change the value by one step: − + for sizes, ← → ↙ ↗ ↓ ↑ to move along X, Y, Z, ↻ ↺ to rotate. Hold them to repeat (one undo step per hold); Shift gives ×10 for sizes and moves, 90° for rotations. Rotation angles from the arrows, the gizmo and typed numbers stay within ±360 (375 → 15). **P** turns the value into a named parameter. **Align** moves objects so that their min, center or max along X, Y or Z match the last one selected (or, with one object, the origin: Z ⤓ puts it on the print bed). The World readout shows where the object really is. |
+| **Viewport** (centre) | Orbit with the left mouse button, pan with the right one, zoom with the wheel. Click an object to select it: objects in a group, operation or loop are selected as a whole (the top-level one), so moving, rotating and duplicating act on the whole group. Double-click to go one level inside; once inside, clicks select at that level until you click elsewhere. The tree always selects exactly what you click. **✥ Move** (T) and **⟳ Rotate** (R) show a gizmo on the selected object: drag an arrow or a plane to move it, a ring to turn it. The rings are a gimbal of OpenSCAD's `rotate([x, y, z])`, so each one changes exactly one angle. A drag is one undo step and follows the same offset rules as the arrow buttons. **Snap** makes moves land on multiples of the translation step and turns go by the rotation step. **⧉ Face snap** (S): click a face of the selected object, then a face of another one; the object moves (without turning) so that the two faces lie on the same plane, resting against each other or flush. The face under the pointer is shown in green when it is parallel, red when it is not. **Center** also centres the first face on the second. Face snap and Align are **parametric** when they can be: for primitives turned by multiples of 90° (not inside loops or turned groups) they write an expression from the other object's parameters, e.g. a peg on a plate gets Z = `base_height / 2 + peg_h / 2`, so it follows when the plate changes; otherwise they write numbers (Preferences → Parametric snapping). The **view cube** in the corner turns with the view: click a face, an edge or a corner to look from there, drag it to turn the view. Fit (F), perspective/orthographic, grid. In a difference the subtracted objects are red ghosts, in an intersection the operands are translucent blue. |
 | **OpenSCAD render** (centre tab) | **Render** (F5) lets OpenSCAD render the model from the viewport camera: this is the real geometry. |
 | **Messages** (centre, bottom) | Errors and warnings. OpenSCAD is asked to check the source after every change; click a message to select its object. |
 | **Parameters** (right, top) | Named values and expressions, how many times each is used (click to select the objects), renaming that follows every reference, and the global `$fn`. |
+| **Panels** | Drag the thin bars between the panels to resize them; double-click a bar to go back to the default size. Sizes are remembered. |
 | **SCAD source** (right, bottom) | The generated code; click a line to select its object. **Edit manually** switches to hand editing (the tree is locked until you discard the edits). |
 
 **Combining objects.** Select objects that are in the same group and press Union,
 Difference, Intersection or Group. For Difference the first object in the tree is the
 base, the others are subtracted; ▲ ▼ change which one is first. Adding an object while
 a group or operation is selected puts it inside.
+
+**Shapes.** Cube, Cylinder and Sphere are in the toolbar; **More ▾** adds:
+*Torus* (ring and tube radius), *Prism* (a polygon extruded along Z: edit its corners in
+the point list, ✚ inserts a point half way to the next, ✕ removes one), *Revolved
+profile* (a polygon turned around Z by an angle: x = distance from the axis, y =
+height), *Text* (text, size, height, font, alignment; the viewport shows a box of about
+the right size, Render shows the letters) and *Import STL* (a file next to the `.scad`
+file, or any path; the viewport shows the real mesh, so it can be snapped to).
 
 **Duplicating.** Duplicate (Ctrl+D) copies the selected objects or groups, with
 everything inside them. A dialog asks where the copy goes: *move the copy by* X, Y, Z
