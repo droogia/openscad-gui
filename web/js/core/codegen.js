@@ -7,7 +7,7 @@
 // A translation or rotation that is literally [0, 0, 0] is left out; the order never
 // changes. The generator also returns a source map: line number (1-based) → node id.
 
-import { print, isNum, num } from './expr.js';
+import { print, isNum, num, references, formatNumber } from './expr.js';
 import { dependencyOrder } from './params.js';
 
 const IND = '    ';
@@ -52,24 +52,28 @@ export function generate(p, { title = 'untitled', version = '', importPath = (f)
   out('// Object tree: the .scadgui.json file next to this one.');
   out('// Hand edits here are detected when the project is reopened.');
 
+  // Parameter blocks use OpenSCAD Customizer groups (/* [Name] */): a plain comment line
+  // right above an assignment would become its description in the Customizer.
   const ordered = dependencyOrder(p.params);
   const users = ordered.filter((q) => q.kind !== 'offset');
   const offsets = ordered.filter((q) => q.kind === 'offset');
-  // Offsets are written after the parameters; an offset is always a plain number,
-  // so the split cannot break the dependency order.
-  if (users.length) {
+  const block = (name, list) => {
     out('');
-    out('// Parameters');
-    for (const q of users) out(`${q.name} = ${print(q.expr)};`);
-  }
-  if (offsets.length) {
-    out('');
-    out('// Offsets');
-    for (const q of offsets) out(`${q.name} = ${print(q.expr)};`);
-  }
+    out(`/* [${name}] */`);
+    for (const q of list) {
+      if (q.desc) for (const l of String(q.desc).split(/\r?\n/)) if (l.trim()) out(`// ${l.trim()}`);
+      const c = customizerComment(q);
+      out(`${q.name} = ${print(q.expr)};${c ? ` // ${c}` : ''}`);
+    }
+  };
+  // offsets are plain numbers: they go first when a parameter uses one
+  const offsetsFirst = users.some((q) => offsets.some((o) => references(q.expr).has(o.name)));
+  if (offsetsFirst && offsets.length) block('Offsets', offsets);
+  if (users.length) block('Parameters', users);
+  if (!offsetsFirst && offsets.length) block('Offsets', offsets);
   if (p.fn) {
     out('');
-    out('// Quality');
+    out('/* [Quality] */');
     out(`$fn = ${print(p.fn)};`);
   }
 
@@ -206,4 +210,30 @@ function polygonLines(points, ind) {
   const one = `${ind}polygon([${pts.join(', ')}]);`;
   if (one.length <= WRAP_AT) return [one];
   return [`${ind}polygon([`, ...pts.map((q, i) => `${ind}${IND}${q}${i < pts.length - 1 ? ',' : ''}`), `${ind}]);`];
+}
+
+/**
+ * The Customizer widget of a parameter, as OpenSCAD reads it from the comment after the
+ * assignment: slider [min:step:max] or drop-down list [10, 20:Medium, 30].
+ */
+export function customizerComment(q) {
+  const c = q.custom;
+  if (!c) return '';
+  if (c.type === 'range') {
+    const step = c.step != null && c.step !== '' ? `${formatNumber(Number(c.step))}:` : '';
+    return `[${formatNumber(Number(c.min))}:${step}${formatNumber(Number(c.max))}]`;
+  }
+  if (c.type === 'list') return `[${c.items.map((it) => (it.label ? `${formatNumber(it.value)}:${it.label}` : formatNumber(it.value))).join(', ')}]`;
+  return '';
+}
+
+/** "10, 20:Medium, 30" → [{ value, label }], or throws. */
+export function parseListItems(text) {
+  const items = String(text).split(',').map((x) => x.trim()).filter(Boolean).map((x) => {
+    const m = /^(-?\d+(?:\.\d+)?)(?:\s*:\s*([^,\[\]]+))?$/.exec(x);
+    if (!m) throw new Error(`“${x}” is not a number or number:label`);
+    return { value: Number(m[1]), label: m[2] ? m[2].trim() : '' };
+  });
+  if (items.length < 2) throw new Error('a list needs at least two values');
+  return items;
 }

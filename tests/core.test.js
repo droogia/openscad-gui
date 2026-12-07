@@ -617,3 +617,36 @@ test('rotation angles wrap at 360, also in their offsets', () => {
   assert.equal(print(a.translate[0]), '400');
   assert.equal(M.wrapAngle(720), 0);
 });
+
+import { customizerComment, parseListItems } from '../web/js/core/codegen.js';
+
+test('Customizer: groups, descriptions, sliders and lists', () => {
+  const p = M.newProject();
+  M.addParam(p, 'size', num(20));
+  p.params[0].desc = 'Edge of the cube';
+  p.params[0].custom = { type: 'range', min: 10, step: 0.5, max: 25 };
+  M.addParam(p, 'holes', num(4));
+  p.params[1].custom = { type: 'list', items: parseListItems('2:Two, 4:Four, 6') };
+  M.addParam(p, 'inner', parse('size - 2'));
+  const a = M.insert(p, M.makeNode(p, 'cube'));
+  a.translate[0] = parse('size');
+  M.nudge(p, a.id, 'translate.x', 3);
+  p.params[2].expr = parse('size - offset001'); // a parameter that uses an offset
+  const { text } = generate(p);
+  assert.ok(text.includes([
+    '/* [Offsets] */',
+    'offset001 = 3;',
+    '',
+    '/* [Parameters] */',
+    '// Edge of the cube',
+    'size = 20; // [10:0.5:25]',
+    'holes = 4; // [2:Two, 4:Four, 6]',
+    'inner = size - offset001;',
+    '',
+    '/* [Quality] */',
+    '$fn = 64;',
+  ].join('\n')), text);
+  assert.equal(customizerComment({ custom: { type: 'range', min: 0, max: 5 } }), '[0:5]');
+  assert.throws(() => parseListItems('1, big'));
+  assert.throws(() => parseListItems('7'));
+});

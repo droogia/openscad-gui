@@ -272,3 +272,9 @@ textarea.manual {
 .points input { font-family: var(--mono); min-width: 0; }
 .points button { padding: 0 6px; }
 .points .hd { color: var(--dim); font-size: .85em; text-align: left; }
+
+.ptable button.x.on { color: var(--acid); border-color: var(--acid-dim); }
+.ptable tr.srow td { padding-top: 0; }
+.ptable .pslider { width: 100%; accent-color: var(--acid); }
+.ptable .pslider-v { font-family: var(--mono); font-size: .85em; color: var(--acid); }
+.ptable .plist { width: 100%; }

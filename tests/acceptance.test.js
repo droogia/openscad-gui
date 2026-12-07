@@ -38,7 +38,7 @@ test('generated SCAD: translate outside rotate, shared parameter in both cubes',
   const { p } = build();
   const { text } = generate(p, { title: 'acceptance' });
   const expected = [
-    '// Parameters',
+    '/* [Parameters] */',
     'wall_thickness = 3;',
     'base_width = 60;',
     '',

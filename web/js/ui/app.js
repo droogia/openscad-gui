@@ -16,7 +16,7 @@ import { renderProps } from './props.js';
 import { renderParams } from './params-panel.js';
 import { renderSource } from './source-panel.js';
 
-export const APP_VERSION = 'v000.8';
+export const APP_VERSION = 'v000.9';
 
 const DEFAULT_PREFS = {
   openscadPath: '',

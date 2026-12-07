@@ -12,12 +12,12 @@ The browser version can build, save and open projects. Launching OpenSCAD, rende
 checking and exporting need the desktop application (below), because a web page cannot
 start programs.
 
-Status: **v000.8 — M4, loops, parametric snapping, more shapes** (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
+Status: **v000.9 — M4, loops, parametric snapping, more shapes** (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
 
 ## What the generated code looks like
 
 ```scad
-// Parameters
+/* [Parameters] */
 base_width = 60;
 base_depth = 40;
 base_height = 8;
@@ -53,7 +53,7 @@ Every object is rotated about its own origin first and translated afterwards
 | **Viewport** (centre) | Orbit with the left mouse button, pan with the right one, zoom with the wheel. Click an object to select it: objects in a group, operation or loop are selected as a whole (the top-level one), so moving, rotating and duplicating act on the whole group. Double-click to go one level inside; once inside, clicks select at that level until you click elsewhere. The tree always selects exactly what you click. **✥ Move** (T) and **⟳ Rotate** (R) show a gizmo on the selected object: drag an arrow or a plane to move it, a ring to turn it. The rings are a gimbal of OpenSCAD's `rotate([x, y, z])`, so each one changes exactly one angle. A drag is one undo step and follows the same offset rules as the arrow buttons. **Snap** makes moves land on multiples of the translation step and turns go by the rotation step. **⧉ Face snap** (S): click a face of the selected object, then a face of another one; the object moves (without turning) so that the two faces lie on the same plane, resting against each other or flush. The face under the pointer is shown in green when it is parallel, red when it is not. **Center** also centres the first face on the second. Face snap and Align are **parametric** when they can be: for primitives turned by multiples of 90° (not inside loops or turned groups) they write an expression from the other object's parameters, e.g. a peg on a plate gets Z = `base_height / 2 + peg_h / 2`, so it follows when the plate changes; otherwise they write numbers (Preferences → Parametric snapping). The **view cube** in the corner turns with the view: click a face, an edge or a corner to look from there, drag it to turn the view. Fit (F), perspective/orthographic, grid. In a difference the subtracted objects are red ghosts, in an intersection the operands are translucent blue. |
 | **OpenSCAD render** (centre tab) | **Render** (F5) lets OpenSCAD render the model from the viewport camera: this is the real geometry. |
 | **Messages** (centre, bottom) | Errors and warnings. OpenSCAD is asked to check the source after every change; click a message to select its object. |
-| **Parameters** (right, top) | Named values and expressions, how many times each is used (click to select the objects), renaming that follows every reference, and the global `$fn`. |
+| **Parameters** (right, top) | Named values and expressions, how many times each is used (click to select the objects), renaming that follows every reference, and the global `$fn`. **⋯** sets a description and an OpenSCAD **Customizer** widget: a slider `[min : step : max]` or a drop-down list `[10, 20:Medium, 30]`. They are written as the comments the Customizer reads (`size = 20; // [10:0.5:25]`), and the panel shows the same slider or list. The blocks are Customizer groups: Parameters, Offsets, Quality. |
 | **Panels** | Drag the thin bars between the panels to resize them; double-click a bar to go back to the default size. Sizes are remembered. |
 | **SCAD source** (right, bottom) | The generated code; click a line to select its object. **Edit manually** switches to hand editing (the tree is locked until you discard the edits). |
 
