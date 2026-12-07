@@ -4,6 +4,19 @@ import { h } from './dom.js';
 
 const ICON = { cube: '▣', cylinder: '⌭', sphere: '◯', group: '⊞', union: '∪', difference: '∖', intersection: '∩' };
 const collapsed = new Set();
+let dragIds = null;
+
+function clearDrop(root) {
+  for (const r of root.querySelectorAll('.drop-before, .drop-after, .drop-inside')) r.classList.remove('drop-before', 'drop-after', 'drop-inside');
+}
+
+/** Where a drop lands on a row: before / after it, or inside it (groups and operations). */
+function dropWhere(e, row, node) {
+  const r = row.getBoundingClientRect();
+  const f = (e.clientY - r.top) / r.height;
+  if (node.children) return f < 0.25 ? 'before' : f > 0.75 ? 'after' : 'inside';
+  return f < 0.5 ? 'before' : 'after';
+}
 
 export function renderTree(el, app) {
   const { project, selection, scene } = app;
@@ -24,6 +37,30 @@ export function renderTree(el, app) {
       'data-id': n.id,
       onclick: (e) => app.select([n.id], { toggle: e.ctrlKey || e.metaKey, range: e.shiftKey }),
       ondblclick: () => rename(row, name, n, app),
+      draggable: 'true',
+      ondragstart: (e) => {
+        dragIds = selection.includes(n.id) ? [...selection] : [n.id];
+        e.dataTransfer.setData('text/plain', String(n.id));
+        e.dataTransfer.effectAllowed = 'move';
+      },
+      ondragend: () => { dragIds = null; clearDrop(el); },
+      ondragover: (e) => {
+        if (!dragIds) return;
+        e.preventDefault();
+        e.stopPropagation();
+        clearDrop(el);
+        row.classList.add(`drop-${dropWhere(e, row, n)}`);
+      },
+      ondrop: (e) => {
+        if (!dragIds) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const ids = dragIds, where = dropWhere(e, row, n);
+        dragIds = null;
+        clearDrop(el);
+        if (ids.includes(n.id)) return;
+        app.moveTo(ids, n.id, where);
+      },
     },
     h('span', {
       class: 'caret',
@@ -40,7 +77,18 @@ export function renderTree(el, app) {
   }));
   const tree = build(project.root, null);
   tree.className = 'tree';
-  el.append(tree);
+  el.append(tree, h('div', { class: 'tree-end', title: 'Drop here to move to the top level' }));
+  // dropping below the last row moves to the end of the top level
+  el.ondragover = (e) => { if (dragIds) { e.preventDefault(); clearDrop(el); el.classList.add('drop-end'); } };
+  el.ondragleave = (e) => { if (e.target === el) el.classList.remove('drop-end'); };
+  el.ondrop = (e) => {
+    el.classList.remove('drop-end');
+    if (!dragIds) return;
+    e.preventDefault();
+    const ids = dragIds;
+    dragIds = null;
+    app.moveTo(ids, null, 'inside');
+  };
   el.querySelector('.row.primary')?.scrollIntoView({ block: 'nearest' });
 }
 
@@ -57,6 +105,7 @@ function rename(row, nameEl, n, app) {
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); e.stopPropagation(); });
   input.addEventListener('blur', () => finish(true));
   input.addEventListener('click', (e) => e.stopPropagation());
+  row.draggable = false;
   nameEl.replaceWith(input);
   input.focus();
   input.select();

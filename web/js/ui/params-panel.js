@@ -1,8 +1,10 @@
 // Parameter manager (spec §4.2, §9.3).
 
 import { h } from './dom.js';
-import { print } from '../core/expr.js';
-import { parseChecked, validateName } from '../core/params.js';
+import { print, parse, references } from '../core/expr.js';
+import { validateName } from '../core/params.js';
+
+const safeParse = (t) => { try { return parse(t); } catch { return null; } };
 import * as M from '../core/model.js';
 
 const fmt = (v) => String(+v.toFixed(6));
@@ -32,8 +34,7 @@ export function renderParams(el, app) {
   fnInput.addEventListener('change', () => {
     const t = fnInput.value.trim();
     if (!t) { app.commit('Global $fn', () => { project.fn = null; }); return; }
-    try { const e = parseChecked(t, project.params); app.commit('Global $fn', () => { project.fn = e; }); }
-    catch (err) { fnInput.classList.add('bad'); app.message('error', `$fn: ${err.message}`); }
+    app.setExpression('Global $fn', t, null, (e, p) => { p.fn = e; });
   });
   let fnVal = '';
   if (project.fn) { try { fnVal = fmt(app.ev(project.fn)); } catch { fnVal = 'error'; } }
@@ -49,9 +50,8 @@ export function renderParams(el, app) {
     const nm = name.value.trim(), vt = value.value.trim() || '0';
     const err = validateName(nm, project.params);
     if (err) { name.classList.add('bad'); app.message('error', `Parameter name: ${err}`); return; }
-    let e;
-    try { e = parseChecked(vt, project.params); } catch (er) { value.classList.add('bad'); app.message('error', `Parameter value: ${er.message}`); return; }
-    app.commit(`Add parameter ${nm}`, () => M.addParam(project, nm, e));
+    if (references(safeParse(vt) || { t: 'num' }).has(nm)) { value.classList.add('bad'); app.message('error', `${nm} cannot refer to itself`); return; }
+    app.setExpression(`Add parameter ${nm}`, vt, null, (e, p) => M.addParam(p, nm, e));
   };
   for (const i of [name, value]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
   el.append(h('div', { class: 'padd' }, name, value, h('button', { onclick: add }, '+ Add')));
@@ -68,10 +68,7 @@ function paramRow(app, q, ev) {
   });
   const expr = h('input', { type: 'text', value: print(q.expr), list: 'param-names' });
   expr.addEventListener('change', () => {
-    try {
-      const e = parseChecked(expr.value.trim() || '0', project.params);
-      app.commit(`Change ${q.name}`, () => { q.expr = e; });
-    } catch (err) { expr.classList.add('bad'); app.message('error', `${q.name}: ${err.message}`); }
+    app.setExpression(`Change ${q.name}`, expr.value.trim() || '0', null, (e, p) => { p.params.find((x) => x.name === q.name).expr = e; });
   });
   const bad = ev.errors.has(q.name);
   const value = h('td', { class: `v${bad ? ' bad' : ''}`, text: bad ? 'error' : fmt(ev.values.get(q.name)), title: bad ? ev.errors.get(q.name) : null });

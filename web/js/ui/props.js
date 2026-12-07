@@ -2,7 +2,6 @@
 
 import { h } from './dom.js';
 import { print, num } from '../core/expr.js';
-import { parseChecked } from '../core/params.js';
 import * as M from '../core/model.js';
 
 const fmt = (v) => (Math.abs(v) < 1e-9 ? '0' : String(+v.toFixed(4)));
@@ -50,18 +49,18 @@ export function renderProps(el, app) {
   // ---- shape
   if (n.type === 'cube') {
     box.append(h('h4', { text: 'Size' }));
-    ['X', 'Y', 'Z'].forEach((a, i) => box.append(exprRow(app, n, a, `size.${a.toLowerCase()}`, () => n.size[i], (e) => { n.size[i] = e; })));
+    ['X', 'Y', 'Z'].forEach((a, i) => box.append(exprRow(app, n, a, `size.${a.toLowerCase()}`, () => n.size[i], (e) => { n.size[i] = e; }, { arrows: 'size', axis: a.toLowerCase() })));
     box.append(flags([check('Centered', n.center, (v) => app.commit('Center', () => { n.center = v; }))]));
   }
   if (n.type === 'cylinder') {
     box.append(h('h4', { text: 'Cylinder' }));
-    box.append(exprRow(app, n, 'Height', 'h', () => n.h, (e) => { n.h = e; }));
+    box.append(exprRow(app, n, 'Height', 'h', () => n.h, (e) => { n.h = e; }, { arrows: 'size' }));
     const word = n.diameter ? 'Diameter' : 'Radius';
     if (n.taper) {
-      box.append(exprRow(app, n, `${word} 1`, 'r1', () => n.r1, (e) => { n.r1 = e; }, { title: 'Bottom' }));
-      box.append(exprRow(app, n, `${word} 2`, 'r2', () => n.r2, (e) => { n.r2 = e; }, { title: 'Top' }));
+      box.append(exprRow(app, n, `${word} 1`, 'r1', () => n.r1, (e) => { n.r1 = e; }, { title: 'Bottom', arrows: 'size' }));
+      box.append(exprRow(app, n, `${word} 2`, 'r2', () => n.r2, (e) => { n.r2 = e; }, { title: 'Top', arrows: 'size' }));
     } else {
-      box.append(exprRow(app, n, word, 'r', () => n.r, (e) => { n.r = e; }));
+      box.append(exprRow(app, n, word, 'r', () => n.r, (e) => { n.r = e; }, { arrows: 'size' }));
     }
     box.append(flags([
       check('Diameter', n.diameter, (v) => app.commit('Radius / diameter', () => convertDiameter(n, v))),
@@ -72,16 +71,16 @@ export function renderProps(el, app) {
   }
   if (n.type === 'sphere') {
     box.append(h('h4', { text: 'Sphere' }));
-    box.append(exprRow(app, n, n.diameter ? 'Diameter' : 'Radius', 'r', () => n.r, (e) => { n.r = e; }));
+    box.append(exprRow(app, n, n.diameter ? 'Diameter' : 'Radius', 'r', () => n.r, (e) => { n.r = e; }, { arrows: 'size' }));
     box.append(flags([check('Diameter', n.diameter, (v) => app.commit('Radius / diameter', () => convertDiameter(n, v)))]));
     box.append(fnRow(app, n));
   }
 
   // ---- placement
   box.append(h('h4', {}, 'Translation ', h('small', { text: f.parent ? `— in the space of “${f.parent.name}”` : '— world coordinates' })));
-  ['X', 'Y', 'Z'].forEach((a, i) => box.append(exprRow(app, n, a, `translate.${a.toLowerCase()}`, () => n.translate[i], (e) => { n.translate[i] = e; }, { nudge: ['translate', i] })));
+  ['X', 'Y', 'Z'].forEach((a, i) => box.append(exprRow(app, n, a, `translate.${a.toLowerCase()}`, () => n.translate[i], (e) => { n.translate[i] = e; }, { arrows: 'move', axis: a.toLowerCase() })));
   box.append(h('h4', {}, 'Rotation ', h('small', { text: '— degrees, about its own origin (X, then Y, then Z)' })));
-  ['X', 'Y', 'Z'].forEach((a, i) => box.append(exprRow(app, n, a, `rotate.${a.toLowerCase()}`, () => n.rotate[i], (e) => { n.rotate[i] = e; }, { nudge: ['rotate', i] })));
+  ['X', 'Y', 'Z'].forEach((a, i) => box.append(exprRow(app, n, a, `rotate.${a.toLowerCase()}`, () => n.rotate[i], (e) => { n.rotate[i] = e; }, { arrows: 'rotate', axis: a.toLowerCase() })));
 
   // ---- world readout
   const info = app.scene.nodes.get(n.id);
@@ -127,13 +126,30 @@ function fnRow(app, n) {
   });
 }
 
-/** An expression input with its evaluated value, "make parameter" and optional nudge buttons. */
+const ARROWS = {
+  move: { x: ['←', '→'], y: ['↙', '↗'], z: ['↓', '↑'] },
+  rotate: { x: ['↻', '↺'], y: ['↻', '↺'], z: ['↻', '↺'] },
+  size: ['−', '+'],
+};
+
+function arrowTitle(kind, axis, sign, step) {
+  const A = axis ? axis.toUpperCase() : '';
+  if (kind === 'move') return `${sign < 0 ? '−' : '+'}${step} along ${A}`;
+  if (kind === 'rotate') return `${sign < 0 ? '−' : '+'}${step}° about ${A} (${sign < 0 ? 'clockwise' : 'counter-clockwise'} seen from +${A})`;
+  return `${sign < 0 ? 'Smaller' : 'Larger'} by ${step}`;
+}
+
+/**
+ * An expression input with its evaluated value, "make parameter" and optional arrow
+ * buttons (hold to repeat, Shift = ×10).
+ */
 function exprRow(app, n, label, key, get, set, opts = {}) {
   const cur = get();
   const input = h('input', { type: 'text', value: cur ? print(cur) : '', list: 'param-names', placeholder: opts.placeholder || '', title: opts.title || null });
   const val = h('span', { class: 'val' });
+  let curValue = null;
   if (cur) {
-    try { val.textContent = `= ${fmt(app.ev(cur))}`; } catch (e) { val.textContent = 'error'; val.title = e.message; val.classList.add('bad'); input.classList.add('bad'); }
+    try { curValue = app.ev(cur); val.textContent = `= ${fmt(curValue)}`; } catch (e) { val.textContent = 'error'; val.title = e.message; val.classList.add('bad'); input.classList.add('bad'); }
   }
   const commit = () => {
     const text = input.value.trim();
@@ -143,30 +159,31 @@ function exprRow(app, n, label, key, get, set, opts = {}) {
       input.value = cur ? print(cur) : '';
       return;
     }
-    let e;
-    try { e = parseChecked(text, app.project.params); } catch (err) {
-      input.classList.add('bad');
-      input.title = err.message;
-      app.message('error', `${n.name} · ${label}: ${err.message}`);
-      return;
-    }
-    app.commit(`Change ${label}`, () => set(e));
+    app.setExpression(`${n.name} · ${label}`, text, curValue, set);
   };
   input.addEventListener('change', commit);
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); if (e.key === 'Escape') { input.value = cur ? print(cur) : ''; input.blur(); } });
 
   const tools = [];
-  if (opts.nudge) {
-    const [field, axis] = opts.nudge;
-    const step = (e, sign) => {
-      const base = field === 'rotate' ? app.prefs.rotateStep : app.prefs.translateStep;
-      app.nudge(n.id, field, axis, sign * base * (e.shiftKey ? 10 : 1));
-    };
-    tools.push(
-      h('button', { title: 'Decrease by one step (Shift: ×10)', onclick: (e) => step(e, -1) }, '◀'),
-      h('button', { title: 'Increase by one step (Shift: ×10)', onclick: (e) => step(e, +1) }, '▶'),
-    );
+  if (opts.arrows && cur) {
+    const kind = opts.arrows;
+    const icons = kind === 'size' ? ARROWS.size : ARROWS[kind][opts.axis];
+    const base = kind === 'rotate' ? app.prefs.rotateStep : app.prefs.translateStep;
+    [-1, 1].forEach((sign, i) => {
+      const b = h('button', { class: `arrow${opts.axis ? ` ax-${opts.axis}` : ''}`, title: `${arrowTitle(kind, opts.axis, sign, base)} — hold to repeat, Shift ×10` }, icons[i]);
+      const delta = (e) => sign * base * (e.shiftKey ? 10 : 1);
+      b.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        // a value being typed in another field is committed first
+        const active = document.activeElement;
+        if (active && active.tagName === 'INPUT' && active.closest('#props')) { active.blur(); return; }
+        app.nudge(n.id, key, delta(e), true);
+      });
+      b.addEventListener('click', (e) => { if (e.detail === 0) app.nudge(n.id, key, delta(e), false); }); // keyboard
+      tools.push(b);
+    });
   }
   if (cur) tools.push(h('button', { title: 'Make this value a named parameter', onclick: () => app.makeParameter(n, key, get, set) }, 'P'));
-  return h('div', { class: 'prop' }, h('label', { text: label }), h('span', { class: 'expr' }, input, ...tools), val);
+  return h('div', { class: 'prop' }, h('label', { text: label, class: opts.axis ? `ax-${opts.axis}` : null }), h('span', { class: 'expr' }, input, ...tools), val);
 }

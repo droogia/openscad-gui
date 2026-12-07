@@ -37,8 +37,8 @@ function nextName(p, type) {
 export function makeNode(p, type) {
   const n = { id: p.nextId++, type, name: nextName(p, type), visible: true, translate: zero3(), rotate: zero3() };
   switch (type) {
-    case 'cube': Object.assign(n, { size: [num(10), num(10), num(10)], center: false }); break;
-    case 'cylinder': Object.assign(n, { h: num(10), r: num(5), r1: num(5), r2: num(3), diameter: false, taper: false, center: false, fn: null }); break;
+    case 'cube': Object.assign(n, { size: [num(10), num(10), num(10)], center: true }); break;
+    case 'cylinder': Object.assign(n, { h: num(10), r: num(5), r1: num(5), r2: num(3), diameter: false, taper: false, center: true, fn: null }); break;
     case 'sphere': Object.assign(n, { r: num(5), diameter: false, fn: null }); break;
     default: n.children = [];
   }
@@ -148,19 +148,21 @@ export function freeName(p, base, digits = 0) {
 // ---------------------------------------------------------------- moves and offsets (decision §5)
 
 /**
- * Move one axis of a node's translate/rotate by `delta`.
+ * Change one value of a node by `delta`. `key` is a slot key: 'translate.x',
+ * 'rotate.z', 'size.y', 'h', 'r', 'r1', 'r2'.
  * `policy` decides what happens when the trailing offset parameter is shared:
  *   null  → nothing is changed, returns { ask: { offset, clients } }
  *   'all' → the shared offset changes (every client moves)
- *   'this'→ a new offset is added for this slot only
+ *   'this'→ a new offset is added for this value only
  * Returns { changed: true, offset?: name } otherwise.
  */
-export function nudge(p, id, field, axis, delta, policy = null) {
+export function nudge(p, id, key, delta, policy = null) {
   const node = find(p, id).node;
-  const vec = node[field];
-  const e = vec[axis];
+  const slot = slots(node).find((s) => s.key === key);
+  if (!slot) throw new Error(`no value '${key}'`);
+  const e = slot.get();
   if (delta === 0) return { changed: false };
-  if (isNum(e)) { vec[axis] = num(e.v + delta); return { changed: true }; }
+  if (isNum(e)) { slot.set(num(e.v + delta)); return { changed: true }; }
 
   const tail = trailingOffset(p, e);
   if (tail) {
@@ -171,7 +173,7 @@ export function nudge(p, id, field, axis, delta, policy = null) {
     if (u.count === 1 || policy === 'all') {
       const v = tail.expr.v + delta;
       if (Math.abs(v) < 1e-9 && tail.kind === 'offset' && u.count === 1) {
-        vec[axis] = e.a; // drop "+ offsetNNN" and the parameter
+        slot.set(e.a); // drop "+ offsetNNN" and the parameter
         p.params = p.params.filter((q) => q !== tail);
       } else {
         tail.expr = num(v);
@@ -181,9 +183,12 @@ export function nudge(p, id, field, axis, delta, policy = null) {
   }
   const name = newOffsetName(p);
   p.params.push({ name, expr: num(delta), kind: 'offset' });
-  vec[axis] = bin('+', e, variable(name));
+  slot.set(bin('+', e, variable(name)));
   return { changed: true, offset: name };
 }
+
+/** Value keys that are sizes: they must stay positive (r1/r2 of a cone may be 0). */
+export const SIZE_KEYS = new Set(['size.x', 'size.y', 'size.z', 'h', 'r', 'r1', 'r2']);
 
 function trailingOffset(p, e) {
   if (e.t !== 'bin' || e.op !== '+' || e.b.t !== 'var') return null;
@@ -319,6 +324,44 @@ export function moveOut(p, id) {
   const pf = find(p, f.parent.id);
   f.list.splice(f.index, 1);
   pf.list.splice(pf.index + 1, 0, f.node);
+  return true;
+}
+
+/** True when `id` is `ancestorId` or inside it. */
+export function isInside(p, id, ancestorId) {
+  return pathTo(p, id).some((n) => n.id === ancestorId);
+}
+
+/**
+ * Move nodes next to, or into, a target. `where` is 'before', 'after' or 'inside'
+ * ('inside' appends to a group or operation). Translations are kept as they are: they
+ * are relative to the new parent from now on.
+ * `targetId` null with 'inside' moves to the end of the top level.
+ */
+export function moveTo(p, ids, targetId, where) {
+  const moving = topmost(p, ids);
+  if (targetId != null && moving.some((id) => isInside(p, targetId, id))) throw new Error('an object cannot be moved into itself');
+  // keep tree order
+  const order = [...walk(p.root)].map(({ node }) => node.id);
+  moving.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  const nodes = moving.map((id) => find(p, id).node);
+  for (const id of moving) { const f = find(p, id); f.list.splice(f.index, 1); }
+  if (targetId == null) { p.root.push(...nodes); return; }
+  const t = find(p, targetId);
+  if (where === 'inside') {
+    if (!t.node.children) throw new Error(`“${t.node.name}” is not a group or operation`);
+    t.node.children.push(...nodes);
+  } else {
+    t.list.splice(t.index + (where === 'after' ? 1 : 0), 0, ...nodes);
+  }
+}
+
+/** Move a node into the group or operation just above it (as its last child). */
+export function moveIn(p, id) {
+  const f = find(p, id);
+  const prev = f.list[f.index - 1];
+  if (!prev || !prev.children) return false;
+  moveTo(p, [id], prev.id, 'inside');
   return true;
 }
 

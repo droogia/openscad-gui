@@ -57,7 +57,7 @@ input[type=checkbox] { accent-color: var(--acid); width: 1.05em; height: 1.05em;
 /* ---------------------------------------------------------------- layout */
 #main {
   flex: 1; min-height: 0; display: grid; gap: 6px; padding: 6px;
-  grid-template-columns: minmax(340px, 22%) 1fr minmax(480px, 31%);
+  grid-template-columns: minmax(400px, 24%) 1fr minmax(480px, 30%);
 }
 .column { display: flex; flex-direction: column; gap: 6px; min-height: 0; min-width: 0; }
 .panel {
@@ -112,11 +112,11 @@ input[type=checkbox] { accent-color: var(--acid); width: 1.05em; height: 1.05em;
 }
 .props h4 small { text-transform: none; letter-spacing: 0; color: var(--dim); }
 .props h4:first-child { margin-top: 2px; }
-.prop { display: grid; grid-template-columns: 5.2em 1fr auto; align-items: center; gap: 5px; margin: 4px 0; }
+.prop { display: grid; grid-template-columns: 4.6em 1fr auto; align-items: center; gap: 5px; margin: 4px 0; }
 .prop > label { color: var(--dim); }
-.prop .val { font-family: var(--mono); font-size: .85em; color: var(--dim); min-width: 4.5em; text-align: right; }
+.prop .val { font-family: var(--mono); font-size: .85em; color: var(--dim); min-width: 3.5em; text-align: right; }
 .prop .val.bad { color: var(--red); }
-.prop.flags { grid-template-columns: 5.2em 1fr; }
+.prop.flags { grid-template-columns: 4.6em 1fr; }
 .prop.flags span { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .expr { display: flex; gap: 3px; min-width: 0; }
 .expr input { flex: 1; min-width: 0; font-family: var(--mono); }
@@ -222,3 +222,18 @@ textarea.manual {
 .modal .hint.error { color: var(--red); min-height: 1.2em; margin-bottom: 8px; }
 .modal .form .xyz { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .modal .form .xyz input { font-family: var(--mono); min-width: 0; }
+
+/* tree drag & drop */
+.row.drop-before { box-shadow: inset 0 3px 0 var(--acid); }
+.row.drop-after { box-shadow: inset 0 -3px 0 var(--acid); }
+.row.drop-inside { outline: 2px dashed var(--acid); background: #17301a; }
+.tree-end { min-height: 40px; }
+#tree.drop-end .tree-end { box-shadow: inset 0 3px 0 var(--acid); }
+/* axis colours and arrow buttons */
+.prop > label.ax-x { color: #ff6060; font-weight: bold; }
+.prop > label.ax-y { color: #50e050; font-weight: bold; }
+.prop > label.ax-z { color: #6a9cff; font-weight: bold; }
+.expr button.arrow { min-width: 1.8em; font-size: 1.05em; line-height: 1; padding: 2px 4px; user-select: none; touch-action: none; }
+.expr button.arrow.ax-x { color: #ff7070; }
+.expr button.arrow.ax-y { color: #60e860; }
+.expr button.arrow.ax-z { color: #7aa8ff; }

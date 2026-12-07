@@ -91,18 +91,18 @@ test('nudge: numbers change, expressions get a named offset', () => {
   const p = M.newProject();
   M.addParam(p, 'base_width', num(60));
   const a = M.insert(p, M.makeNode(p, 'cube'));
-  M.nudge(p, a.id, 'translate', 0, 5);
+  M.nudge(p, a.id, 'translate.x', 5);
   assert.equal(print(a.translate[0]), '5');
 
   a.translate[1] = parse('base_width + 2');
-  let r = M.nudge(p, a.id, 'translate', 1, 7.5);
+  let r = M.nudge(p, a.id, 'translate.y', 7.5);
   assert.equal(r.offset, 'offset001');
   assert.equal(print(a.translate[1]), 'base_width + 2 + offset001');
-  M.nudge(p, a.id, 'translate', 1, 2.5);
+  M.nudge(p, a.id, 'translate.y', 2.5);
   assert.equal(print(p.params.find((q) => q.name === 'offset001').expr), '10');
 
   // back to zero: the auto offset disappears
-  M.nudge(p, a.id, 'translate', 1, -10);
+  M.nudge(p, a.id, 'translate.y', -10);
   assert.equal(print(a.translate[1]), 'base_width + 2');
   assert.ok(!p.params.some((q) => q.name === 'offset001'));
 });
@@ -113,17 +113,17 @@ test('nudge: a shared offset asks, then moves all or only this object', () => {
   const a = M.insert(p, M.makeNode(p, 'cube'));
   const b = M.insert(p, M.makeNode(p, 'cube'));
   a.translate[0] = parse('w');
-  M.nudge(p, a.id, 'translate', 0, 4);          // creates offset001
+  M.nudge(p, a.id, 'translate.x', 4);          // creates offset001
   b.translate[0] = parse('w + offset001');      // the user reuses it
 
-  const ask = M.nudge(p, a.id, 'translate', 0, 1);
+  const ask = M.nudge(p, a.id, 'translate.x', 1);
   assert.deepEqual(ask.ask.clients, ['Cube 1', 'Cube 2']);
   assert.equal(print(p.params.find((q) => q.name === 'offset001').expr), '4');
 
-  M.nudge(p, a.id, 'translate', 0, 1, 'all');
+  M.nudge(p, a.id, 'translate.x', 1, 'all');
   assert.equal(print(p.params.find((q) => q.name === 'offset001').expr), '5');
 
-  M.nudge(p, a.id, 'translate', 0, 2, 'this');
+  M.nudge(p, a.id, 'translate.x', 2, 'this');
   assert.equal(print(a.translate[0]), 'w + offset001 + offset002');
   assert.equal(print(b.translate[0]), 'w + offset001');
 });
@@ -133,7 +133,7 @@ test('renaming a parameter follows every reference; offsets become user paramete
   M.addParam(p, 'gap', num(1));
   const a = M.insert(p, M.makeNode(p, 'cube'));
   a.translate[0] = parse('gap');
-  M.nudge(p, a.id, 'translate', 0, 3);
+  M.nudge(p, a.id, 'translate.x', 3);
   M.renameParam(p, 'offset001', 'lid_gap');
   assert.equal(print(a.translate[0]), 'gap + lid_gap');
   assert.equal(p.params.find((q) => q.name === 'lid_gap').kind, 'user');
@@ -162,11 +162,11 @@ test('difference: base first, subtractive objects keep their own transforms', ()
     '// Base',
     'difference() {',
     '    // Plate',
-    '    cube([60, 40, base_height]);',
+    '    cube([60, 40, base_height], center = true);',
     '',
     '    // Hole',
     '    translate([30, 20, -1])',
-    '        cylinder(h = base_height + 2, d = hole_diameter);',
+    '        cylinder(h = base_height + 2, d = hole_diameter, center = true);',
     '}',
   ].join('\n')), text);
   const scene = M.evaluateScene(p);
@@ -188,7 +188,7 @@ test('groups with a transform: braces on the last head, hidden objects disabled 
     'translate([0, 0, 5])',
     '    rotate([90, 0, 0]) {',
     '        // Cube 1',
-    '        cube([10, 10, 10]);',
+    '        cube([10, 10, 10], center = true);',
     '',
     '        // Sphere 1 (hidden)',
     '        *sphere(r = 5);',
@@ -236,6 +236,53 @@ test('OpenSCAD output parsing', () => {
   ].join('\n'), 'model.scad');
   assert.deepEqual(msgs.map((m) => [m.level, m.line]), [['warning', 12], ['error', 3], ['echo', null]]);
   assert.deepEqual(parseVersion('OpenSCAD version 2021.01'), { text: '2021.01', year: 2021 });
+});
+
+test('new cubes and cylinders are centered', () => {
+  const p = M.newProject();
+  p.fn = null;
+  M.insert(p, M.makeNode(p, 'cube'));
+  M.insert(p, M.makeNode(p, 'cylinder'));
+  const { text } = generate(p);
+  assert.ok(text.includes('cube([10, 10, 10], center = true);'));
+  assert.ok(text.includes('cylinder(h = 10, r = 5, center = true);'));
+});
+
+test('nudge works on sizes too', () => {
+  const p = M.newProject();
+  M.addParam(p, 'w', num(20));
+  const a = M.insert(p, M.makeNode(p, 'cube'));
+  M.nudge(p, a.id, 'size.x', 1);
+  assert.equal(print(a.size[0]), '11');
+  a.size[1] = parse('w');
+  M.nudge(p, a.id, 'size.y', 2);
+  assert.equal(print(a.size[1]), 'w + offset001');
+  const c = M.insert(p, M.makeNode(p, 'cylinder'));
+  M.nudge(p, c.id, 'h', -1);
+  assert.equal(print(c.h), '9');
+  assert.throws(() => M.nudge(p, c.id, 'size.x', 1));
+});
+
+test('moving objects back into a difference, and between groups', () => {
+  const p = M.newProject();
+  const [a, b, c] = ['cube', 'cylinder', 'sphere'].map((t) => M.insert(p, M.makeNode(p, t)));
+  const d = M.wrap(p, [a.id, b.id, c.id], 'difference');
+  M.moveOut(p, b.id);
+  assert.deepEqual(p.root.map((n) => n.name), ['Difference 1', 'Cylinder 1']);
+  // drop it back inside, at the end
+  M.moveTo(p, [b.id], d.id, 'inside');
+  assert.deepEqual(d.children.map((n) => n.name), ['Cube 1', 'Sphere 1', 'Cylinder 1']);
+  // drop it before the sphere
+  M.moveTo(p, [b.id], c.id, 'before');
+  assert.deepEqual(d.children.map((n) => n.name), ['Cube 1', 'Cylinder 1', 'Sphere 1']);
+  // out and back in with "move in" (into the container just above)
+  M.moveOut(p, c.id);
+  assert.ok(M.moveIn(p, c.id));
+  assert.deepEqual(d.children.map((n) => n.name), ['Cube 1', 'Cylinder 1', 'Sphere 1']);
+  assert.throws(() => M.moveTo(p, [d.id], a.id, 'after'));
+  // several at once keep their tree order
+  M.moveTo(p, [c.id, a.id], null, 'inside');
+  assert.deepEqual(p.root.map((n) => n.name), ['Difference 1', 'Cube 1', 'Sphere 1']);
 });
 
 test('duplicate: copy names and placement', () => {

@@ -1,8 +1,8 @@
 // Application wiring: state, commands, files and OpenSCAD jobs.
 
 import * as M from '../core/model.js';
-import { variable, print } from '../core/expr.js';
-import { validateName, parseChecked } from '../core/params.js';
+import { variable, print, parse, references, ExprError } from '../core/expr.js';
+import { validateName } from '../core/params.js';
 import { generate } from '../core/codegen.js';
 import { serialize, deserialize, hashText, baseName, dirName } from '../core/project.js';
 import { parseOutput, parseVersion } from '../core/messages.js';
@@ -14,7 +14,7 @@ import { renderProps } from './props.js';
 import { renderParams } from './params-panel.js';
 import { renderSource } from './source-panel.js';
 
-export const APP_VERSION = 'v000.2';
+export const APP_VERSION = 'v000.3';
 
 const DEFAULT_PREFS = {
   openscadPath: '',
@@ -198,35 +198,145 @@ async function duplicateSelection() {
       hint,
     );
     return () => {
-      try {
-        return { mode: mode.value, move: inputs.map((i) => parseChecked(i.value.trim() || '0', app.project.params)) };
-      } catch (e) {
-        return { error: e.message };
-      }
+      const texts = inputs.map((i) => i.value.trim() || '0');
+      try { texts.forEach((t) => parse(t)); } catch (e) { return { error: e.message }; }
+      return { mode: mode.value, texts };
     };
   }, 'Duplicate');
   if (!r) return;
   duplicateMode = r.mode;
+  let res;
+  try { res = await app.resolve(r.texts); } catch (e) { app.message('error', `Duplicate: ${e.message}`); return; }
+  if (!res) return;
   let copies = [];
-  if (app.commit('Duplicate', (p) => { copies = M.duplicate(p, ids, r.move, r.mode === 'absolute'); })) app.select(copies);
+  if (app.commit('Duplicate', (p) => {
+    for (const d of res.defs) M.addParam(p, d.name, d.expr);
+    copies = M.duplicate(p, ids, res.exprs, r.mode === 'absolute');
+  })) app.select(copies);
 }
 
-/** Move one axis by a step; a shared offset asks first (decision §5). */
-app.nudge = async function nudge(id, field, axis, delta) {
-  const probe = JSON.parse(JSON.stringify(app.project));
-  const r = M.nudge(probe, id, field, axis, delta, null);
+// ---------------------------------------------------------------- arrow buttons (hold to repeat)
+
+let held = false;
+window.addEventListener('pointerup', () => { held = false; });
+window.addEventListener('pointercancel', () => { held = false; });
+window.addEventListener('blur', () => { held = false; });
+
+/**
+ * Change a value by `delta` and keep repeating while the mouse button is held
+ * (`fromPointer`). The whole hold is one undo step. A shared offset asks first
+ * (decision §5); after that question there is no repeat.
+ */
+app.nudge = async function nudge(id, key, delta, fromPointer = false) {
+  held = fromPointer;
+  const kind = key.startsWith('rotate') ? 'Rotate' : key.startsWith('translate') ? 'Move' : 'Resize';
+  let r;
+  try { r = M.nudge(JSON.parse(JSON.stringify(app.project)), id, key, delta, null); } catch (e) { app.message('error', e.message); return; }
   let policy = null;
   if (r.ask) {
+    held = false;
     policy = await ask('Shared offset',
-      `This value ends with the offset “${r.ask.offset}”, which is also used by:\n\n  ${r.ask.clients.join('\n  ')}\n\nMove all of them, or only this object?`,
+      `This value ends with the offset “${r.ask.offset}”, which is also used by:\n\n  ${r.ask.clients.join('\n  ')}\n\nChange all of them, or only this object?`,
       [
         { label: 'Cancel', value: null },
         { label: 'Only this object (new offset)', value: 'this' },
-        { label: `Move all (${r.ask.clients.length})`, value: 'all', primary: true },
+        { label: `Change all (${r.ask.clients.length})`, value: 'all', primary: true },
       ]);
     if (!policy) return;
   }
-  app.commit(field === 'rotate' ? 'Rotate' : 'Move', (p) => M.nudge(p, id, field, axis, delta, policy));
+  const before = JSON.stringify(app.project);
+  let steps = 0;
+  const step = () => {
+    const trial = JSON.parse(JSON.stringify(app.project));
+    M.nudge(trial, id, key, delta, policy);
+    if (M.SIZE_KEYS.has(key)) {
+      const slot = M.slots(M.find(trial, id).node).find((s) => s.key === key);
+      let v = NaN;
+      try { v = M.evaluator(trial)(slot.get()); } catch { /* keep NaN */ }
+      const min = key === 'r1' || key === 'r2' ? 0 : 1e-9;
+      if (!(v >= min)) { app.message('warning', 'A size cannot become zero or negative.'); return false; }
+    }
+    app.project = trial;
+    steps++;
+    app.file.dirty = true;
+    app.refresh();
+    return true;
+  };
+  const finish = () => {
+    if (!steps) return;
+    app.history.past.push(before);
+    if (app.history.past.length > app.history.limit) app.history.past.shift();
+    app.history.future = [];
+    changed();
+  };
+  if (!step() || !held) { finish(); return; }
+  await new Promise((res) => {
+    let timer = setTimeout(function tick() {
+      if (!held || !step()) { res(); return; }
+      timer = setTimeout(tick, 70);
+    }, 420);
+    const stop = () => { if (!held) { clearTimeout(timer); res(); window.removeEventListener('pointerup', stop); } };
+    window.addEventListener('pointerup', stop);
+  });
+  held = false;
+  finish();
+  if (steps > 1) app.message('info', `${kind}: ${steps} steps.`);
+};
+
+/**
+ * Parse expressions typed by the user. Names that are not parameters yet are offered
+ * for definition (spec §4.1). Resolves { exprs, defs } — defs to be added with the
+ * change in the same undo step — or null when cancelled. Throws on syntax errors.
+ * `current` is the field's present value, proposed when the text is just a new name.
+ */
+app.resolve = async function resolve(texts, current = null) {
+  const exprs = texts.map((t) => parse(t));
+  const known = new Set(app.project.params.map((q) => q.name));
+  const unknown = [...new Set(exprs.flatMap((e) => [...references(e)]))].filter((n) => !known.has(n));
+  if (!unknown.length) return { exprs, defs: [] };
+  for (const n of unknown) {
+    const err = validateName(n, app.project.params);
+    if (err) throw new ExprError(err);
+  }
+  const single = exprs.length === 1 && exprs[0].t === 'var' && current != null;
+  const values = await formDialog(unknown.length === 1 ? `New parameter “${unknown[0]}”` : 'New parameters', (form) => {
+    form.append(h('div', { class: 'hint', text: `${unknown.map((n) => `“${n}”`).join(', ')} ${unknown.length === 1 ? 'is' : 'are'} not defined yet. Give ${unknown.length === 1 ? 'it a value' : 'them values'} (a number or an expression) to create ${unknown.length === 1 ? 'it' : 'them'}:` }));
+    const inputs = unknown.map((n) => {
+      const i = h('input', { type: 'text', list: 'param-names', value: single ? String(+current.toFixed(6)) : '' });
+      form.append(h('label', { text: n }), i);
+      return i;
+    });
+    return () => {
+      try {
+        return inputs.map((i, k) => {
+          const t = i.value.trim();
+          if (!t) throw new Error(`enter a value for ${unknown[k]}`);
+          const e = parse(t);
+          // the new names may refer to each other (not to themselves)
+          for (const r of references(e)) {
+            if (r === unknown[k]) throw new Error(`${r} cannot refer to itself`);
+            if (!known.has(r) && !unknown.includes(r)) throw new Error(`${unknown[k]}: unknown parameter '${r}'`);
+          }
+          return e;
+        });
+      } catch (e) {
+        return { error: e.message };
+      }
+    };
+  }, 'Create');
+  if (!values) return null;
+  return { exprs, defs: unknown.map((name, k) => ({ name, expr: values[k] })) };
+};
+
+/** Parse one expression (defining new names if needed) and apply it as one undo step. */
+app.setExpression = async function setExpression(label, text, current, set) {
+  let r;
+  try { r = await app.resolve([text], current); } catch (e) { app.message('error', `${label}: ${e.message}`); return false; }
+  if (!r) { app.refresh(); return false; }
+  return app.commit(label, (p) => {
+    for (const d of r.defs) M.addParam(p, d.name, d.expr);
+    set(r.exprs[0], p);
+  });
 };
 
 const KEY_WORDS = {
@@ -243,6 +353,27 @@ app.makeParameter = async function makeParameter(node, key, get, set) {
   const name = await promptText('New parameter', 'Name', suggestion, (v) => validateName(v, app.project.params));
   if (!name) return;
   app.commit(`Parameter ${name}`, (p) => { M.addParam(p, name, get()); set(variable(name)); });
+};
+
+/** Move objects next to / into a target (tree drag & drop, "⇥ In"). */
+app.moveTo = function moveTo(ids, targetId, where) {
+  let container = null;
+  const ok = app.commit('Move in tree', (p) => {
+    if (where === 'into-previous') {
+      const f = M.find(p, ids[0]);
+      container = f.list[f.index - 1];
+      M.moveTo(p, ids, container.id, 'inside');
+    } else {
+      M.moveTo(p, ids, targetId, where);
+      container = where === 'inside' ? M.find(p, targetId)?.node : M.find(p, ids[0])?.parent;
+    }
+  });
+  if (ok && container) {
+    const z = (v) => v.every((e) => e.t === 'num' && e.v === 0);
+    if (!z(container.translate) || !z(container.rotate)) {
+      app.message('info', `“${container.name}” has its own translation/rotation: the moved objects are now placed relative to it.`);
+    }
+  }
 };
 
 function moveSelection(dir) {
@@ -711,6 +842,7 @@ function updateButtons() {
     unwrap: !locked && !!(f && f.node.children),
     duplicate: !locked && sel > 0, delete: !locked && sel > 0,
     moveUp: !locked && !!f, moveDown: !locked && !!f, moveOut: !locked && !!(f && f.parent),
+    moveIn: !locked && !!(f && f.index > 0 && f.list[f.index - 1].children),
     launch: B.isDesktop && !!app.openscad.exe, render: B.isDesktop && !!app.openscad.exe,
     check: B.isDesktop && !!app.openscad.exe, export: B.isDesktop && !!app.openscad.exe,
   };
@@ -737,6 +869,7 @@ const COMMANDS = {
   unwrap: unwrapSelection, duplicate: duplicateSelection, delete: deleteSelection,
   moveUp: () => moveSelection(-1), moveDown: () => moveSelection(1),
   moveOut: () => app.primary != null && app.commit('Move out', (p) => M.moveOut(p, app.primary)),
+  moveIn: () => app.primary != null && app.moveTo(M.topmost(app.project, app.selection), null, 'into-previous'),
   launch, render, check: () => check(false), export: exportModel, prefs: preferences,
   clearMessages: () => { app.log = []; app.messages = []; renderMessages(); },
   copySource: async () => {

@@ -21,9 +21,11 @@ function build() {
   M.addParam(p, 'base_width', num(60));
   const a = M.insert(p, M.makeNode(p, 'cube'));
   a.name = 'Wall A';
+  a.center = false; // as in the specification's example
   a.size = [variable('base_width'), variable('wall_thickness'), num(20)];
   const b = M.insert(p, M.makeNode(p, 'cube'));
   b.name = 'Wall B';
+  b.center = false;
   b.size = [variable('base_width'), variable('wall_thickness'), num(20)];
   b.rotate = [num(0), num(0), num(45)];
   b.translate = [num(80), num(10), parse('wall_thickness * 2')];

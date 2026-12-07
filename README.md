@@ -11,7 +11,7 @@ The browser version can build, save and open projects. Launching OpenSCAD, rende
 checking and exporting need the desktop application (below), because a web page cannot
 start programs.
 
-Status: **v000.2 — milestone M1** (see [IMPLEMENTATION.md](IMPLEMENTATION.md)). Gizmos
+Status: **v000.3 — milestone M1** (see [IMPLEMENTATION.md](IMPLEMENTATION.md)). Gizmos
 and snapping come in the next milestones.
 
 ## What the generated code looks like
@@ -48,8 +48,8 @@ Every object is rotated about its own origin first and translated afterwards
 
 | Area | What it does |
 |---|---|
-| **Objects** (left, top) | The model tree. Click to select, Ctrl+click to add to the selection, Shift+click for a range, double-click to rename, ◉ to hide/show. ▲ ▼ reorder, ⇤ Out moves an object out of its group. |
-| **Properties** (left, bottom) | Size, translation and rotation of the selected object. Every field takes a number or an expression (`base_height + 2`). ◀ ▶ move by one step (Shift: ×10), **P** turns the value into a named parameter. The World readout shows where the object really is. |
+| **Objects** (left, top) | The model tree. Click to select, Ctrl+click to add to the selection, Shift+click for a range, double-click to rename, ◉ to hide/show. Drag objects to reorder them or to move them into or out of groups and operations (drop on the middle of a group's row to put it inside). ▲ ▼ reorder, ⇥ In moves an object into the group or operation just above it, ⇤ Out moves it out. |
+| **Properties** (left, bottom) | Size, translation and rotation of the selected object. Every field takes a number, a parameter name or an expression (`base_height + 2`); a name that does not exist yet is offered for creation. The arrow buttons change the value by one step: − + for sizes, ← → ↙ ↗ ↓ ↑ to move along X, Y, Z, ↻ ↺ to rotate. Hold them to repeat (one undo step per hold), Shift for ×10. **P** turns the value into a named parameter. The World readout shows where the object really is. |
 | **Viewport** (centre) | Orbit with the left mouse button, pan with the right one, zoom with the wheel. Click an object to select it. Standard views, Fit (F), perspective/orthographic, grid. In a difference the subtracted objects are red ghosts, in an intersection the operands are translucent blue. |
 | **OpenSCAD render** (centre tab) | **Render** (F5) lets OpenSCAD render the model from the viewport camera: this is the real geometry. |
 | **Messages** (centre, bottom) | Errors and warnings. OpenSCAD is asked to check the source after every change; click a message to select its object. |
@@ -68,7 +68,9 @@ everything inside them. A dialog asks where the copy goes: *move the copy by* X,
 (`pitch`, `base_width + 5`). The copy is named `Plate (2)`, `Plate (3)`, … and stays
 selected, ready to be moved further. Copies use the same parameters as the original.
 
-**Offsets.** Moving with ◀ ▶ a value that is an expression (for example
+**New objects** are centered on their origin (cube and cylinder `center = true`, like a sphere); untick *Centered* to place them by their corner / base instead.
+
+**Offsets.** Moving with the arrow buttons a value that is an expression (for example
 `base_width + 2`) keeps the expression and adds a named offset parameter:
 `base_width + 2 + offset001`, with `offset001 = 1`. Further moves change the offset.
 If the offset is also used elsewhere you are asked whether to move all its users or
