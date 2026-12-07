@@ -12,6 +12,7 @@ const STYLE = {
   subtract: { color: 0xff4040, opacity: 0.28, edge: 0xff6060 },
   intersect: { color: 0x3ec8ff, opacity: 0.35, edge: 0x5fd4ff },
   placeholder: { color: 0x8a8a8a, opacity: 0.35, edge: 0xb0b0b0 },
+  part: { color: 0xc8d0d4, opacity: 0.18, edge: 0x7f8a8f },   // inside a hull / minkowski
 };
 const SELECTED_EDGE = 0x39ff14;
 
@@ -29,7 +30,8 @@ const m4 = (a) => new THREE.Matrix4().fromArray(a);
 const DEG = Math.PI / 180;
 
 export class Viewport {
-  constructor(el, { onPick, onGizmoEnd, onFaceSnap }) {
+  constructor(el, { onPick, onGizmoEnd, onFaceSnap, onMeasure }) {
+    this.onMeasure = onMeasure;
     this.el = el;
     this.onPick = onPick;
     this.onGizmoEnd = onGizmoEnd;
@@ -75,7 +77,7 @@ export class Viewport {
       if (!down || e.button !== 0) return;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       down = null;
-      if (moved < 4) { if (this.snapState) this.faceSnapClick(e); else this.pick(e); }
+      if (moved < 4) { if (this.measureState) this.measureClick(); else if (this.snapState) this.faceSnapClick(e); else this.pick(e); }
     });
 
     this.readout = document.createElement('div');
@@ -83,6 +85,7 @@ export class Viewport {
     el.appendChild(this.readout);
     this.setupGizmos();
     this.setupFaceSnap();
+    this.setupMeasure();
     this.viewcube = new ViewCube(el, this);
 
     // double-click: go one level into the selected group
@@ -137,7 +140,7 @@ export class Viewport {
       if (!info.mesh || !info.visible) continue;
       const id = info.node.id;
       const style = info.placeholder ? STYLE.placeholder : STYLE[info.role] || STYLE.solid;
-      const sel = selected.has(id);
+      const sel = selected.has(id) || (info.chain || []).some((c) => selected.has(c));
       const geom = new THREE.BufferGeometry();
       geom.setAttribute('position', new THREE.Float32BufferAttribute(info.mesh.positions, 3));
       geom.setIndex(info.mesh.indices);
@@ -166,10 +169,11 @@ export class Viewport {
       holder.userData.world = info.world;
       holder.userData.mesh = info.mesh;
       holder.userData.id = id;
+      holder.userData.chain = info.chain || [];
       if (!this.holders.has(id)) this.holders.set(id, holder);
       this.models.add(holder);
     }
-    this.setGizmoTarget(this.snapState ? null : gizmo);
+    this.setGizmoTarget(this.snapState || this.measureState ? null : gizmo);
     this.render();
   }
 
@@ -182,7 +186,7 @@ export class Viewport {
     const hits = this.raycaster.intersectObjects(meshes, false);
     // prefer solid objects over translucent ghosts in front of them
     const hit = hits.find((h) => !h.object.material.transparent) || hits[0];
-    this.onPick(hit ? hit.object.userData.id : null, e.ctrlKey || e.shiftKey || e.metaKey, drill);
+    this.onPick(hit ? hit.object.userData.id : null, e.ctrlKey || e.shiftKey || e.metaKey, drill, hit ? hit.object.parent.userData.chain : []);
   }
 
   bounds() {
@@ -381,7 +385,9 @@ export class Viewport {
     }
     if (!target) return;
     const origin = new THREE.Vector3().setFromMatrixPosition(m4(target.world));
-    const qParent = new THREE.Quaternion().setFromRotationMatrix(m4(target.parent));
+    // rotation part only (a parent may scale or mirror)
+    const rot = (a) => { const q = new THREE.Quaternion(); m4(a).decompose(new THREE.Vector3(), q, new THREE.Vector3()); return q; };
+    const qParent = rot(target.parent);
     const [rx, ry, rz] = target.r;
     this.tcMove.proxy.position.copy(origin);
     this.tcMove.proxy.quaternion.copy(qParent);
@@ -392,7 +398,7 @@ export class Viewport {
     ];
     this.tcRotate.forEach((tc, k) => {
       tc.proxy.position.copy(origin);
-      tc.proxy.quaternion.setFromRotationMatrix(m4(frames[k]));
+      tc.proxy.quaternion.copy(rot(frames[k]));
     });
   }
 
@@ -432,7 +438,7 @@ export class Viewport {
     if (tc === this.tcMove) {
       // movement in the parent's axes
       const w = tc.proxy.position.clone().sub(d.start);
-      const raw = G.applyDir(G.invertRigid(t.parent), [w.x, w.y, w.z]);
+      const raw = G.applyDir(G.invert(t.parent), [w.x, w.y, w.z]);
       const step = this.snap.move;
       const delta = raw.map((r, k) => {
         if (Math.abs(r) < 1e-6) return 0;
@@ -471,7 +477,7 @@ export class Viewport {
     // preview: move the displayed meshes of the subtree
     const before = G.multiply(t.parent, G.nodeMatrix(t.t, t.r));
     const after = G.multiply(t.parent, G.nodeMatrix(newT, newR));
-    const c = G.multiply(after, G.invertRigid(before));
+    const c = G.multiply(after, G.invert(before));
     for (const id of t.ids) {
       const h = this.holders.get(id);
       if (h) h.matrix.fromArray(G.multiply(c, h.userData.world));
@@ -489,6 +495,118 @@ export class Viewport {
     return p ? p.sub(d.start) : null;
   }
 
+  // ---------------------------------------------------------------- measuring
+  //
+  // Click two points: a corner of an object when the pointer is near one (12 px),
+  // otherwise the point on the surface. The faces under the two clicks are kept too, for
+  // the gap or the angle between them.
+
+  setupMeasure() {
+    this.measureState = null;
+    this.measureGroup = new THREE.Group();
+    this.measureGroup.renderOrder = 20;
+    this.scene.add(this.measureGroup);
+    this.renderer.domElement.addEventListener('pointermove', () => { if (this.measureState) this.measureHover(); });
+  }
+
+  startMeasure() {
+    this.stopFaceSnap();
+    this.measureState = { a: null };
+    this.setGizmoTarget(null);
+    this.renderer.domElement.style.cursor = 'crosshair';
+    this.showReadout('Measure: click the first point (corners snap; Esc to stop)');
+    this.render();
+  }
+
+  stopMeasure() {
+    if (!this.measureState) return;
+    this.measureState = null;
+    this.clearMeasure();
+    this.renderer.domElement.style.cursor = '';
+    this.readout.style.display = 'none';
+    this.render();
+  }
+
+  clearMeasure(keep = 0) {
+    for (const o of [...this.measureGroup.children].slice(keep)) {
+      this.measureGroup.remove(o);
+      o.geometry.dispose();
+      o.material.dispose();
+    }
+  }
+
+  /** The point under the pointer: { point:[x,y,z], corner: bool, face, id } or null. */
+  measurePoint() {
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const meshes = [];
+    this.models.traverse((o) => { if (o.isMesh) meshes.push(o); });
+    const hit = this.raycaster.intersectObjects(meshes, false)[0];
+    if (!hit) return null;
+    const holder = hit.object.parent;
+    const mesh = holder.userData.mesh, m = holder.userData.world;
+    const face = G.planarFace(mesh, hit.faceIndex, m);
+    // nearest corner on the screen
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const toScreen = (pt) => {
+      const v = new THREE.Vector3(...pt).project(this.camera);
+      return [(v.x + 1) / 2 * rect.width, (1 - v.y) / 2 * rect.height];
+    };
+    const ptr = [(this.pointerNdc.x + 1) / 2 * rect.width, (1 - this.pointerNdc.y) / 2 * rect.height];
+    let best = null, bestD = 12;
+    const P = mesh.positions;
+    for (let i = 0; i < P.length; i += 3) {
+      const w = G.applyPoint(m, [P[i], P[i + 1], P[i + 2]]);
+      const sp = toScreen(w);
+      const d = Math.hypot(sp[0] - ptr[0], sp[1] - ptr[1]);
+      if (d < bestD) { bestD = d; best = w; }
+    }
+    const p = hit.point;
+    return { point: best || [p.x, p.y, p.z], corner: !!best, face, id: holder.userData.id };
+  }
+
+  marker(pt, color) {
+    const r = this.camera.position.distanceTo(new THREE.Vector3(...pt)) * 0.006 / (this.isOrtho ? this.ortho.zoom : 1);
+    const o = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), new THREE.MeshBasicMaterial({ color, depthTest: false }));
+    o.position.set(...pt);
+    o.renderOrder = 20;
+    this.measureGroup.add(o);
+  }
+
+  measureHover() {
+    const st = this.measureState;
+    this.clearMeasure(st.keep || 0); // keep the picked points and the last result
+    const q = this.measurePoint();
+    if (q) this.marker(q.point, q.corner ? 0x39ff14 : 0xffc04d);
+    this.render();
+  }
+
+  measureClick() {
+    const st = this.measureState;
+    const q = this.measurePoint();
+    if (!q) return;
+    if (!st.a) {
+      this.clearMeasure();
+      st.a = q;
+      this.marker(q.point, 0xffa040);
+      st.keep = 1;
+      this.showReadout('Measure: click the second point');
+      this.render();
+      return;
+    }
+    const a = st.a, b = q;
+    this.clearMeasure(1);
+    this.marker(b.point, 0xffa040);
+    const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...a.point), new THREE.Vector3(...b.point)]);
+    const line = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xffa040, depthTest: false }));
+    line.renderOrder = 20;
+    this.measureGroup.add(line);
+    st.keep = 3;
+    st.a = null; // the next click starts a new measurement
+    this.showReadout('Measure: click a first point for a new measurement (Esc to stop)');
+    this.render();
+    this.onMeasure(a, b);
+  }
+
   // ---------------------------------------------------------------- face snapping (spec §7.2)
   //
   // Click a face of the selected object, then a face of another object: the first one
@@ -503,6 +621,7 @@ export class Viewport {
 
   /** Start: `ids` = the subtree of the object that will move. */
   startFaceSnap(ids) {
+    this.stopMeasure();
     this.snapState = { ids: new Set(ids), first: null };
     this.setGizmoTarget(null);
     this.renderer.domElement.style.cursor = 'crosshair';
@@ -526,7 +645,8 @@ export class Viewport {
     this.models.traverse((o) => { if (o.isMesh) meshes.push(o); });
     const hits = this.raycaster.intersectObjects(meshes, false);
     const st = this.snapState;
-    const want = (h) => (st.first ? !st.ids.has(h.object.parent.userData.id) : st.ids.has(h.object.parent.userData.id));
+    const mine = (h) => st.ids.has(h.object.parent.userData.id) || (h.object.parent.userData.chain || []).some((c) => st.ids.has(c));
+    const want = (h) => (st.first ? !mine(h) : mine(h));
     const hit = hits.find(want);
     if (!hit) return null;
     const holder = hit.object.parent;

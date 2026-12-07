@@ -219,8 +219,9 @@ export function planarFace(mesh, tri, m = identity()) {
   const corner = (t, k) => applyPoint(m, [P[I[t * 3 + k] * 3], P[I[t * 3 + k] * 3 + 1], P[I[t * 3 + k] * 3 + 2]]);
   const triangle = (t) => [corner(t, 0), corner(t, 1), corner(t, 2)];
   const [a, b, c] = triangle(tri);
+  const flip = det3(m) < 0 ? -1 : 1; // a mirror reverses the winding
   const nRaw = cross(sub(b, a), sub(c, a));
-  const normal = scale(nRaw, 1 / len(nRaw));
+  const normal = scale(nRaw, flip / len(nRaw));
   const d = dot(normal, a);
   let size = 0;
   for (let i = 0; i < P.length; i++) size = Math.max(size, Math.abs(P[i]));
@@ -232,7 +233,7 @@ export function planarFace(mesh, tri, m = identity()) {
     const n = cross(sub(q, p), sub(r, p));
     const ln = len(n);
     if (ln < 1e-12) continue;
-    if (dot(n, normal) / ln < 1 - 1e-6) continue;
+    if (flip * dot(n, normal) / ln < 1 - 1e-6) continue;
     if (Math.abs(dot(normal, p) - d) > eps) continue;
     tris.push(t);
     const ar = ln / 2;
@@ -404,4 +405,139 @@ export function textBox(text, size, h, halign, valign, center) {
   const z0 = center ? -h / 2 : 0;
   for (let i = 0; i < m.positions.length; i += 3) { m.positions[i] += x0; m.positions[i + 1] += y0; m.positions[i + 2] += z0; }
   return m;
+}
+
+// ---------------------------------------------------------------- general matrices, convex hull
+
+/** Determinant of the 3×3 part (negative for a mirror). */
+export function det3(m) {
+  return m[0] * (m[5] * m[10] - m[9] * m[6]) - m[4] * (m[1] * m[10] - m[9] * m[2]) + m[8] * (m[1] * m[6] - m[5] * m[2]);
+}
+
+/** Inverse of an affine matrix (rotation, scale, mirror, translation). */
+export function invert(m) {
+  const d = det3(m);
+  if (Math.abs(d) < 1e-15) throw new Error('matrix cannot be inverted');
+  const r = identity();
+  r[0] = (m[5] * m[10] - m[9] * m[6]) / d;
+  r[4] = -(m[4] * m[10] - m[8] * m[6]) / d;
+  r[8] = (m[4] * m[9] - m[8] * m[5]) / d;
+  r[1] = -(m[1] * m[10] - m[9] * m[2]) / d;
+  r[5] = (m[0] * m[10] - m[8] * m[2]) / d;
+  r[9] = -(m[0] * m[9] - m[8] * m[1]) / d;
+  r[2] = (m[1] * m[6] - m[5] * m[2]) / d;
+  r[6] = -(m[0] * m[6] - m[4] * m[2]) / d;
+  r[10] = (m[0] * m[5] - m[4] * m[1]) / d;
+  for (let i = 0; i < 3; i++) r[12 + i] = -(r[i] * m[12] + r[4 + i] * m[13] + r[8 + i] * m[14]);
+  return r;
+}
+
+export function scaling([x, y, z]) {
+  const m = identity();
+  m[0] = x; m[5] = y; m[10] = z;
+  return m;
+}
+
+/** OpenSCAD mirror([1,0,0]) etc.: reflection across the plane through the origin. */
+export function mirroring(axis) {
+  return scaling([axis === 0 ? -1 : 1, axis === 1 ? -1 : 1, axis === 2 ? -1 : 1]);
+}
+
+/**
+ * Convex hull of points [[x,y,z], ...] (incremental algorithm). Returns a mesh with
+ * outward triangles, or null when the points are flat or too few.
+ */
+export function convexHull(input) {
+  const seen = new Map();
+  for (const p of input) seen.set(`${Math.round(p[0] * 1e6)},${Math.round(p[1] * 1e6)},${Math.round(p[2] * 1e6)}`, p);
+  const pts = [...seen.values()];
+  if (pts.length < 4) return null;
+  let scaleSize = 0;
+  for (const p of pts) scaleSize = Math.max(scaleSize, Math.abs(p[0]), Math.abs(p[1]), Math.abs(p[2]));
+  const eps = 1e-9 * Math.max(1, scaleSize);
+  // starting tetrahedron from extreme points
+  let i0 = 0, i1 = 0;
+  for (let i = 1; i < pts.length; i++) { if (pts[i][0] < pts[i0][0]) i0 = i; if (pts[i][0] > pts[i1][0]) i1 = i; }
+  if (i0 === i1) i1 = pts.findIndex((p, i) => i !== i0 && len(sub(p, pts[i0])) > eps);
+  if (i1 < 0) return null;
+  const lineDist = (p) => len(cross(sub(p, pts[i0]), sub(pts[i1], pts[i0])));
+  let i2 = -1, best = eps;
+  pts.forEach((p, i) => { const d = lineDist(p); if (d > best) { best = d; i2 = i; } });
+  if (i2 < 0) return null;
+  const n0 = cross(sub(pts[i1], pts[i0]), sub(pts[i2], pts[i0]));
+  let i3 = -1;
+  best = eps * len(n0);
+  pts.forEach((p, i) => { const d = Math.abs(dot(n0, sub(p, pts[i0]))); if (d > best) { best = d; i3 = i; } });
+  if (i3 < 0) return null;
+  const faces = [];
+  const edges = new Map(); // "a,b" → face
+  const addFace = (a, b, c) => {
+    const n = cross(sub(pts[b], pts[a]), sub(pts[c], pts[a]));
+    const l = len(n);
+    const f = { v: [a, b, c], n: scale(n, 1 / l), d: dot(scale(n, 1 / l), pts[a]), alive: true };
+    faces.push(f);
+    edges.set(`${a},${b}`, f); edges.set(`${b},${c}`, f); edges.set(`${c},${a}`, f);
+    return f;
+  };
+  const centre = scale(add(add(pts[i0], pts[i1]), add(pts[i2], pts[i3])), 0.25);
+  const tri = (a, b, c) => {
+    const n = cross(sub(pts[b], pts[a]), sub(pts[c], pts[a]));
+    return dot(n, sub(centre, pts[a])) > 0 ? addFace(a, c, b) : addFace(a, b, c);
+  };
+  tri(i0, i1, i2); tri(i0, i1, i3); tri(i0, i2, i3); tri(i1, i2, i3);
+  const used = new Set([i0, i1, i2, i3]);
+  for (let pi = 0; pi < pts.length; pi++) {
+    if (used.has(pi)) continue;
+    const p = pts[pi];
+    const visible = faces.filter((f) => f.alive && dot(f.n, p) - f.d > eps);
+    if (!visible.length) continue;
+    const vis = new Set(visible);
+    const horizon = [];
+    for (const f of visible) {
+      for (let k = 0; k < 3; k++) {
+        const a = f.v[k], b = f.v[(k + 1) % 3];
+        const other = edges.get(`${b},${a}`);
+        if (!other || !vis.has(other)) horizon.push([a, b]);
+      }
+    }
+    for (const f of visible) {
+      f.alive = false;
+      for (let k = 0; k < 3; k++) {
+        const key = `${f.v[k]},${f.v[(k + 1) % 3]}`;
+        if (edges.get(key) === f) edges.delete(key);
+      }
+    }
+    for (const [a, b] of horizon) addFace(a, b, pi);
+  }
+  const positions = [], indices = [], remap = new Map();
+  for (const f of faces) {
+    if (!f.alive) continue;
+    for (const v of f.v) {
+      if (!remap.has(v)) { remap.set(v, positions.length / 3); positions.push(...pts[v]); }
+      indices.push(remap.get(v));
+    }
+  }
+  return { positions, indices };
+}
+
+/** Vertices of a mesh after a matrix, as [[x,y,z], ...]. */
+export function meshPoints(mesh, m = identity()) {
+  const out = [];
+  for (let i = 0; i < mesh.positions.length; i += 3) out.push(applyPoint(m, [mesh.positions[i], mesh.positions[i + 1], mesh.positions[i + 2]]));
+  return out;
+}
+
+/** Minkowski sum of convex point sets: hull of all pairwise sums, reduced at each step. */
+export function minkowskiHull(sets) {
+  let acc = null;
+  for (const s of sets) {
+    const h = convexHull(s);
+    const verts = h ? meshPoints(h) : s;
+    if (!acc) { acc = verts; continue; }
+    const sums = [];
+    for (const a of acc) for (const b of verts) sums.push([a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
+    const hh = convexHull(sums);
+    acc = hh ? meshPoints(hh) : sums;
+  }
+  return acc ? convexHull(acc) : null;
 }

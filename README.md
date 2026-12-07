@@ -12,7 +12,7 @@ The browser version can build, save and open projects. Launching OpenSCAD, rende
 checking and exporting need the desktop application (below), because a web page cannot
 start programs.
 
-Status: **v000.9 — M4, loops, parametric snapping, more shapes** (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
+Status: **v001.0 — all planned milestones** (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
 
 ## What the generated code looks like
 
@@ -70,6 +70,29 @@ height), *Text* (text, size, height, font, alignment; the viewport shows a box o
 the right size, Render shows the letters) and *Import STL* (a file next to the `.scad`
 file, or any path; the viewport shows the real mesh, so it can be snapped to).
 
+**Operations.** Union, Difference, Intersection and Group are in the toolbar; **Ops ▾**
+adds *Hull* (the convex envelope of the objects inside: the viewport shows the real
+result, the parts as ghosts), *Minkowski* (sweeps one shape around another, e.g. a cube
+and a small sphere for rounded edges; the viewport result is exact for convex shapes),
+*Mirror* (across the X, Y or Z plane through the group's origin, optionally keeping the
+original: `for (mirrored = [0, 1]) mirror([mirrored, 0, 0])`) and *Scale* (factors per
+axis).
+
+**Linked copies.** **⧈ Linked copy** (Ctrl+Shift+D) makes copies that share one shape:
+the shape becomes an OpenSCAD `module`, listed under *Shapes* at the bottom of the
+object tree, and each copy places it with its own translation and rotation. Change the
+objects inside the shape once and every copy follows; *Make independent* turns a copy
+back into ordinary objects. In the viewport a click selects the copy, a double-click goes
+into its shape.
+
+**Measure** (⟷, M): click two points (corners snap when the pointer is near one): the
+panel shows the distance and ΔX/ΔY/ΔZ, plus the gap between the two faces when they are
+parallel or the angle between them otherwise. **→ P** keeps a value as a parameter.
+
+**Dependencies** (centre tab): parameters in columns by level, the objects that use them
+on the right. Click a parameter to see what it changes (green) and what it depends on
+(blue); click an object to select it.
+
 **Duplicating.** Duplicate (Ctrl+D) copies the selected objects or groups, with
 everything inside them. A dialog asks where the copy goes: *move the copy by* X, Y, Z
 (added to the original's translation; 0, 0, 0 leaves it on top of the original) or
@@ -114,8 +137,8 @@ along: in OpenSCAD enable **Design → Automatic Reload and Preview**.
 AMF through OpenSCAD.
 
 **Shortcuts.** Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+Z undo,
-Ctrl+Y redo, Ctrl+D duplicate, Ctrl+G group, Del delete, Esc deselect (or cancel face
-snap), F fit, F5 render, T move gizmo, R rotate gizmo (press again to hide it), S face snap.
+Ctrl+Y redo, Ctrl+D duplicate, Ctrl+Shift+D linked copy, Ctrl+G group, Del delete, Esc deselect (or cancel face
+snap), F fit, F5 render, T move gizmo, R rotate gizmo (press again to hide it), S face snap, M measure.
 
 **Preferences** (⚙): OpenSCAD location (found automatically in the usual places),
 translation and rotation steps (arrow buttons and gizmo snap), grid spacing (drawn grid

@@ -44,6 +44,13 @@ const vec = (v) => `[${v.map(print).join(', ')}]`;
  */
 export function generate(p, { title = 'untitled', version = '', importPath = (f) => f } = {}) {
   CTX.importPath = importPath;
+  CTX.modules = new Map((p.modules || []).map((m) => [m.id, m.name]));
+  // loop variable of "mirror and keep the original", clear of every other name
+  const taken = new Set(p.params.map((q) => q.name));
+  const walkAll = (list) => list.forEach((x) => { if (x.variable) taken.add(x.variable); if (x.children) walkAll(x.children); });
+  walkAll(p.root);
+  CTX.mirrorVar = 'mirrored';
+  for (let k = 2; taken.has(CTX.mirrorVar); k++) CTX.mirrorVar = `mirrored_${k}`;
   const lines = [];
   const owner = [null];
   const out = (s, id = null) => { lines.push(s); owner.push(id); };
@@ -75,6 +82,20 @@ export function generate(p, { title = 'untitled', version = '', importPath = (f)
     out('');
     out('/* [Quality] */');
     out(`$fn = ${print(p.fn)};`);
+  }
+
+  // shapes used by linked copies (after the parameters: the Customizer reads only what
+  // comes before the first module)
+  if ((p.modules || []).length) {
+    out('');
+    out('// Shapes (linked copies)');
+    p.modules.forEach((m, i) => {
+      if (i) out('');
+      out(`module ${m.name}() {`, m.id);
+      m.children.forEach((ch, k) => { if (k) out(''); emit(ch, IND, out, true); });
+      if (!m.children.length) out(`${IND}// (empty)`, m.id);
+      out('}', m.id);
+    });
   }
 
   for (const n of p.root) {
@@ -115,6 +136,31 @@ function emit(n, indent, out, comment, extraT = null) {
   const heads = [];
   if (!isZeroVec(T)) heads.push(`translate(${vec(T)})`);
   if (!isZeroVec(n.rotate)) heads.push(`rotate(${vec(n.rotate)})`);
+
+  if (n.type === 'mirror' || n.type === 'scale') {
+    const kids = n.children;
+    if (n.type === 'scale') heads.push(`scale(${vec(n.factor)})`);
+    else {
+      const axis = 'xyz'.indexOf(n.axis);
+      if (n.keep) {
+        // the original and its mirror image: mirror([0, 0, 0]) changes nothing
+        const v = CTX.mirrorVar;
+        heads.push(`for (${v} = [0, 1])`, `mirror([${[0, 1, 2].map((k) => (k === axis ? v : '0')).join(', ')}])`);
+      } else {
+        heads.push(`mirror([${[0, 1, 2].map((k) => (k === axis ? '1' : '0')).join(', ')}])`);
+      }
+    }
+    if (!kids.length) { writeHeads(heads, indent, hidden, n.id, out, false); out(`${indent}${IND.repeat(heads.length)};`, n.id); return; }
+    if (kids.length === 1) {
+      const ind = writeHeads(heads, indent, hidden, n.id, out, false);
+      emit(kids[0], ind, out, true);
+      return;
+    }
+    const ind = writeHeads(heads, indent, hidden, n.id, out, true);
+    kids.forEach((ch, i) => { if (i) out(''); emit(ch, ind, out, true); });
+    out(`${ind.slice(IND.length)}}`, n.id);
+    return;
+  }
 
   if (n.children) {
     const kids = n.children;
@@ -196,6 +242,8 @@ function call(n, ind, lead) {
       if (n.valign !== 'baseline') t.push(`valign = ${str(n.valign)}`);
       return [`${ind}${lead}linear_extrude(height = ${print(n.h)}${n.center ? ', center = true' : ''})`, `${ind}${IND}text(${t.join(', ')});`];
     }
+    case 'instance':
+      return [`${ind}${lead}${CTX.modules.get(n.module) || 'missing_shape'}();`];
     case 'import':
       return [`${ind}${lead}import(${str(String(CTX.importPath(n.file)).replace(/\\/g, '/'))});`];
   }

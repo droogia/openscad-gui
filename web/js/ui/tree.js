@@ -1,8 +1,9 @@
 // Object hierarchy (spec §9.2).
 
 import { h } from './dom.js';
+import * as M from '../core/model.js';
 
-const ICON = { cube: '▣', cylinder: '⌭', sphere: '◯', torus: '◎', prism: '⬠', revolve: '⏚', text: 'T', import: '⇩', group: '⊞', union: '∪', difference: '∖', intersection: '∩', for: '∀' };
+const ICON = { cube: '▣', cylinder: '⌭', sphere: '◯', torus: '◎', prism: '⬠', revolve: '⏚', text: 'T', import: '⇩', group: '⊞', union: '∪', difference: '∖', intersection: '∩', for: '∀', hull: '⬡', minkowski: '⊕', mirror: '⇋', scale: '⤢', module: '❖', instance: '⧈' };
 const collapsed = new Set();
 let dragIds = null;
 
@@ -31,6 +32,13 @@ export function renderTree(el, app) {
     const sel = selection.includes(n.id);
     let tag = null;
     if (n.type === 'for') tag = h('span', { class: 'tag loop', text: n.variable, title: `Loop variable ${n.variable}` });
+    else if (n.type === 'instance') {
+      const def = (project.modules || []).find((m) => m.id === n.module);
+      tag = h('span', { class: 'tag link', text: def ? def.name : '?', title: 'Linked copy of this shape' });
+    } else if (n.type === 'module') {
+      const k = M.instancesOf(project, n.id).length;
+      tag = h('span', { class: 'tag link', text: `${k} cop${k === 1 ? 'y' : 'ies'}`, title: 'Linked copies of this shape' });
+    }
     else if (parent && parent.type === 'difference') tag = i === 0 ? h('span', { class: 'tag base', text: 'base' }) : h('span', { class: 'tag sub', text: '−' });
     const name = h('span', { class: 'name', text: n.name, title: `${n.name} (${n.type})` });
     const row = h('div', {
@@ -79,6 +87,11 @@ export function renderTree(el, app) {
   const tree = build(project.root, null);
   tree.className = 'tree';
   el.append(tree, h('div', { class: 'tree-end', title: 'Drop here to move to the top level' }));
+  if ((project.modules || []).length) {
+    const shapes = build(project.modules, null);
+    shapes.className = 'tree';
+    el.append(h('div', { class: 'tree-section', text: 'Shapes (linked copies)', title: 'Change a shape here and all its linked copies follow' }), shapes);
+  }
   // dropping below the last row moves to the end of the top level
   el.ondragover = (e) => { if (dragIds) { e.preventDefault(); clearDrop(el); el.classList.add('drop-end'); } };
   el.ondragleave = (e) => { if (e.target === el) el.classList.remove('drop-end'); };

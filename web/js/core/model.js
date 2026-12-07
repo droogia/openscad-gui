@@ -11,24 +11,27 @@
 //   group | union | difference | intersection: children: [node, ...]
 //              (difference: first child = base, the others are subtracted)
 
-import { num, variable, bin, isNum, references, rename, evaluate, ExprError } from './expr.js';
+import { num, variable, bin, isNum, references, rename, evaluate, ExprError, RESERVED, IDENT } from './expr.js';
 import { validateName, evaluateParams, lookupIn } from './params.js';
 import * as G from './geometry.js';
 
 export const FORMAT = 1;
 export const PRIMITIVES = ['cube', 'cylinder', 'sphere', 'torus', 'prism', 'revolve', 'text', 'import'];
-export const CONTAINERS = ['group', 'union', 'difference', 'intersection', 'for'];
+export const CONTAINERS = ['group', 'union', 'difference', 'intersection', 'for', 'hull', 'minkowski', 'mirror', 'scale'];
+/** Containers whose type can be switched in the properties (they have no fields of their own). */
+export const SWITCHABLE = ['group', 'union', 'difference', 'intersection', 'hull', 'minkowski'];
 export const LOOP_LIMIT = 500; // iterations drawn per loop
 export const TYPE_LABEL = {
   cube: 'Cube', cylinder: 'Cylinder', sphere: 'Sphere', torus: 'Torus', prism: 'Prism', revolve: 'Revolved',
   text: 'Text', import: 'Imported STL', group: 'Group',
   union: 'Union', difference: 'Difference', intersection: 'Intersection', for: 'For',
+  hull: 'Hull', minkowski: 'Minkowski', mirror: 'Mirror', scale: 'Scale', module: 'Shape', instance: 'Linked copy',
 };
 
 const zero3 = () => [num(0), num(0), num(0)];
 
 export function newProject() {
-  return { format: FORMAT, params: [], fn: num(64), nextId: 1, nextOffset: 1, counters: {}, root: [] };
+  return { format: FORMAT, params: [], fn: num(64), nextId: 1, nextOffset: 1, counters: {}, root: [], modules: [] };
 }
 
 function nextName(p, type) {
@@ -52,6 +55,9 @@ export function makeNode(p, type) {
     case 'text': Object.assign(n, { text: 'Text', size: num(10), h: num(2), font: 'Liberation Sans', halign: 'center', valign: 'center', center: true }); break;
     // import(file): a path relative to the .scad file, or absolute
     case 'import': Object.assign(n, { file: '' }); break;
+    // mirror([1, 0, 0]) across the plane through the origin; keep: also the original
+    case 'mirror': Object.assign(n, { axis: 'x', keep: true, children: [] }); break;
+    case 'scale': Object.assign(n, { factor: [num(1), num(1), num(1)], children: [] }); break;
     case 'for':
       // a loop: `variable` takes the values of the range [start : step : end], or of the
       // pair [-value, value]; translate/rotate are applied in every iteration (they may
@@ -72,6 +78,9 @@ export function* walk(list, parent = null) {
   }
 }
 
+/** Every tree of the project: the scene, then the shape definitions (modules). */
+export const trees = (p) => [...p.root, ...(p.modules || [])];
+
 export function find(p, id) {
   const search = (list, parent) => {
     for (let i = 0; i < list.length; i++) {
@@ -80,7 +89,7 @@ export function find(p, id) {
     }
     return null;
   };
-  return search(p.root, null);
+  return search(p.root, null) || search(p.modules || [], null);
 }
 
 /** Path of nodes from the root to `id` (inclusive). */
@@ -95,7 +104,7 @@ export function pathTo(p, id) {
     }
     return false;
   };
-  return rec(p.root) ? out : [];
+  return rec(p.root) || rec(p.modules || []) ? out : [];
 }
 
 /** Every expression slot of a node: { key, get(), set(e) }. */
@@ -114,6 +123,7 @@ export function slots(n) {
   if (n.points) n.points.forEach((pt, i) => { add(`pt.${i}.x`, pt, 0); add(`pt.${i}.y`, pt, 1); });
   if (['cylinder', 'sphere', 'torus', 'revolve'].includes(n.type) && n.fn) add('fn', n, 'fn');
   if (n.type === 'for') ['start', 'end', 'step', 'value'].forEach((k) => add(k, n, k));
+  if (n.type === 'scale') ['x', 'y', 'z'].forEach((a, i) => add(`scale.${a}`, n.factor, i));
   return out;
 }
 
@@ -130,7 +140,7 @@ export function activeSlots(n) {
 
 /** Every loop variable name in the project. */
 export function loopVars(p) {
-  return [...walk(p.root)].filter(({ node }) => node.type === 'for').map(({ node }) => node.variable);
+  return [...walk(trees(p))].filter(({ node }) => node.type === 'for').map(({ node }) => node.variable);
 }
 
 /** Names taken by parameters or loop variables. */
@@ -185,7 +195,7 @@ export function renameLoopVar(p, id, to) {
 /** Where a parameter is used: { nodes: [{node, keys}], params: [names], global: bool }. */
 export function usages(p, name) {
   const nodes = [];
-  for (const { node } of walk(p.root)) {
+  for (const { node } of walk(trees(p))) {
     const keys = activeSlots(node).filter((s) => references(s.get()).has(name)).map((s) => s.key);
     if (keys.length) nodes.push({ node, keys });
   }
@@ -211,7 +221,7 @@ export function renameParam(p, from, to) {
     if (q.name === from) { q.name = to; q.kind = 'user'; }
   }
   if (p.fn) p.fn = rename(p.fn, from, to);
-  for (const { node } of walk(p.root)) for (const s of slots(node)) s.set(rename(s.get(), from, to));
+  for (const { node } of walk(trees(p))) for (const s of slots(node)) s.set(rename(s.get(), from, to));
 }
 
 export function deleteParam(p, name) {
@@ -278,7 +288,7 @@ export function wrapAngle(v) {
 }
 
 /** Value keys that are sizes: they must stay positive (r1/r2 of a cone may be 0). */
-export const SIZE_KEYS = new Set(['size.x', 'size.y', 'size.z', 'h', 'r', 'r1', 'r2', 'size']);
+export const SIZE_KEYS = new Set(['size.x', 'size.y', 'size.z', 'h', 'r', 'r1', 'r2', 'size', 'scale.x', 'scale.y', 'scale.z']);
 
 function trailingOffset(p, e) {
   if (e.t !== 'bin' || e.op !== '+' || e.b.t !== 'var') return null;
@@ -313,6 +323,7 @@ export function remove(p, ids) {
   const set = new Set(ids);
   const prune = (list) => list.filter((n) => !set.has(n.id)).map((n) => (n.children ? (n.children = prune(n.children), n) : n));
   p.root = prune(p.root);
+  if (p.modules) p.modules = prune(p.modules);
 }
 
 /** Selected ids reduced to those not inside another selected node. */
@@ -324,7 +335,7 @@ export function topmost(p, ids) {
 /** "Plate" → "Plate (2)", "Plate (2)" → "Plate (3)": the first number not yet used. */
 export function copyName(p, name) {
   const base = name.replace(/\s*\(\d+\)$/, '');
-  const used = new Set([...walk(p.root)].map(({ node }) => node.name));
+  const used = new Set([...walk(trees(p))].map(({ node }) => node.name));
   for (let i = 2; ; i++) if (!used.has(`${base} (${i})`)) return `${base} (${i})`;
 }
 
@@ -356,6 +367,93 @@ export function duplicate(p, ids, move = null, absolute = false) {
   return out;
 }
 
+// ---------------------------------------------------------------- linked copies (modules)
+
+/** A free module name from an object name: "Corner bracket" → corner_bracket. */
+export function moduleName(p, base) {
+  let slug = String(base).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'shape';
+  if (/^\d/.test(slug)) slug = `shape_${slug}`;
+  const taken = new Set((p.modules || []).map((m) => m.name));
+  let name = slug;
+  for (let k = 2; taken.has(name) || RESERVED.has(name); k++) name = `${slug}_${k}`;
+  return name;
+}
+
+export function validateModuleName(p, name, exceptId = null) {
+  if (!IDENT.test(name)) return 'a name must start with a letter or _ and contain only letters, digits and _';
+  if (RESERVED.has(name)) return `'${name}' is an OpenSCAD keyword or built-in name`;
+  if ((p.modules || []).some((m) => m.name === name && m.id !== exceptId)) return `a shape called '${name}' already exists`;
+  return null;
+}
+
+export const instancesOf = (p, moduleId) => [...walk(trees(p))].filter(({ node }) => node.type === 'instance' && node.module === moduleId).map(({ node }) => node);
+
+/**
+ * Linked copies of the selected objects. An object that is not yet a linked copy
+ * becomes one: its content moves into a new shape (module) and it is replaced by a
+ * linked copy with its translation and rotation. Then one more copy of each is added,
+ * moved by `move` (or placed at it with `absolute`). Returns the ids of the new copies.
+ */
+export function linkedCopy(p, ids, move = null, absolute = false) {
+  if (!p.modules) p.modules = [];
+  const out = [];
+  for (const id of topmost(p, ids)) {
+    let f = find(p, id);
+    if (pathTo(p, id)[0].type === 'module') throw new Error('make linked copies of objects in the scene, not inside a shape');
+    let inst = f.node;
+    if (inst.type !== 'instance') {
+      const x = inst;
+      const def = { id: p.nextId++, type: 'module', name: moduleName(p, x.name), visible: true, translate: zero3(), rotate: zero3(), children: [] };
+      inst = { id: p.nextId++, type: 'instance', name: x.name, visible: x.visible, translate: x.translate, rotate: x.rotate, module: def.id };
+      x.translate = zero3();
+      x.rotate = zero3();
+      x.visible = true;
+      def.children = [x];
+      p.modules.push(def);
+      f.list.splice(f.index, 1, inst);
+      f = find(p, inst.id);
+    }
+    const copy = JSON.parse(JSON.stringify(inst));
+    copy.id = p.nextId++;
+    copy.name = copyName(p, inst.name);
+    if (move) copy.translate = absolute ? move.map((e) => JSON.parse(JSON.stringify(e))) : copy.translate.map((e, i) => addExpr(e, move[i]));
+    f.list.splice(f.index + 1, 0, copy);
+    out.push(copy.id);
+  }
+  return out;
+}
+
+/** Replace a linked copy by an independent copy of its shape. */
+export function makeIndependent(p, id) {
+  const f = find(p, id);
+  const inst = f.node;
+  const def = (p.modules || []).find((m) => m.id === inst.module);
+  if (!def) throw new Error('the shape of this linked copy does not exist');
+  const kids = JSON.parse(JSON.stringify(def.children));
+  for (const { node } of walk(kids)) node.id = p.nextId++;
+  const zero = (v) => v.every((e) => isNum(e) && e.v === 0);
+  let repl;
+  if (kids.length === 1 && zero(kids[0].translate) && zero(kids[0].rotate)) {
+    repl = kids[0];
+    repl.translate = inst.translate;
+    repl.rotate = inst.rotate;
+  } else {
+    repl = makeNode(p, 'group');
+    repl.translate = inst.translate;
+    repl.rotate = inst.rotate;
+    repl.children = kids;
+  }
+  repl.name = inst.name;
+  repl.visible = inst.visible;
+  f.list.splice(f.index, 1, repl);
+  return repl;
+}
+
+export function deleteModule(p, moduleId) {
+  if (instancesOf(p, moduleId).length) throw new Error('the shape still has linked copies');
+  p.modules = p.modules.filter((m) => m.id !== moduleId);
+}
+
 /** True when all ids share the same parent list. */
 export function siblings(p, ids) {
   const lists = ids.map((id) => find(p, id)?.list);
@@ -384,6 +482,9 @@ export function wrap(p, ids, type) {
 export function unwrap(p, id) {
   const f = find(p, id);
   const c = f.node;
+  if (c.type === 'mirror' || c.type === 'scale') {
+    throw new Error(`a ${c.type} cannot be ungrouped: its effect would be lost`);
+  }
   if (c.type === 'for') {
     const uses = [...walk(c.children)].some(({ node }) => slots(node).some((s) => references(s.get()).has(c.variable)));
     if (uses) throw new Error(`the objects inside use the loop variable ${c.variable}: remove those uses first`);
@@ -441,7 +542,7 @@ export function moveTo(p, ids, targetId, where) {
   const moving = topmost(p, ids);
   if (targetId != null && moving.some((id) => isInside(p, targetId, id))) throw new Error('an object cannot be moved into itself');
   // keep tree order
-  const order = [...walk(p.root)].map(({ node }) => node.id);
+  const order = [...walk(trees(p))].map(({ node }) => node.id);
   moving.sort((a, b) => order.indexOf(a) - order.indexOf(b));
   const nodes = moving.map((id) => find(p, id).node);
   for (const id of moving) { const f = find(p, id); f.list.splice(f.index, 1); }
@@ -509,7 +610,7 @@ export function evaluateScene(p, { importMesh = () => null } = {}) {
   let globalFn = 0;
   if (p.fn) { try { globalFn = evaluator(p, evaluated)(p.fn); } catch (e) { report(null, '$fn', e.message); } }
 
-  const rec = (list, parentM, role, shown, scope) => {
+  const rec = (list, parentM, role, shown, scope, chain = [], depth = 0) => {
     const ev = evaluator(p, evaluated, scope);
     const val = (node, key, e, fallback = 0) => {
       try { return ev(e); } catch (err) { report(node.id, key, err.message); return fallback; }
@@ -525,7 +626,7 @@ export function evaluateScene(p, { importMesh = () => null } = {}) {
         }
         if (!values.length) {
           // still give the loop a place, for the gizmo and the properties
-          const info = { node: n, t: [0, 0, 0], r: [0, 0, 0], local: G.identity(), world: parentM, parent: parentM, role, visible, mesh: null, scope };
+          const info = { node: n, t: [0, 0, 0], r: [0, 0, 0], local: G.identity(), world: parentM, parent: parentM, role, visible, mesh: null, scope, chain };
           if (!out.has(n.id)) out.set(n.id, info);
           return;
         }
@@ -537,10 +638,10 @@ export function evaluateScene(p, { importMesh = () => null } = {}) {
           const r = n.rotate.map((e, k) => vi(`rotate.${'xyz'[k]}`, e));
           const local = G.nodeMatrix(t, r);
           const world = G.multiply(parentM, local);
-          const info = { node: n, t, r, local, world, parent: parentM, role, visible, mesh: null, scope: inner };
+          const info = { node: n, t, r, local, world, parent: parentM, role, visible, mesh: null, scope: inner, chain };
           if (!out.has(n.id)) out.set(n.id, info);
           instances.push(info);
-          rec(n.children, world, role, visible, inner);
+          rec(n.children, world, role, visible, inner, chain, depth);
         });
         return;
       }
@@ -548,7 +649,18 @@ export function evaluateScene(p, { importMesh = () => null } = {}) {
       const r = n.rotate.map((e, k) => val(n, `rotate.${'xyz'[k]}`, e));
       const local = G.nodeMatrix(t, r);
       const world = G.multiply(parentM, local);
-      const info = { node: n, t, r, local, world, parent: parentM, role, visible, mesh: null, scope };
+      const info = { node: n, t, r, local, world, parent: parentM, role, visible, mesh: null, scope, chain };
+      if (n.type === 'instance') {
+        // a linked copy: the shape's objects, placed by this node (modules do not see
+        // loop variables, so the scope starts empty)
+        if (!out.has(n.id)) out.set(n.id, info);
+        instances.push(info);
+        const def = (p.modules || []).find((m) => m.id === n.module);
+        if (!def) { report(n.id, 'module', 'the shape of this linked copy does not exist'); return; }
+        if (depth > 12) { report(n.id, 'module', `“${def.name}” contains itself`); return; }
+        rec(def.children, world, role, visible, null, [...chain, n.id], depth + 1);
+        return;
+      }
       if (n.type === 'cube') {
         info.mesh = G.cubeMesh(n.size.map((e, k) => val(n, `size.${'xyz'[k]}`, e, 1)), n.center);
       } else if (n.type === 'cylinder') {
@@ -583,12 +695,33 @@ export function evaluateScene(p, { importMesh = () => null } = {}) {
       }
       if (!out.has(n.id)) out.set(n.id, info);
       instances.push(info);
-      if (n.children) {
+      if (n.type === 'mirror' || n.type === 'scale') {
+        // the children are placed through the mirror / scale (inside the node's own
+        // translate and rotate); a mirror that keeps the original draws both
+        const extra = n.type === 'mirror'
+          ? (n.keep ? [G.identity()] : []).concat([G.mirroring('xyz'.indexOf(n.axis))])
+          : [G.scaling(n.factor.map((e, k) => val(n, `scale.${'xyz'[k]}`, e, 1)))];
+        for (const m of extra) rec(n.children, G.multiply(world, m), role, visible, scope, chain, depth);
+      } else if (n.type === 'hull' || n.type === 'minkowski') {
+        // the children are drawn as ghosts; the node shows the result, computed here
+        const inv = G.invert(world);
+        const sets = n.children.map((ch) => {
+          const from = instances.length;
+          rec([ch], world, 'part', visible, scope, chain, depth);
+          const pts = [];
+          for (const x of instances.slice(from)) if (x.mesh) pts.push(...G.meshPoints(x.mesh, G.multiply(inv, x.world)));
+          return pts;
+        }).filter((x) => x.length);
+        const mesh = n.type === 'hull' ? G.convexHull(sets.flat()) : G.minkowskiHull(sets);
+        if (mesh) info.mesh = mesh;
+        else if (n.children.length) report(n.id, 'children', `the ${n.type} has no volume`);
+        info.derived = true;
+      } else if (n.children) {
         n.children.forEach((ch, ci) => {
           let childRole = role;
           if (n.type === 'difference' && ci > 0) childRole = 'subtract';
           else if (n.type === 'intersection') childRole = role === 'subtract' ? 'subtract' : 'intersect';
-          rec([ch], world, childRole, visible, scope);
+          rec([ch], world, childRole, visible, scope, chain, depth);
         });
       }
     });
@@ -605,14 +738,25 @@ export function worldBounds(scene, node) {
   const info = scene.nodes.get(node.id);
   if (!info) return null;
   if (info.mesh) return G.meshBounds(info.mesh, info.world);
+  if (node.type === 'instance') {
+    const box = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
+    for (const inf of scene.instances) {
+      if (inf.mesh && inf.chain && inf.chain.includes(node.id) && inf.role !== 'part' && (inf.role === info.role || inf.role !== 'subtract')) G.meshBounds(inf.mesh, inf.world, box);
+    }
+    return G.emptyBounds(box) ? null : box;
+  }
+  if (node.type === 'module') return null;
   const kids = (node.children || []).map((c) => worldBounds(scene, c)).filter(Boolean);
   if (!kids.length) return null;
   if (node.type === 'difference') return worldBounds(scene, node.children[0]);
-  if (node.type === 'for') {
-    // every iteration of every primitive inside
+  if (node.type === 'for' || node.type === 'mirror' || node.type === 'scale') {
+    // every copy (iterations, mirror images) of every shape inside
     const ids = new Set([...walk(node.children)].map(({ node: x }) => x.id));
     const box = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
-    for (const inf of scene.instances) if (inf.mesh && ids.has(inf.node.id)) G.meshBounds(inf.mesh, inf.world, box);
+    const own = scene.nodes.get(node.id).role; // a loop of holes is itself subtracted
+    for (const inf of scene.instances) {
+      if (inf.mesh && ids.has(inf.node.id) && inf.role !== 'part' && (inf.role === own || inf.role !== 'subtract')) G.meshBounds(inf.mesh, inf.world, box);
+    }
     return G.emptyBounds(box) ? null : box;
   }
   const box = { min: [...kids[0].min], max: [...kids[0].max] };
@@ -632,7 +776,7 @@ export function worldBounds(scene, node) {
  */
 export function worldMoveDeltas(scene, id, worldDelta) {
   const info = scene.nodes.get(id);
-  const local = G.applyDir(G.invertRigid(info.parent), worldDelta);
+  const local = G.applyDir(G.invert(info.parent), worldDelta);
   return local.map((d, k) => ({ key: `translate.${'xyz'[k]}`, delta: Math.abs(d) < 1e-9 ? 0 : d })).filter((x) => x.delta !== 0);
 }
 

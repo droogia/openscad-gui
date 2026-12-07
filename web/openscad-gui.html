@@ -28,7 +28,7 @@
     <button data-cmd="addCylinder" title="Add a cylinder">⌭ Cylinder</button>
     <button data-cmd="addSphere" title="Add a sphere">◯ Sphere</button>
     <span class="menu-wrap">
-      <button id="more-shapes-btn" title="More shapes">More ▾</button>
+      <button data-menu="more-shapes" title="More shapes">More ▾</button>
       <span class="menu" id="more-shapes" hidden>
         <button data-cmd="addTorus">◎ Torus</button>
         <button data-cmd="addPrism">⬠ Prism (extruded polygon)</button>
@@ -42,6 +42,15 @@
     <button data-cmd="wrapUnion" title="Union of the selected objects">∪ Union</button>
     <button data-cmd="wrapDifference" title="Difference: the first selected object (in tree order) is the base">∖ Difference</button>
     <button data-cmd="wrapIntersection" title="Intersection of the selected objects">∩ Intersection</button>
+    <span class="menu-wrap">
+      <button data-menu="more-ops" title="More operations on the selected objects">Ops ▾</button>
+      <span class="menu" id="more-ops" hidden>
+        <button data-cmd="wrapHull" title="hull(): the convex envelope of the selected objects">⬡ Hull</button>
+        <button data-cmd="wrapMinkowski" title="minkowski(): sweep one shape around another (e.g. a cube with a sphere for rounded edges)">⊕ Minkowski</button>
+        <button data-cmd="wrapMirror" title="mirror(): mirror image across a plane through the group origin, optionally keeping the original">⇋ Mirror</button>
+        <button data-cmd="wrapScale" title="scale(): stretch the selected objects">⤢ Scale</button>
+      </span>
+    </span>
     <button data-cmd="wrapGroup" title="Group the selected objects (Ctrl+G)">⊞ Group</button>
     <button data-cmd="wrapFor" title="Repeat the selected objects with a for loop">∀ Loop</button>
     <button data-cmd="pattern" title="Repeat the selected objects: row, grid, circle or mirrored pair">⁙ Pattern…</button>
@@ -49,6 +58,7 @@
   </div>
   <div class="tb-group">
     <button data-cmd="duplicate" title="Duplicate (Ctrl+D)">Duplicate</button>
+    <button data-cmd="linkedCopy" title="Linked copy (Ctrl+Shift+D): copies that share one shape; change it once, all follow">⧈ Linked copy</button>
     <button data-cmd="delete" title="Delete (Del)">Delete</button>
   </div>
   <div class="tb-group">
@@ -90,6 +100,7 @@
       <div class="panel-head tabs">
         <button class="tab active" data-tab="viewport">Viewport</button>
         <button class="tab" data-tab="render">OpenSCAD render</button>
+        <button class="tab" data-tab="deps">Dependencies</button>
         <span class="head-tools" id="view-tools">
           <button data-view="gizmo-move" id="gz-move" class="on" title="Move gizmo (T)">✥ Move</button>
           <button data-view="gizmo-rotate" id="gz-rotate" title="Rotate gizmo (R)">⟳ Rotate</button>
@@ -97,6 +108,7 @@
           <span class="tb-sep"></span>
           <button data-view="facesnap" id="facesnap-btn" title="Face snap (S): click a face of the selected object, then a face of another object">⧉ Face snap</button>
           <button data-view="snapcenter" id="snapcenter-btn" title="Face snap also centres the face on the other one">Center</button>
+          <button data-view="measure" id="measure-btn" title="Measure (M): click two points; corners snap">⟷ Measure</button>
           <span class="tb-sep"></span>
           <button data-view="fit" title="Fit all (F)">Fit</button>
           <button data-view="proj" id="proj-btn" title="Perspective / orthographic">Persp</button>
@@ -104,7 +116,8 @@
         </span>
       </div>
       <div class="panel-body view-body">
-        <div id="viewport" class="tab-page active" data-page="viewport"></div>
+        <div id="viewport" class="tab-page active" data-page="viewport"><div id="measure-panel" hidden></div></div>
+        <div id="deps-page" class="tab-page" data-page="deps"></div>
         <div id="render-page" class="tab-page" data-page="render">
           <div id="render-empty">Press <b>Render</b> (F5) to let OpenSCAD render the current model from the viewport camera.</div>
           <img id="render-img" alt="">

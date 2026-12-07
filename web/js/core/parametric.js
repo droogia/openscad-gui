@@ -67,7 +67,7 @@ export function feature(p, scene, id, k, mode) {
   if (!info || !info.mesh) return null;
   let pos = L.constant(0);
   for (const a of path.slice(0, -1)) {
-    if (a.type === 'for') return null;
+    if (!['group', 'union', 'difference', 'intersection'].includes(a.type)) return null; // loops, mirrors, scales, hulls…
     const ai = scene.nodes.get(a.id);
     if (!ai || ai.r.some((x) => Math.abs(x) > 1e-9)) return null;
     pos = L.add(pos, L.linear(a.translate[k]));

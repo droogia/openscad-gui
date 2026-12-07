@@ -15,8 +15,9 @@ import { renderTree, displayOrder } from './tree.js';
 import { renderProps } from './props.js';
 import { renderParams } from './params-panel.js';
 import { renderSource } from './source-panel.js';
+import { renderDeps } from './depview.js';
 
-export const APP_VERSION = 'v000.9';
+export const APP_VERSION = 'v001.0';
 
 const DEFAULT_PREFS = {
   openscadPath: '',
@@ -73,6 +74,7 @@ app.refresh = function refresh() {
   renderParams($('params'), app);
   renderSource($('source'), app);
   renderMessages();
+  if ($('deps-page').classList.contains('active')) renderDeps($('deps-page'), app);
   app.viewport.update(app.scene, app.selection, gizmoTarget());
   for (const id of ['left', 'params-panel']) $(id).classList.toggle('locked', !!app.manual);
   updateButtons();
@@ -96,17 +98,30 @@ app.evFor = function evFor(n, outer = false) {
  * object that contains the hit one; or, once you are inside a group (something in it
  * is selected), the object at that level. A double-click goes one level further in.
  */
-function pickTarget(hitId, drill) {
-  const path = M.pathTo(app.project, hitId);
+function pickTarget(hitId, drill, chain = []) {
+  // the clicked object's path: through the linked copies it is reached by, the path
+  // runs from the scene into each shape (the shape's own node is left out)
+  let path = chain.length ? M.pathTo(app.project, chain[0]) : M.pathTo(app.project, hitId);
+  const links = new Map(); // shape node id → the linked copy in the path before it
+  for (let k = 0; k < chain.length; k++) {
+    const next = k + 1 < chain.length ? chain[k + 1] : hitId;
+    const inner = M.pathTo(app.project, next);
+    if (inner.length && inner[0].type === 'module') {
+      links.set(inner[0].id, chain[k]);
+      path = path.concat(inner.slice(1));
+    }
+  }
   if (!path.length) return hitId;
-  const at = app.primary != null ? path.findIndex((n) => n.id === app.primary) : -1;
-  if (drill) return at >= 0 && at < path.length - 1 ? path[at + 1].id : path[0].id;
+  const ids = path.map((n) => n.id);
+  const at = app.primary != null ? ids.indexOf(app.primary) : -1;
+  if (drill) return at >= 0 && at < ids.length - 1 ? ids[at + 1] : ids[0];
   const cur = app.primary != null ? M.find(app.project, app.primary) : null;
   if (cur && cur.parent) {
-    const i = path.findIndex((n) => n.id === cur.parent.id);
-    if (i >= 0) return path[i + 1].id;
+    const parentId = cur.parent.type === 'module' ? links.get(cur.parent.id) : cur.parent.id;
+    const i = ids.indexOf(parentId);
+    if (i >= 0 && i < ids.length - 1) return ids[i + 1];
   }
-  return path[0].id;
+  return ids[0];
 }
 
 // ---------------------------------------------------------------- imported STL files
@@ -165,6 +180,11 @@ app.chooseImport = async function chooseImport(n) {
   return true;
 };
 
+app.makeIndependent = function makeIndependent(n) {
+  let r;
+  if (app.commit('Make independent', (p) => { r = M.makeIndependent(p, n.id); })) app.select([r.id]);
+};
+
 app.reloadImport = function reloadImport(n) {
   importCache.delete(importAbs(n.file));
   app.refresh();
@@ -174,7 +194,7 @@ app.reloadImport = function reloadImport(n) {
 function gizmoTarget() {
   if (app.selection.length !== 1 || app.manual) return null;
   const info = app.scene.nodes.get(app.selection[0]);
-  if (!info || !info.visible) return null;
+  if (!info || !info.visible || info.node.type === 'module') return null;
   return {
     id: info.node.id,
     ids: [...M.walk([info.node])].map(({ node }) => node.id),
@@ -308,12 +328,62 @@ async function patternDialog() {
   if (ok) app.select([loopId]);
 }
 
+// ---------------------------------------------------------------- measuring
+
+function measure() {
+  if (app.viewport.measureState) { stopMeasure(); return; }
+  if ($('facesnap-btn').classList.contains('on')) stopFaceSnap();
+  app.viewport.startMeasure();
+  $('measure-btn').classList.add('on');
+}
+
+function stopMeasure() {
+  app.viewport.stopMeasure();
+  $('measure-btn').classList.remove('on');
+  $('measure-panel').hidden = true;
+  app.refresh();
+}
+
+/** Results of a measurement between two picks, with buttons to keep a value as a parameter. */
+function showMeasure(a, b) {
+  const f = (v) => String(+v.toFixed(4));
+  const d = [0, 1, 2].map((k) => b.point[k] - a.point[k]);
+  const dist = Math.hypot(...d);
+  const rows = [['Distance', dist, 'distance']];
+  ['X', 'Y', 'Z'].forEach((ax, k) => { if (Math.abs(d[k]) > 1e-9) rows.push([`Δ${ax}`, Math.abs(d[k]), `d${ax.toLowerCase()}`]); });
+  const dotN = a.face.normal.reduce((s, v, k) => s + v * b.face.normal[k], 0);
+  const angle = (Math.acos(Math.max(-1, Math.min(1, Math.abs(dotN)))) * 180) / Math.PI;
+  if (angle < 0.01) {
+    // parallel faces: the gap between their planes
+    const gap = Math.abs(b.face.normal.reduce((s, v, k) => s + v * (b.face.centroid[k] - a.face.centroid[k]), 0));
+    rows.push([gap > 1e-9 ? 'Gap between the faces' : 'Faces on the same plane: gap', gap, 'gap']);
+  } else {
+    rows.push(['Angle between the faces', angle, 'angle']);
+  }
+  const panel = $('measure-panel');
+  panel.replaceChildren(
+    h('div', { class: 'mp-head' }, h('span', { text: `Measure  ${a.corner ? 'corner' : 'surface'} → ${b.corner ? 'corner' : 'surface'}` }), h('button', { onclick: stopMeasure, title: 'Stop measuring (Esc)' }, '✕')),
+    ...rows.map(([label, v, key]) => h('div', { class: 'mp-row' },
+      h('span', { text: label }), h('b', { text: `${f(v)}${key === 'angle' ? '°' : ''}` }),
+      h('button', { title: 'Keep this value as a named parameter', onclick: () => saveMeasure(key, v) }, '→ P'))),
+  );
+  panel.hidden = false;
+  app.message('info', `Measure: ${rows.map(([l, v, k]) => `${l} ${f(v)}${k === 'angle' ? '°' : ''}`).join(', ')}`);
+}
+
+async function saveMeasure(key, value) {
+  const name = await promptText('New parameter', 'Name', M.freeName(app.project, `measured_${key}`), (v) => validateName(v, app.project.params));
+  if (!name) return;
+  app.commit(`Parameter ${name}`, (p) => M.addParam(p, name, num(+value.toFixed(4))));
+}
+
 // ---------------------------------------------------------------- face snapping (spec §7.2)
 
 let snapId = null;
 
 function faceSnap() {
   if (app.viewport.snapState) { stopFaceSnap(); return; }
+  if (app.viewport.measureState) stopMeasure();
   if (app.selection.length !== 1 || app.manual) { app.message('warning', 'Face snap: select the one object to move first.'); return; }
   const info = app.scene.nodes.get(app.selection[0]);
   if (!info || !info.visible) { app.message('warning', 'Face snap: the selected object is hidden.'); return; }
@@ -440,9 +510,17 @@ function addPrimitive(type) {
   return null;
 }
 
+/** Shape definitions themselves cannot be grouped, copied or moved. */
+function noShapes(ids, what) {
+  const bad = ids.map((id) => M.find(app.project, id)?.node).filter((n) => n && n.type === 'module');
+  if (bad.length) app.message('warning', `${what}: “${bad[0].name}” is a shape definition; select the objects inside it, or its linked copies.`);
+  return !bad.length;
+}
+
 function wrapSelection(type) {
   const ids = M.topmost(app.project, app.selection);
   if (!ids.length) return app.message('warning', 'Select the objects to combine first.');
+  if (!noShapes(ids, M.TYPE_LABEL[type])) return;
   if (!M.siblings(app.project, ids)) return app.message('warning', 'The selected objects are in different groups: move them into the same group first.');
   let c;
   if (app.commit(M.TYPE_LABEL[type], (p) => { c = M.wrap(p, ids, type); })) app.select([c.id]);
@@ -462,17 +540,30 @@ function unwrapSelection() {
 function deleteSelection() {
   const ids = M.topmost(app.project, app.selection);
   if (!ids.length) return;
+  for (const id of ids) {
+    const n = M.find(app.project, id)?.node;
+    if (n && n.type === 'module' && M.instancesOf(app.project, n.id).length) {
+      app.message('warning', `“${n.name}” still has linked copies: delete them (or make them independent) first.`);
+      return;
+    }
+  }
   if (app.commit('Delete', (p) => M.remove(p, ids))) app.select([]);
 }
 
 let duplicateMode = 'relative';
 
 /** Duplicate, asking where the copies go (by how much, or to which position). */
-async function duplicateSelection() {
+async function duplicateSelection(linked = false) {
   const ids = M.topmost(app.project, app.selection);
   if (!ids.length) return;
+  if (!noShapes(ids, linked ? 'Linked copy' : 'Duplicate')) return;
+  if (linked && ids.some((id) => M.pathTo(app.project, id)[0].type === 'module')) {
+    app.message('warning', 'Linked copy: select objects in the scene, not inside a shape definition.');
+    return;
+  }
   const first = M.find(app.project, ids[0]).node;
-  const r = await formDialog(ids.length > 1 ? `Duplicate ${ids.length} objects` : `Duplicate “${first.name}”`, (form) => {
+  const what = linked ? 'Linked copy of' : 'Duplicate';
+  const r = await formDialog(ids.length > 1 ? `${what} ${ids.length} objects` : `${what} “${first.name}”`, (form) => {
     const mode = h('select', {},
       h('option', { value: 'relative' }, 'Move the copy by'),
       h('option', { value: 'absolute' }, 'Place the copy at'));
@@ -499,21 +590,22 @@ async function duplicateSelection() {
       h('label', { text: 'X, Y, Z' }), h('div', { class: 'xyz' }, inputs),
       hint,
     );
+    if (linked) form.append(h('div', { class: 'hint', text: 'A linked copy shares the shape of the original: change the shape once (in Shapes, in the object tree) and every copy follows. The first time, the original becomes a linked copy too.' }));
     return () => {
       const texts = inputs.map((i) => i.value.trim() || '0');
       try { texts.forEach((t) => parse(t)); } catch (e) { return { error: e.message }; }
       return { mode: mode.value, texts };
     };
-  }, 'Duplicate');
+  }, linked ? 'Make linked copy' : 'Duplicate');
   if (!r) return;
   duplicateMode = r.mode;
   let res;
   try { res = await app.resolve(r.texts); } catch (e) { app.message('error', `Duplicate: ${e.message}`); return; }
   if (!res) return;
   let copies = [];
-  if (app.commit('Duplicate', (p) => {
+  if (app.commit(linked ? 'Linked copy' : 'Duplicate', (p) => {
     for (const d of res.defs) M.addParam(p, d.name, d.expr);
-    copies = M.duplicate(p, ids, res.exprs, r.mode === 'absolute');
+    copies = linked ? M.linkedCopy(p, ids, res.exprs, r.mode === 'absolute') : M.duplicate(p, ids, res.exprs, r.mode === 'absolute');
   })) app.select(copies);
 }
 
@@ -662,6 +754,9 @@ app.makeParameter = async function makeParameter(node, key, get, set) {
 /** Move objects next to / into a target (tree drag & drop, "⇥ In"). */
 app.moveTo = function moveTo(ids, targetId, where) {
   let container = null;
+  if (!noShapes(ids, 'Move')) return;
+  const target = targetId != null ? M.find(app.project, targetId)?.node : null;
+  if (target && target.type === 'module' && where !== 'inside') { app.message('warning', 'Shape definitions stay in the Shapes list: drop onto a shape to put objects inside it.'); return; }
   const ok = app.commit('Move in tree', (p) => {
     if (where === 'into-previous') {
       const f = M.find(p, ids[0]);
@@ -745,6 +840,7 @@ async function confirmDiscard() {
 }
 
 function loadProject(project, file, manual = null) {
+  if (!project.modules) project.modules = [];
   app.project = project;
   app.history.clear();
   app.selection = [];
@@ -1242,8 +1338,9 @@ function updateButtons() {
     addTorus: !locked, addPrism: !locked, addRevolve: !locked, addText: !locked, addImport: !locked,
     wrapUnion: !locked && sel > 0, wrapDifference: !locked && sel > 1, wrapIntersection: !locked && sel > 1, wrapGroup: !locked && sel > 0,
     wrapFor: !locked && sel > 0, pattern: !locked && sel > 0,
+    wrapHull: !locked && sel > 0, wrapMinkowski: !locked && sel > 1, wrapMirror: !locked && sel > 0, wrapScale: !locked && sel > 0,
     unwrap: !locked && !!(f && f.node.children),
-    duplicate: !locked && sel > 0, delete: !locked && sel > 0,
+    duplicate: !locked && sel > 0, linkedCopy: !locked && sel > 0, delete: !locked && sel > 0,
     moveUp: !locked && !!f, moveDown: !locked && !!f, moveOut: !locked && !!(f && f.parent),
     moveIn: !locked && !!(f && f.index > 0 && f.list[f.index - 1].children),
     launch: B.isDesktop && !!app.openscad.exe, render: B.isDesktop && !!app.openscad.exe,
@@ -1259,6 +1356,7 @@ function showTab(name) {
   for (const p of document.querySelectorAll('.tab-page')) p.classList.toggle('active', p.dataset.page === name);
   $('view-tools').style.visibility = name === 'viewport' ? 'visible' : 'hidden';
   if (name === 'viewport') app.viewport.resize();
+  if (name === 'deps') renderDeps($('deps-page'), app);
 }
 
 // ---------------------------------------------------------------- commands and keys
@@ -1272,9 +1370,11 @@ const COMMANDS = {
   addImport: async () => { const n = addPrimitive('import'); if (n && !(await app.chooseImport(n))) app.message('info', 'Choose the STL file in the properties (Browse…).'); },
   wrapUnion: () => wrapSelection('union'), wrapDifference: () => wrapSelection('difference'),
   wrapIntersection: () => wrapSelection('intersection'), wrapGroup: () => wrapSelection('group'),
+  wrapHull: () => wrapSelection('hull'), wrapMinkowski: () => wrapSelection('minkowski'),
+  wrapMirror: () => wrapSelection('mirror'), wrapScale: () => wrapSelection('scale'),
   wrapFor: () => { wrapSelection('for'); app.message('info', 'Loop created: use its variable in the loop\'s translation or rotation (e.g. X = i * 20), or try Pattern….'); },
   pattern: () => patternDialog(),
-  unwrap: unwrapSelection, duplicate: duplicateSelection, delete: deleteSelection,
+  unwrap: unwrapSelection, duplicate: () => duplicateSelection(false), linkedCopy: () => duplicateSelection(true), delete: deleteSelection,
   moveUp: () => moveSelection(-1), moveDown: () => moveSelection(1),
   moveOut: () => app.primary != null && app.commit('Move out', (p) => M.moveOut(p, app.primary)),
   moveIn: () => app.primary != null && app.moveTo(M.topmost(app.project, app.selection), null, 'into-previous'),
@@ -1288,10 +1388,10 @@ const COMMANDS = {
 };
 
 function bindUi() {
-  const menu = $('more-shapes');
   document.addEventListener('click', (e) => {
-    if (e.target.closest('#more-shapes-btn')) { menu.hidden = !menu.hidden; return; }
-    if (!menu.hidden) menu.hidden = true;
+    const opener = e.target.closest('[data-menu]');
+    for (const m of document.querySelectorAll('.menu')) if (!opener || m.id !== opener.dataset.menu) m.hidden = true;
+    if (opener) { const m = $(opener.dataset.menu); m.hidden = !m.hidden; return; }
     const b = e.target.closest('[data-cmd]');
     if (b && !b.disabled) COMMANDS[b.dataset.cmd]();
     const v = e.target.closest('[data-view]');
@@ -1306,6 +1406,7 @@ function bindUi() {
       }
       else if (name === 'snap') setPref('snap', !app.prefs.snap);
       else if (name === 'facesnap') faceSnap();
+      else if (name === 'measure') measure();
       else if (name === 'snapcenter') setPref('snapCenter', !app.prefs.snapCenter);
       else app.viewport.setView(name);
     }
@@ -1325,10 +1426,11 @@ function bindUi() {
     if (typing || document.querySelector('.modal-bg')) return;
     if (ctrl && k === 'z') return run(e.shiftKey ? 'redo' : 'undo');
     if (ctrl && k === 'y') return run('redo');
-    if (ctrl && k === 'd') return run('duplicate');
+    if (ctrl && k === 'd') return run(e.shiftKey ? 'linkedCopy' : 'duplicate');
     if (ctrl && k === 'g') return run('wrapGroup');
     if (e.key === 'Delete') return run('delete');
-    if (e.key === 'Escape') { if (app.viewport.snapState) stopFaceSnap(); else app.select([]); return; }
+    if (e.key === 'Escape') { if (app.viewport.measureState) stopMeasure(); else if (app.viewport.snapState) stopFaceSnap(); else app.select([]); return; }
+    if (!ctrl && k === 'm') { measure(); return; }
     if (!ctrl && k === 's') { faceSnap(); return; }
     if (!ctrl && k === 'f') { app.viewport.fit(); }
     if (!ctrl && k === 't') setPref('gizmo', app.prefs.gizmo === 'move' ? 'off' : 'move');
@@ -1345,12 +1447,13 @@ function bindUi() {
 async function start() {
   $('app-version').textContent = APP_VERSION;
   app.viewport = new Viewport($('viewport'), {
-    onPick: (id, additive, drill) => {
+    onPick: (id, additive, drill, chain) => {
       if (id == null) { if (!additive) app.select([]); return; }
-      app.select([pickTarget(id, drill)], { toggle: additive });
+      app.select([pickTarget(id, drill, chain || [])], { toggle: additive });
     },
     onGizmoEnd: (id, deltas) => app.applyChanges(deltas[0].key.startsWith('rotate') ? 'Rotate' : 'Move', [{ id, deltas }]),
     onFaceSnap: (a, b) => finishFaceSnap(a, b),
+    onMeasure: (a, b) => showMeasure(a, b),
   });
   bindUi();
   bindGutters();

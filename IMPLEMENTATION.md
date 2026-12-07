@@ -143,7 +143,8 @@ nodes through the generator's source map.
 | M3 ✓ | Translation/rotation gizmos (one undo step per drag), grid snapping, basic alignment. The rotation gizmo is a gimbal of `rotate([x, y, z])`: the X ring turns about the object's own X axis, the Y ring about the axis after the Z rotation, the Z ring about the parent's Z axis, so each ring changes one angle only |
 | M4 ✓ | Face-to-face snapping with visual feedback: pick a face of the selected object, then a face of another; the object is translated (never rotated) so that the planes coincide, optionally centred. Planar faces = all coplanar triangles of the picked mesh. Also: navigation view cube |
 | M5 (part) ✓ | Parametric snapping (linear forms of bounding features, checked against the geometry), torus / prism / revolved profile / text / imported STL (meshes follow OpenSCAD's facets, including rotate_extrude starting at 180° for a full turn and truncating the steps of a partial one), resizable panels, rotation angles wrapped at ±360 |
-| Later | Dependency view, experimental source → model sync, linked copies (modules), live loop copies during drags |
+| v001.0 ✓ | Hull and Minkowski (result meshes from a convex hull in the core; Minkowski exact for convex shapes), mirror (with "keep the original") and scale; linked copies as OpenSCAD modules (shape definitions in the tree, instances with their own placement, make independent); measure tool; dependency view |
+| Later | Experimental source → model sync, live loop / linked copies during gizmo drags, colours (postponed: colour changes belong to the slicer, by layer) |
 
 ## 10. Loops (`for`) — implemented in v000.6
 

@@ -35,13 +35,50 @@ export function renderProps(el, app) {
   const name = h('input', { type: 'text', value: n.name });
   name.addEventListener('change', () => { const v = name.value.trim(); if (v && v !== n.name) app.commit('Rename', () => { n.name = v; }); });
   box.append(row('Name', name));
-  if (n.type === 'for') {
+  if (n.type === 'instance') {
+    const def = (app.project.modules || []).find((m) => m.id === n.module);
+    box.append(row('Type', h('span', { text: 'Linked copy' })));
+    const sel = h('select', {}, (app.project.modules || []).map((m) => h('option', { value: m.id, selected: m.id === n.module ? 'selected' : null }, m.name)));
+    sel.addEventListener('change', () => app.commit('Change shape', () => { n.module = Number(sel.value); }));
+    box.append(row('Shape', sel));
+    box.append(h('div', { class: 'prop flags' }, h('label'), h('span', {},
+      h('button', { title: 'Select the shape definition to change it (all its copies follow)', onclick: () => def && app.select([def.id]) }, 'Edit the shape'),
+      h('button', { title: 'Replace this linked copy by an ordinary copy of the shape', onclick: () => app.makeIndependent(n) }, 'Make independent'))));
+  } else if (n.type === 'module') {
+    const k = M.instancesOf(app.project, n.id);
+    box.append(row('Type', h('span', { text: 'Shape (OpenSCAD module)' })));
+    const nm = h('input', { type: 'text', value: n.name });
+    nm.addEventListener('change', () => {
+      const v = nm.value.trim();
+      const err = M.validateModuleName(app.project, v, n.id);
+      if (err) { nm.value = n.name; app.message('error', `Shape name: ${err}`); return; }
+      if (v !== n.name) app.commit('Rename shape', () => { n.name = v; });
+    });
+    box.querySelector('input').closest('.prop').replaceWith(row('Name', nm));
+    box.append(h('div', { class: 'note', text: `Used by ${k.length} linked cop${k.length === 1 ? 'y' : 'ies'}. The objects inside are the shape: change them and every copy follows. Add objects while this shape is selected to put them inside.` }));
+    box.append(h('div', { class: 'prop flags' }, h('label'), h('span', {},
+      h('button', { disabled: k.length ? null : true, onclick: () => app.select(k.map((x) => x.id)) }, 'Select the copies'))));
+    return;
+  } else if (n.type === 'for') {
     box.append(row('Type', h('span', { text: 'For loop' })));
-  } else if (n.children) {
-    const sel = h('select', {}, M.CONTAINERS.filter((t) => t !== 'for').map((t) => h('option', { value: t, selected: t === n.type ? 'selected' : null }, M.TYPE_LABEL[t])));
+  } else if (n.type === 'mirror') {
+    box.append(row('Type', h('span', { text: 'Mirror' })));
+    const ax = h('select', {}, ['x', 'y', 'z'].map((a) => h('option', { value: a, selected: a === n.axis ? 'selected' : null }, `${a.toUpperCase()} — across the ${a === 'x' ? 'YZ' : a === 'y' ? 'XZ' : 'XY'} plane`)));
+    ax.addEventListener('change', () => app.commit('Mirror axis', () => { n.axis = ax.value; }));
+    box.append(row('Axis', ax));
+    box.append(flags([check('Keep the original', n.keep, (v) => app.commit('Mirror: keep the original', () => { n.keep = v; }))]));
+    box.append(h('div', { class: 'note', text: 'The plane goes through this group’s origin: move the group to move the plane.' }));
+  } else if (n.type === 'scale') {
+    box.append(row('Type', h('span', { text: 'Scale' })));
+    box.append(h('h4', { text: 'Factors' }));
+    ['X', 'Y', 'Z'].forEach((a, i) => box.append(exprRow(app, n, a, `scale.${a.toLowerCase()}`, () => n.factor[i], (e) => { n.factor[i] = e; }, { arrows: 'factor', axis: a.toLowerCase() })));
+  } else if (M.SWITCHABLE.includes(n.type)) {
+    const sel = h('select', {}, M.SWITCHABLE.map((t) => h('option', { value: t, selected: t === n.type ? 'selected' : null }, M.TYPE_LABEL[t])));
     sel.addEventListener('change', () => app.commit('Change operation', () => { n.type = sel.value; }));
     box.append(row('Type', sel));
     if (n.type === 'difference') box.append(h('div', { class: 'note', text: 'The first child is the base; the others are subtracted from it. Use ▲ ▼ in the tree header to change the order.' }));
+    if (n.type === 'hull') box.append(h('div', { class: 'note', text: 'The convex envelope of the objects inside (shown as ghosts).' }));
+    if (n.type === 'minkowski') box.append(h('div', { class: 'note', text: 'Each object is swept around the others: a cube with a small sphere gives rounded edges. The viewport shows the result for convex shapes; with concave ones OpenSCAD’s result is smaller.' }));
   } else {
     box.append(row('Type', h('span', { text: M.TYPE_LABEL[n.type] })));
   }
@@ -187,12 +224,14 @@ const ARROWS = {
   move: { x: ['←', '→'], y: ['↗', '↙'], z: ['↓', '↑'] }, // Y: as seen in the default view
   rotate: { x: ['↻', '↺'], y: ['↻', '↺'], z: ['↻', '↺'] },
   size: ['−', '+'],
+  factor: ['−', '+'],
 };
 
 function arrowTitle(kind, axis, sign, step) {
   const A = axis ? axis.toUpperCase() : '';
   if (kind === 'move') return `${sign < 0 ? '−' : '+'}${step} along ${A}`;
   if (kind === 'rotate') return `${sign < 0 ? '−' : '+'}${step}° about ${A} (${sign < 0 ? 'clockwise' : 'counter-clockwise'} seen from +${A})`;
+  if (kind === 'factor') return `${sign < 0 ? 'Smaller' : 'Larger'} factor by ${step}`;
   return `${sign < 0 ? 'Smaller' : 'Larger'} by ${step}`;
 }
 
@@ -226,8 +265,8 @@ function exprRow(app, n, label, key, get, set, opts = {}) {
   const tools = [];
   if (opts.arrows && cur) {
     const kind = opts.arrows;
-    const icons = kind === 'size' ? ARROWS.size : ARROWS[kind][opts.axis];
-    const base = kind === 'rotate' ? app.prefs.rotateStep : app.prefs.translateStep;
+    const icons = kind === 'size' || kind === 'factor' ? ARROWS[kind] : ARROWS[kind][opts.axis];
+    const base = kind === 'rotate' ? app.prefs.rotateStep : kind === 'factor' ? 0.1 : app.prefs.translateStep;
     [-1, 1].forEach((sign, i) => {
       const shiftText = kind === 'rotate' ? 'Shift: 90°' : 'Shift ×10';
       const b = h('button', { class: `arrow${opts.axis ? ` ax-${opts.axis}` : ''}`, title: `${arrowTitle(kind, opts.axis, sign, base)} — hold to repeat, ${shiftText}` }, icons[i]);

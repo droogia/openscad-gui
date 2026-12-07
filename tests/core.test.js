@@ -650,3 +650,124 @@ test('Customizer: groups, descriptions, sliders and lists', () => {
   assert.throws(() => parseListItems('1, big'));
   assert.throws(() => parseListItems('7'));
 });
+
+test('hull, minkowski, mirror, scale: code and geometry match OpenSCAD', { skip: !hasOpenscad() && 'OpenSCAD not found' }, () => {
+  const build = (fn) => { const p = M.newProject(); p.fn = null; const top = fn(p); return { p, top }; };
+  const cases = [
+    build((p) => { // hull of two spheres apart
+      const a = M.insert(p, M.makeNode(p, 'sphere')); const b = M.insert(p, M.makeNode(p, 'sphere'));
+      a.fn = num(16); b.fn = num(16); b.translate = [num(30), num(5), num(0)]; b.r = num(3);
+      const h = M.wrap(p, [a.id, b.id], 'hull'); h.rotate = [num(0), num(0), num(20)]; return h;
+    }),
+    build((p) => { // rounded box
+      const c = M.insert(p, M.makeNode(p, 'cube')); c.size = [num(20), num(10), num(4)];
+      const s = M.insert(p, M.makeNode(p, 'sphere')); s.r = num(2); s.fn = num(12);
+      return M.wrap(p, [c.id, s.id], 'minkowski');
+    }),
+    build((p) => { // mirrored pair of an off-centre cylinder
+      const c = M.insert(p, M.makeNode(p, 'cylinder')); c.translate = [num(15), num(4), num(0)];
+      const m = M.wrap(p, [c.id], 'mirror'); m.translate[2] = num(5); return m;
+    }),
+    build((p) => { // mirror only, along Y, of a prism (winding check)
+      const c = M.insert(p, M.makeNode(p, 'prism')); c.translate = [num(0), num(10), num(0)];
+      const m = M.wrap(p, [c.id], 'mirror'); m.axis = 'y'; m.keep = false; return m;
+    }),
+    build((p) => { // non-uniform scale inside a rotation
+      const c = M.insert(p, M.makeNode(p, 'cylinder')); c.translate = [num(5), num(0), num(0)];
+      const s = M.wrap(p, [c.id], 'scale'); s.factor = [num(2), num(0.5), num(1.5)]; s.rotate = [num(0), num(30), num(0)]; return s;
+    }),
+  ];
+  cases.forEach(({ p, top }, i) => {
+    const box = stlBox(generate(p).text);
+    const mine = M.worldBounds(M.evaluateScene(p), top);
+    for (let k = 0; k < 3; k++) {
+      assert.ok(Math.abs(box.min[k] - mine.min[k]) < 1e-3 && Math.abs(box.max[k] - mine.max[k]) < 1e-3, `case ${i} (${top.type}) axis ${k}: ${box.min},${box.max} vs ${mine.min},${mine.max}`);
+    }
+  });
+});
+
+test('mirror: the generated code and face normals', () => {
+  const p = M.newProject();
+  p.fn = null;
+  const c = M.insert(p, M.makeNode(p, 'cube'));
+  c.translate[0] = num(10);
+  const m = M.wrap(p, [c.id], 'mirror');
+  m.name = 'Pair';
+  const { text } = generate(p);
+  assert.ok(text.includes('// Pair\nfor (mirrored = [0, 1])\n    mirror([mirrored, 0, 0])\n        // Cube 1\n        translate([10, 0, 0])'), text);
+  const scene = M.evaluateScene(p);
+  const mirroredCopy = scene.instances.filter((x) => x.node.id === c.id)[1];
+  // the +X face of the mirrored cube points to −X in the world, and its normal says so
+  for (let t = 0; t < mirroredCopy.mesh.indices.length / 3; t++) {
+    const f = G.planarFace(mirroredCopy.mesh, t, mirroredCopy.world);
+    const cen = f.centroid;
+    if (Math.abs(cen[0] + 15) < 1e-9) assert.ok(f.normal[0] < -0.999, 'outer face normal points outwards');
+  }
+  assert.throws(() => M.unwrap(p, m.id), /cannot be ungrouped/);
+});
+
+test('linked copies: one shape, several copies, edit once, make independent', () => {
+  const p = M.newProject();
+  p.fn = null;
+  M.addParam(p, 'gap', num(30));
+  const c = M.insert(p, M.makeNode(p, 'cube'));
+  const h = M.insert(p, M.makeNode(p, 'cylinder'));
+  h.h = num(20);
+  const d = M.wrap(p, [c.id, h.id], 'difference');
+  d.name = 'Corner bracket';
+  d.translate = [num(5), num(0), num(0)];
+  d.rotate[2] = num(90);
+  const [copy] = M.linkedCopy(p, [d.id], [parse('gap'), num(0), num(0)]);
+  assert.equal(p.modules.length, 1);
+  assert.equal(p.modules[0].name, 'corner_bracket');
+  const first = p.root[0], second = M.find(p, copy).node;
+  assert.equal(first.type, 'instance');
+  assert.deepEqual(first.translate.map(print), ['5', '0', '0']);
+  assert.deepEqual(second.translate.map(print), ['5 + gap', '0', '0']);
+  assert.equal(second.name, 'Corner bracket (2)');
+  const { text } = generate(p);
+  assert.ok(text.includes([
+    '// Shapes (linked copies)',
+    'module corner_bracket() {',
+    '    // Corner bracket',
+    '    difference() {',
+  ].join('\n')), text);
+  assert.ok(text.includes('// Corner bracket (2)\ntranslate([5 + gap, 0, 0])\n    rotate([0, 0, 90])\n        corner_bracket();'), text);
+  // both copies drawn, from the same objects
+  let scene = M.evaluateScene(p);
+  assert.equal(scene.instances.filter((x) => x.node.id === c.id).length, 2);
+  const b1 = M.worldBounds(scene, first), b2 = M.worldBounds(scene, second);
+  assert.ok(Math.abs(b2.min[0] - b1.min[0] - 30) < 1e-9);
+  // edit the shape once: both copies change
+  c.size[0] = num(40);
+  scene = M.evaluateScene(p);
+  assert.ok(M.worldBounds(scene, second).max[1] - M.worldBounds(scene, second).min[1] > 39);
+  // a linked copy of a linked copy reuses the shape
+  M.linkedCopy(p, [copy]);
+  assert.equal(p.modules.length, 1);
+  assert.equal(M.instancesOf(p, p.modules[0].id).length, 3);
+  // make one independent
+  const ind = M.makeIndependent(p, copy);
+  assert.equal(ind.type, 'difference');
+  assert.deepEqual(ind.translate.map(print), ['5 + gap', '0', '0']);
+  assert.notEqual(ind.children[0].id, c.id);
+  assert.throws(() => M.deleteModule(p, p.modules[0].id));
+  // a shape that contains its own copy is reported, not looped forever
+  p.modules[0].children.push({ ...JSON.parse(JSON.stringify(first)), id: p.nextId++ });
+  assert.ok(M.evaluateScene(p).errors.some((e) => /contains itself/.test(e.msg)));
+});
+
+test('linked copies: OpenSCAD renders the same', { skip: !hasOpenscad() && 'OpenSCAD not found' }, () => {
+  const p = M.newProject();
+  p.fn = null;
+  const c = M.insert(p, M.makeNode(p, 'cube'));
+  c.size = [num(10), num(4), num(2)];
+  c.translate[0] = num(3);
+  c.rotate[1] = num(15);
+  M.linkedCopy(p, [c.id], [num(0), num(20), num(5)]);
+  const g = M.wrap(p, p.root.map((n) => n.id), 'group');
+  g.rotate[2] = num(40);
+  const box = stlBox(generate(p).text);
+  const mine = M.worldBounds(M.evaluateScene(p), g);
+  for (let k = 0; k < 3; k++) assert.ok(Math.abs(box.min[k] - mine.min[k]) < 1e-3 && Math.abs(box.max[k] - mine.max[k]) < 1e-3, `${box.min},${box.max} vs ${mine.min},${mine.max}`);
+});
