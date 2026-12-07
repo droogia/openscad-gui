@@ -483,4 +483,45 @@ The preferred solution should offer:
 - Good numerical input controls.
 - Easy integration with external processes.
 - Efficient rendering of simple CSG preview geometry.
-- Straightforward application
+- Straightforward application packaging.
+
+Evaluate suitable GUI frameworks and 3D libraries before committing to an implementation.
+
+Do not introduce a separate full-featured CAD geometry engine unless there is a compelling technical reason.
+
+# 15. Non-goals
+
+The initial project does not aim to provide:
+
+- Freeform modelling.
+- Mesh sculpting.
+- STL mesh editing.
+- Full mechanical CAD functionality.
+- Constraint-based sketching.
+- Assembly simulation.
+- Finite element analysis.
+- A replacement for OpenSCAD.
+
+Keep the application focused on parametric primitives, transformations and CSG operations.
+
+# 16. Implementation instructions
+
+Before writing code:
+
+1. Analyze the requirements.
+2. Propose the software architecture.
+3. Evaluate the GUI and visualization technologies.
+4. Explain the external OpenSCAD integration strategy.
+5. Define the internal object representation.
+6. Explain how parametric variables and expressions will be managed.
+7. Explain how transformations will be normalized.
+8. Identify technical risks.
+9. Present a phased implementation plan.
+
+Do not start by implementing every feature.
+
+Build a small, working foundation first and expand incrementally.
+
+Prioritize correctness, simplicity, maintainability and a useful workflow over feature count.
+
+**Final guiding principle: The application should make constructing OpenSCAD models visually faster without making the resulting OpenSCAD code any less understandable or maintainable.**
