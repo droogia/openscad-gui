@@ -62,18 +62,34 @@ export function promptText(title, label, value = '', check = () => null) {
   });
 }
 
-/** Generic form dialog: `build(form)` fills the form and returns a function giving the result. */
+/**
+ * Generic form dialog: `build(form)` fills the form and returns a function giving the
+ * result. If that function returns { error }, the message is shown and the dialog
+ * stays open. Enter confirms, Escape cancels.
+ */
 export function formDialog(title, build, okLabel = 'OK') {
   return new Promise((resolve) => {
     const form = h('div', { class: 'form' });
     const result = build(form);
+    const err = h('div', { class: 'hint error' });
     const done = (v) => { bg.remove(); resolve(v); };
+    const ok = () => {
+      const r = result();
+      if (r && r.error) { err.textContent = r.error; return; }
+      done(r);
+    };
     const bg = h('div', { class: 'modal-bg' },
       h('div', { class: 'modal' },
-        h('h3', { text: title }), form,
+        h('h3', { text: title }), form, err,
         h('div', { class: 'buttons' },
           h('button', { onclick: () => done(null) }, 'Cancel'),
-          h('button', { class: 'primary', onclick: () => done(result()) }, okLabel))));
+          h('button', { class: 'primary', onclick: ok }, okLabel))));
+    bg.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') { e.preventDefault(); ok(); }
+      if (e.key === 'Escape') { e.stopPropagation(); done(null); }
+    });
     root().append(bg);
+    const first = form.querySelector('input[type=text], input[type=number]');
+    if (first) { first.focus(); first.select(); }
   });
 }

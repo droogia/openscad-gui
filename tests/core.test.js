@@ -237,3 +237,38 @@ test('OpenSCAD output parsing', () => {
   assert.deepEqual(msgs.map((m) => [m.level, m.line]), [['warning', 12], ['error', 3], ['echo', null]]);
   assert.deepEqual(parseVersion('OpenSCAD version 2021.01'), { text: '2021.01', year: 2021 });
 });
+
+test('duplicate: copy names and placement', () => {
+  const p = M.newProject();
+  M.addParam(p, 'pitch', num(25));
+  const a = M.insert(p, M.makeNode(p, 'cube'));
+  a.name = 'Plate';
+  a.translate[0] = parse('pitch');
+  const [c1] = M.duplicate(p, [a.id]);
+  assert.equal(M.find(p, c1).node.name, 'Plate (2)');
+  assert.equal(print(M.find(p, c1).node.translate[0]), 'pitch');
+  const [c2] = M.duplicate(p, [c1], [parse('pitch'), num(-5), num(0)]);
+  const n2 = M.find(p, c2).node;
+  assert.equal(n2.name, 'Plate (3)');
+  assert.deepEqual(n2.translate.map(print), ['pitch + pitch', '-5', '0']);
+  const [c3] = M.duplicate(p, [a.id], [num(3), parse('pitch * 2'), num(1)], true);
+  assert.deepEqual(M.find(p, c3).node.translate.map(print), ['3', 'pitch * 2', '1']);
+  // copy placed right after its original
+  assert.deepEqual(p.root.map((n) => n.name), ['Plate', 'Plate (4)', 'Plate (2)', 'Plate (3)']);
+  assert.equal(print(M.addExpr(parse('a'), num(-2))), 'a - 2');
+  assert.equal(print(M.addExpr(num(0), parse('b'))), 'b');
+});
+
+test('duplicate: a group is copied with new ids for everything inside', () => {
+  const p = M.newProject();
+  const a = M.insert(p, M.makeNode(p, 'cube'));
+  const b = M.insert(p, M.makeNode(p, 'sphere'));
+  const g = M.wrap(p, [a.id, b.id], 'difference');
+  const [c] = M.duplicate(p, [g.id], [num(10), num(0), num(0)]);
+  const copy = M.find(p, c).node;
+  const ids = [...M.walk(p.root)].map(({ node }) => node.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(copy.children.length, 2);
+  assert.equal(print(copy.translate[0]), '10');
+  assert.equal(print(g.translate[0]), '0');
+});

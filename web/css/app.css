@@ -219,3 +219,6 @@ textarea.manual {
 .modal .form .wide { display: flex; gap: 6px; }
 .modal .form .wide input { flex: 1; }
 .modal .hint { grid-column: 1 / -1; color: var(--dim); font-size: .88em; }
+.modal .hint.error { color: var(--red); min-height: 1.2em; margin-bottom: 8px; }
+.modal .form .xyz { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.modal .form .xyz input { font-family: var(--mono); min-width: 0; }

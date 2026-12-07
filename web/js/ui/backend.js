@@ -74,3 +74,15 @@ export const cancelJob = (job) => invoke('cancel_job', { job });
 
 /** Start the OpenSCAD application on a file: resolves 'started' or 'running'. */
 export const launchOpenscad = (exe, file) => invoke('launch_openscad', { exe, file });
+
+// ---------------------------------------------------------------- window
+
+/** Desktop: `handler()` runs when the window is about to close; return false to keep it open. */
+export function onCloseRequested(handler) {
+  if (!isDesktop) return;
+  const win = T.window.getCurrentWindow();
+  win.onCloseRequested(async (event) => {
+    event.preventDefault();
+    if (await handler()) await win.destroy();
+  });
+}

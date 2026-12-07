@@ -11,7 +11,7 @@ The browser version can build, save and open projects. Launching OpenSCAD, rende
 checking and exporting need the desktop application (below), because a web page cannot
 start programs.
 
-Status: **v000.1 — milestone M1** (see [IMPLEMENTATION.md](IMPLEMENTATION.md)). Gizmos
+Status: **v000.2 — milestone M1** (see [IMPLEMENTATION.md](IMPLEMENTATION.md)). Gizmos
 and snapping come in the next milestones.
 
 ## What the generated code looks like
@@ -60,6 +60,13 @@ Every object is rotated about its own origin first and translated afterwards
 Difference, Intersection or Group. For Difference the first object in the tree is the
 base, the others are subtracted; ▲ ▼ change which one is first. Adding an object while
 a group or operation is selected puts it inside.
+
+**Duplicating.** Duplicate (Ctrl+D) copies the selected objects or groups, with
+everything inside them. A dialog asks where the copy goes: *move the copy by* X, Y, Z
+(added to the original's translation; 0, 0, 0 leaves it on top of the original) or
+*place the copy at* X, Y, Z. Numbers, parameter names and expressions are accepted
+(`pitch`, `base_width + 5`). The copy is named `Plate (2)`, `Plate (3)`, … and stays
+selected, ready to be moved further. Copies use the same parameters as the original.
 
 **Offsets.** Moving with ◀ ▶ a value that is an expression (for example
 `base_width + 2`) keeps the expression and adds a named offset parameter:

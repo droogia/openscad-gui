@@ -226,13 +226,35 @@ export function topmost(p, ids) {
   return ids.filter((id) => !pathTo(p, id).slice(0, -1).some((a) => set.has(a.id)));
 }
 
-export function duplicate(p, ids) {
+/** "Plate" → "Plate (2)", "Plate (2)" → "Plate (3)": the first number not yet used. */
+export function copyName(p, name) {
+  const base = name.replace(/\s*\(\d+\)$/, '');
+  const used = new Set([...walk(p.root)].map(({ node }) => node.name));
+  for (let i = 2; ; i++) if (!used.has(`${base} (${i})`)) return `${base} (${i})`;
+}
+
+/** a + b as an expression, without "+ 0" and without "+ -5". */
+export function addExpr(a, b) {
+  if (isNum(b) && b.v === 0) return a;
+  if (isNum(a) && a.v === 0) return b;
+  if (isNum(a) && isNum(b)) return num(a.v + b.v);
+  if (isNum(b) && b.v < 0) return bin('-', a, num(-b.v));
+  return bin('+', a, b);
+}
+
+/**
+ * Duplicate the selected objects (each with all its children), right after each
+ * original. `move` = [Expr×3] is added to the copies' translation, or replaces it when
+ * `absolute` is true. Returns the ids of the copies.
+ */
+export function duplicate(p, ids, move = null, absolute = false) {
   const out = [];
   for (const id of topmost(p, ids)) {
     const f = find(p, id);
     const copy = JSON.parse(JSON.stringify(f.node));
     for (const { node } of walk([copy])) node.id = p.nextId++;
-    copy.name = `${f.node.name} copy`;
+    copy.name = copyName(p, f.node.name);
+    if (move) copy.translate = absolute ? move.map((e) => JSON.parse(JSON.stringify(e))) : copy.translate.map((e, i) => addExpr(e, move[i]));
     f.list.splice(f.index + 1, 0, copy);
     out.push(copy.id);
   }

@@ -1,8 +1,8 @@
 // Application wiring: state, commands, files and OpenSCAD jobs.
 
 import * as M from '../core/model.js';
-import { variable } from '../core/expr.js';
-import { validateName } from '../core/params.js';
+import { variable, print } from '../core/expr.js';
+import { validateName, parseChecked } from '../core/params.js';
 import { generate } from '../core/codegen.js';
 import { serialize, deserialize, hashText, baseName, dirName } from '../core/project.js';
 import { parseOutput, parseVersion } from '../core/messages.js';
@@ -14,7 +14,7 @@ import { renderProps } from './props.js';
 import { renderParams } from './params-panel.js';
 import { renderSource } from './source-panel.js';
 
-export const APP_VERSION = 'v000.1';
+export const APP_VERSION = 'v000.2';
 
 const DEFAULT_PREFS = {
   openscadPath: '',
@@ -163,9 +163,52 @@ function deleteSelection() {
   if (app.commit('Delete', (p) => M.remove(p, ids))) app.select([]);
 }
 
-function duplicateSelection() {
-  let ids = [];
-  if (app.commit('Duplicate', (p) => { ids = M.duplicate(p, app.selection); })) app.select(ids);
+let duplicateMode = 'relative';
+
+/** Duplicate, asking where the copies go (by how much, or to which position). */
+async function duplicateSelection() {
+  const ids = M.topmost(app.project, app.selection);
+  if (!ids.length) return;
+  const first = M.find(app.project, ids[0]).node;
+  const r = await formDialog(ids.length > 1 ? `Duplicate ${ids.length} objects` : `Duplicate “${first.name}”`, (form) => {
+    const mode = h('select', {},
+      h('option', { value: 'relative' }, 'Move the copy by'),
+      h('option', { value: 'absolute' }, 'Place the copy at'));
+    mode.value = duplicateMode;
+    const inputs = ['X', 'Y', 'Z'].map((a) => h('input', { type: 'text', value: '0', list: 'param-names', placeholder: a, title: a }));
+    let touched = false;
+    for (const i of inputs) i.addEventListener('input', () => { touched = true; });
+    const fill = () => {
+      if (touched) return;
+      inputs.forEach((i, k) => { i.value = mode.value === 'absolute' ? print(first.translate[k]) : '0'; });
+    };
+    mode.addEventListener('change', fill);
+    fill();
+    const hint = h('div', { class: 'hint' });
+    const explain = () => {
+      hint.textContent = mode.value === 'absolute'
+        ? 'Translation of the copy (in its group’s space). Numbers, parameter names or expressions.'
+        : 'Added to the translation of the original: 0, 0, 0 leaves the copy on top of it. Numbers, parameter names or expressions.';
+    };
+    mode.addEventListener('change', explain);
+    explain();
+    form.append(
+      h('label', { text: 'Copy' }), mode,
+      h('label', { text: 'X, Y, Z' }), h('div', { class: 'xyz' }, inputs),
+      hint,
+    );
+    return () => {
+      try {
+        return { mode: mode.value, move: inputs.map((i) => parseChecked(i.value.trim() || '0', app.project.params)) };
+      } catch (e) {
+        return { error: e.message };
+      }
+    };
+  }, 'Duplicate');
+  if (!r) return;
+  duplicateMode = r.mode;
+  let copies = [];
+  if (app.commit('Duplicate', (p) => { copies = M.duplicate(p, ids, r.move, r.mode === 'absolute'); })) app.select(copies);
 }
 
 /** Move one axis by a step; a shared offset asks first (decision §5). */
@@ -754,6 +797,7 @@ async function start() {
     },
   });
   bindUi();
+  B.onCloseRequested(async () => confirmDiscard());
   try { app.prefs = { ...DEFAULT_PREFS, ...(await B.loadPrefs()) }; } catch (e) { app.message('error', `Preferences: ${e.message || e}`); }
   applyPrefs();
   app.refresh();
