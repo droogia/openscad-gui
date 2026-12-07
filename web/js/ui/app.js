@@ -1,0 +1,765 @@
+// Application wiring: state, commands, files and OpenSCAD jobs.
+
+import * as M from '../core/model.js';
+import { variable } from '../core/expr.js';
+import { validateName } from '../core/params.js';
+import { generate } from '../core/codegen.js';
+import { serialize, deserialize, hashText, baseName, dirName } from '../core/project.js';
+import { parseOutput, parseVersion } from '../core/messages.js';
+import * as B from './backend.js';
+import { h, ask, info, promptText, formDialog } from './dom.js';
+import { Viewport } from './viewport.js';
+import { renderTree, displayOrder } from './tree.js';
+import { renderProps } from './props.js';
+import { renderParams } from './params-panel.js';
+import { renderSource } from './source-panel.js';
+
+export const APP_VERSION = 'v000.1';
+
+const DEFAULT_PREFS = {
+  openscadPath: '',
+  translateStep: 1,
+  rotateStep: 15,
+  uiSize: 16,
+  autoCheck: true,
+  autoWrite: true,
+  binaryStl: true,
+};
+
+const $ = (id) => document.getElementById(id);
+
+const app = {
+  project: M.newProject(),
+  history: new M.History(),
+  selection: [],
+  primary: null,
+  manual: null,              // { text, noModel } while the source is edited by hand
+  file: { name: 'untitled', scadPath: null, jsonPath: null, dirty: false },
+  prefs: { ...DEFAULT_PREFS },
+  messages: [],              // last OpenSCAD check
+  log: [],                   // application messages
+  openscad: { exe: null, version: null },
+  job: null,
+  scene: null,
+  gen: null,
+  ev: null,
+  keepSourceScroll: false,
+};
+window.openscadGui = app; // handy for debugging from the WebView console
+
+// ---------------------------------------------------------------- core loop
+
+app.refresh = function refresh() {
+  const p = app.project;
+  app.scene = M.evaluateScene(p);
+  app.ev = M.evaluator(p, app.scene.evaluated);
+  app.gen = generate(p, { title: `${app.file.name}.scad`, version: APP_VERSION });
+  app.selection = app.selection.filter((id) => M.find(p, id));
+  if (!app.selection.includes(app.primary)) app.primary = app.selection[app.selection.length - 1] ?? null;
+
+  $('param-names').replaceChildren(...p.params.map((q) => h('option', { value: q.name })));
+  renderTree($('tree'), app);
+  renderProps($('props'), app);
+  renderParams($('params'), app);
+  renderSource($('source'), app);
+  renderMessages();
+  app.viewport.update(app.scene, app.selection);
+  for (const id of ['left', 'params-panel']) $(id).classList.toggle('locked', !!app.manual);
+  updateButtons();
+  updateTitle();
+  app.keepSourceScroll = false;
+};
+
+/** Run `fn(project)` as one undoable operation (spec §11). */
+app.commit = function commit(label, fn) {
+  const before = JSON.stringify(app.project);
+  try {
+    fn(app.project);
+  } catch (e) {
+    app.project = JSON.parse(before);
+    app.message('error', `${label}: ${e.message}`);
+    app.refresh();
+    return false;
+  }
+  if (JSON.stringify(app.project) === before) { app.refresh(); return false; }
+  app.history.past.push(before);
+  if (app.history.past.length > app.history.limit) app.history.past.shift();
+  app.history.future = [];
+  changed();
+  return true;
+};
+
+function changed() {
+  app.file.dirty = true;
+  app.refresh();
+  scheduleAutoWrite();
+  scheduleCheck();
+}
+
+app.message = function message(level, text, line = null) {
+  app.log.push({ level, text, line, time: new Date() });
+  if (app.log.length > 300) app.log.shift();
+  renderMessages();
+};
+
+app.select = function select(ids, { toggle = false, range = false, fromSource = false } = {}) {
+  const id = ids[ids.length - 1];
+  if (range && app.primary != null && ids.length === 1) {
+    const order = displayOrder(app.project);
+    const a = order.indexOf(app.primary), b = order.indexOf(id);
+    if (a >= 0 && b >= 0) {
+      const [lo, hi] = a < b ? [a, b] : [b, a];
+      app.selection = [...new Set([...app.selection, ...order.slice(lo, hi + 1)])];
+    }
+  } else if (toggle) {
+    app.selection = app.selection.includes(id) ? app.selection.filter((x) => x !== id) : [...app.selection, id];
+  } else {
+    app.selection = [...ids];
+  }
+  app.primary = app.selection.includes(id) ? id : app.selection[app.selection.length - 1] ?? null;
+  app.keepSourceScroll = fromSource;
+  app.refresh();
+};
+
+/** Selected ids plus everything inside selected containers. */
+app.selectionDeep = function selectionDeep() {
+  const out = [];
+  for (const id of app.selection) {
+    const f = M.find(app.project, id);
+    if (f) for (const { node } of M.walk([f.node])) out.push(node.id);
+  }
+  return out;
+};
+
+// ---------------------------------------------------------------- object commands
+
+function addPrimitive(type) {
+  let node;
+  if (app.commit(`Add ${type}`, (p) => { node = M.insert(p, M.makeNode(p, type), app.primary); })) app.select([node.id]);
+}
+
+function wrapSelection(type) {
+  const ids = M.topmost(app.project, app.selection);
+  if (!ids.length) return app.message('warning', 'Select the objects to combine first.');
+  if (!M.siblings(app.project, ids)) return app.message('warning', 'The selected objects are in different groups: move them into the same group first.');
+  let c;
+  if (app.commit(M.TYPE_LABEL[type], (p) => { c = M.wrap(p, ids, type); })) app.select([c.id]);
+}
+
+function unwrapSelection() {
+  const f = app.primary != null && M.find(app.project, app.primary);
+  if (!f || !f.node.children) return app.message('warning', 'Select a group or a Boolean operation to ungroup.');
+  const kids = f.node.children.map((n) => n.id);
+  let warn = false;
+  if (app.commit('Ungroup', (p) => { warn = M.unwrap(p, f.node.id).warn; })) {
+    if (warn) app.message('warning', `“${f.node.name}” had its own translation/rotation: it was combined into the children as plain numbers.`);
+    app.select(kids);
+  }
+}
+
+function deleteSelection() {
+  const ids = M.topmost(app.project, app.selection);
+  if (!ids.length) return;
+  if (app.commit('Delete', (p) => M.remove(p, ids))) app.select([]);
+}
+
+function duplicateSelection() {
+  let ids = [];
+  if (app.commit('Duplicate', (p) => { ids = M.duplicate(p, app.selection); })) app.select(ids);
+}
+
+/** Move one axis by a step; a shared offset asks first (decision §5). */
+app.nudge = async function nudge(id, field, axis, delta) {
+  const probe = JSON.parse(JSON.stringify(app.project));
+  const r = M.nudge(probe, id, field, axis, delta, null);
+  let policy = null;
+  if (r.ask) {
+    policy = await ask('Shared offset',
+      `This value ends with the offset “${r.ask.offset}”, which is also used by:\n\n  ${r.ask.clients.join('\n  ')}\n\nMove all of them, or only this object?`,
+      [
+        { label: 'Cancel', value: null },
+        { label: 'Only this object (new offset)', value: 'this' },
+        { label: `Move all (${r.ask.clients.length})`, value: 'all', primary: true },
+      ]);
+    if (!policy) return;
+  }
+  app.commit(field === 'rotate' ? 'Rotate' : 'Move', (p) => M.nudge(p, id, field, axis, delta, policy));
+};
+
+const KEY_WORDS = {
+  'size.x': 'width', 'size.y': 'depth', 'size.z': 'height', h: 'height', r: 'radius', r1: 'radius1', r2: 'radius2',
+  'translate.x': 'x', 'translate.y': 'y', 'translate.z': 'z', 'rotate.x': 'rot_x', 'rotate.y': 'rot_y', 'rotate.z': 'rot_z', fn: 'fn',
+};
+
+/** Turn a value into a named parameter (spec §4.1). */
+app.makeParameter = async function makeParameter(node, key, get, set) {
+  const slug = node.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'object';
+  let word = KEY_WORDS[key] || key.replace('.', '_');
+  if ((key === 'r' || key === 'r1' || key === 'r2') && node.diameter) word = word.replace('radius', 'diameter');
+  const suggestion = M.freeName(app.project, /^[a-z_]/.test(slug) ? `${slug}_${word}` : `p_${slug}_${word}`);
+  const name = await promptText('New parameter', 'Name', suggestion, (v) => validateName(v, app.project.params));
+  if (!name) return;
+  app.commit(`Parameter ${name}`, (p) => { M.addParam(p, name, get()); set(variable(name)); });
+};
+
+function moveSelection(dir) {
+  if (app.primary == null) return;
+  app.commit('Reorder', (p) => M.move(p, app.primary, dir));
+}
+
+// ---------------------------------------------------------------- undo / redo
+
+function undo() {
+  if (!app.history.past.length) return;
+  app.history.future.push(JSON.stringify(app.project));
+  app.project = JSON.parse(app.history.past.pop());
+  changed();
+}
+
+function redo() {
+  if (!app.history.future.length) return;
+  app.history.past.push(JSON.stringify(app.project));
+  app.project = JSON.parse(app.history.future.pop());
+  changed();
+}
+
+// ---------------------------------------------------------------- source
+
+function currentText() { return app.manual ? app.manual.text : app.gen.text; }
+
+async function toggleManual() {
+  if (!app.manual) {
+    const ok = await ask('Edit the source by hand',
+      'While the source is edited by hand, the object tree and the parameters are locked.\n\n“Discard manual edits” returns to the code generated from the tree. Saving writes your edited code to the .scad file; when the project is opened again, the difference is detected.',
+      [{ label: 'Cancel', value: false }, { label: 'Edit manually', value: true, primary: true }]);
+    if (!ok) return;
+    app.manual = { text: app.gen.text, noModel: false };
+  } else {
+    const ok = await ask('Discard manual edits', 'Replace the hand-edited code with the code generated from the object tree?',
+      [{ label: 'Cancel', value: false }, { label: 'Discard', value: true, primary: true }]);
+    if (!ok) return;
+    app.manual = null;
+  }
+  $('source').replaceChildren();
+  app.file.dirty = true;
+  app.refresh();
+  scheduleCheck();
+}
+
+app.sourceEdited = function sourceEdited() {
+  app.file.dirty = true;
+  updateTitle();
+  scheduleAutoWrite();
+  scheduleCheck();
+};
+
+// ---------------------------------------------------------------- files
+
+async function confirmDiscard() {
+  if (!app.file.dirty) return true;
+  const r = await ask('Unsaved changes', `“${app.file.name}” has unsaved changes.`, [
+    { label: 'Cancel', value: null },
+    { label: 'Discard them', value: 'discard' },
+    { label: 'Save', value: 'save', primary: true },
+  ]);
+  if (r === 'save') return save(false);
+  return r === 'discard';
+}
+
+function loadProject(project, file, manual = null) {
+  app.project = project;
+  app.history.clear();
+  app.selection = [];
+  app.primary = null;
+  app.manual = manual;
+  app.file = { ...file, dirty: false };
+  app.messages = [];
+  $('source').replaceChildren();
+  app.refresh();
+  app.viewport.setView('iso');
+  scheduleCheck();
+}
+
+async function newProject() {
+  if (!(await confirmDiscard())) return;
+  loadProject(M.newProject(), { name: 'untitled', scadPath: null, jsonPath: null });
+  app.message('info', 'New project.');
+}
+
+async function open() {
+  if (!(await confirmDiscard())) return;
+  try {
+    if (B.isDesktop) await openDesktop();
+    else await openBrowser();
+  } catch (e) {
+    app.message('error', `Open: ${e.message || e}`);
+  }
+}
+
+async function openDesktop() {
+  const path = await B.openDialog([{ name: 'OpenSCAD GUI project or OpenSCAD file', extensions: ['json', 'scad'] }], 'Open');
+  if (!path) return;
+  const dir = dirName(path), base = baseName(path);
+  const jsonPath = /\.json$/i.test(path) ? path : `${dir}${base}.scadgui.json`;
+  let scadPath = /\.scad$/i.test(path) ? path : `${dir}${base}.scad`;
+  const hasJson = await B.exists(jsonPath);
+  if (!hasJson) {
+    if (/\.json$/i.test(path)) throw new Error(`${path} not found`);
+    const text = await B.readText(scadPath);
+    loadProject(M.newProject(), { name: base, scadPath, jsonPath: null }, { text, noModel: true });
+    app.message('warning', `${base}.scad has no .scadgui.json next to it: it is shown as plain code (no object tree).`);
+    return;
+  }
+  const d = deserialize(await B.readText(jsonPath));
+  if (d.scad) scadPath = `${dir}${d.scad}`;
+  const scadText = (await B.exists(scadPath)) ? await B.readText(scadPath) : null;
+  await finishOpen(d, scadText, { name: base, scadPath, jsonPath });
+}
+
+async function openBrowser() {
+  const files = await B.pickFiles($('file-input'));
+  if (!files.length) return;
+  const json = files.find((f) => /\.json$/i.test(f.name));
+  const scads = files.filter((f) => /\.scad$/i.test(f.name));
+  if (!json) {
+    const s = scads[0];
+    loadProject(M.newProject(), { name: baseName(s.name), scadPath: null, jsonPath: null }, { text: s.text, noModel: true });
+    app.message('warning', `${s.name} was opened without its .scadgui.json: it is shown as plain code. Select both files to get the object tree.`);
+    return;
+  }
+  const d = deserialize(json.text);
+  const scad = scads.find((f) => f.name === d.scad) || scads[0];
+  await finishOpen(d, scad ? scad.text : null, { name: baseName(json.name), scadPath: null, jsonPath: null });
+}
+
+async function finishOpen(d, scadText, file) {
+  if (scadText != null && hashText(scadText) !== d.scadHash) {
+    const r = await ask('The .scad file was edited outside OpenSCAD GUI',
+      `${file.name}.scad no longer matches the code generated from the object tree.\n\nKeep the object tree (the hand edits are replaced when you save), or open the edited code as manual source (the tree stays locked until you discard the manual edits)?`,
+      [
+        { label: 'Use the object tree', value: 'model' },
+        { label: 'Keep the edited code', value: 'manual', primary: true },
+      ]);
+    if (r === 'manual') {
+      loadProject(d.project, file, { text: scadText, noModel: false });
+      app.file.dirty = false;
+      app.message('warning', `${file.name}.scad contains hand edits: source in manual mode.`);
+      return;
+    }
+    if (r !== 'model') return;
+  }
+  loadProject(d.project, file);
+  if (scadText == null) app.message('warning', `${file.name}.scad was not found: it is written again when you save.`);
+  app.message('ok', `Opened ${file.name}.`);
+}
+
+async function save(as) {
+  try {
+    if (!B.isDesktop) return saveBrowser();
+    if (as || !app.file.scadPath) {
+      let path = await B.saveDialog(`${app.file.name}.scad`, [{ name: 'OpenSCAD', extensions: ['scad'] }], 'Save as');
+      if (!path) return false;
+      if (!/\.scad$/i.test(path)) path += '.scad';
+      app.file.name = baseName(path);
+      app.file.scadPath = path;
+      app.file.jsonPath = path.replace(/\.scad$/i, '.scadgui.json');
+      if (app.manual) app.manual.noModel = false;
+      app.refresh();
+    }
+    await writeFiles();
+    app.message('ok', `Saved ${app.file.scadPath}${app.manual?.noModel ? '' : ' and .scadgui.json'}.`);
+    return true;
+  } catch (e) {
+    app.message('error', `Save: ${e.message || e}`);
+    return false;
+  }
+}
+
+async function writeFiles() {
+  await B.writeText(app.file.scadPath, currentText());
+  if (!app.manual?.noModel) {
+    await B.writeText(app.file.jsonPath, serialize(app.project, app.gen.text, `${app.file.name}.scad`));
+  }
+  app.file.dirty = false;
+  updateTitle();
+}
+
+async function saveBrowser() {
+  if (app.file.name === 'untitled') {
+    const name = await promptText('Save', 'Project name', 'untitled', (v) => (/^[^\\/:*?"<>|]+$/.test(v) ? null : 'not a valid file name'));
+    if (!name) return false;
+    app.file.name = name;
+    app.refresh();
+  }
+  B.download(`${app.file.name}.scad`, currentText());
+  if (!app.manual?.noModel) B.download(`${app.file.name}.scadgui.json`, serialize(app.project, app.gen.text, `${app.file.name}.scad`), 'application/json');
+  app.file.dirty = false;
+  updateTitle();
+  app.message('ok', `Downloaded ${app.file.name}.scad and ${app.file.name}.scadgui.json. Keep the two files together.`);
+  return true;
+}
+
+let autoWriteTimer = null;
+function scheduleAutoWrite() {
+  clearTimeout(autoWriteTimer);
+  if (!B.isDesktop || !app.prefs.autoWrite || !app.file.scadPath) return;
+  autoWriteTimer = setTimeout(() => writeFiles().catch((e) => app.message('error', `Automatic save: ${e.message || e}`)), 600);
+}
+
+// ---------------------------------------------------------------- OpenSCAD
+
+let jobCounter = 0;
+let tmp = null;
+
+async function tempPath(name) {
+  if (!tmp) tmp = await B.tempDir();
+  return `${tmp}${/[\\/]$/.test(tmp) ? '' : (tmp.includes('\\') ? '\\' : '/')}${name}`;
+}
+
+function needOpenscad() {
+  if (!B.isDesktop) { app.message('warning', 'Browser mode: OpenSCAD commands need the desktop application.'); return false; }
+  if (!app.openscad.exe) { app.message('error', 'OpenSCAD was not found. Set its location in Preferences.'); return false; }
+  return true;
+}
+
+async function runJob(label, args, { quiet = false } = {}) {
+  if (app.job && !quiet) await cancelJob();
+  const id = `job${++jobCounter}`;
+  const job = { id, label, quiet };
+  if (!quiet) { app.job = job; renderJob(); }
+  try {
+    return await B.runOpenscad(app.openscad.exe, args, id);
+  } finally {
+    if (app.job === job) { app.job = null; renderJob(); }
+  }
+}
+
+async function cancelJob() {
+  if (!app.job) return;
+  const j = app.job;
+  app.job = null;
+  renderJob();
+  try { await B.cancelJob(j.id); } catch { /* finished meanwhile */ }
+  app.message('info', `${j.label}: cancelled.`);
+}
+
+function renderJob() {
+  const el = $('st-job');
+  el.replaceChildren();
+  if (app.job) el.append(`${app.job.label}…`, h('button', { onclick: cancelJob }, 'Cancel'));
+}
+
+/** Write the current source to a temporary file for a command-line run. */
+async function writeTemp(name) {
+  const path = await tempPath(name);
+  await B.writeText(path, currentText());
+  return path;
+}
+
+let checkTimer = null, checkRunning = null;
+function scheduleCheck() {
+  clearTimeout(checkTimer);
+  if (!B.isDesktop || !app.prefs.autoCheck || !app.openscad.exe) return;
+  checkTimer = setTimeout(() => check(true), 900);
+}
+
+async function check(auto = false) {
+  if (!auto && !needOpenscad()) return;
+  if (!app.openscad.exe) return;
+  if (checkRunning) { try { await B.cancelJob(checkRunning); } catch { /* done */ } }
+  const id = `check${++jobCounter}`;
+  checkRunning = id;
+  try {
+    const file = await writeTemp('openscad-gui-check.scad');
+    const echo = await tempPath('openscad-gui-check.echo');
+    await B.writeText(echo, '');
+    const out = await B.runOpenscad(app.openscad.exe, ['-o', echo, file], id);
+    if (out.cancelled || checkRunning !== id) return;
+    // OpenSCAD writes warnings into the .echo file, other messages to stderr
+    let echoed = '';
+    try { echoed = await B.readText(echo); } catch { /* not written */ }
+    const seen = new Set();
+    app.messages = parseOutput(`${out.stderr}\n${out.stdout}\n${echoed}`, 'openscad-gui-check.scad')
+      .filter((m) => m.level !== 'info' && !seen.has(m.text) && seen.add(m.text));
+    if (out.code !== 0 && !app.messages.some((m) => m.level === 'error')) {
+      app.messages.push({ level: 'error', text: `OpenSCAD exited with code ${out.code}`, line: null });
+    }
+    if (!auto) {
+      const n = app.messages.filter((m) => m.level === 'error' || m.level === 'warning').length;
+      app.message(n ? 'warning' : 'ok', n ? `OpenSCAD check: ${n} problem(s).` : 'OpenSCAD check: no warnings or errors.');
+    }
+    renderSource($('source'), app);
+    renderMessages();
+  } catch (e) {
+    app.message('error', `Check: ${e.message || e}`);
+  } finally {
+    if (checkRunning === id) checkRunning = null;
+  }
+}
+
+async function render() {
+  if (!needOpenscad()) return;
+  try {
+    const cam = app.viewport.cameraForOpenscad();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.min(Math.round(cam.width * dpr), 3000), hgt = Math.min(Math.round(cam.height * dpr), 3000);
+    const file = await writeTemp('openscad-gui-render.scad');
+    const png = await tempPath('openscad-gui-render.png');
+    const f = (v) => v.toFixed(4);
+    const out = await runJob('OpenSCAD render', [
+      '--render', '-o', png, `--imgsize=${w},${hgt}`,
+      `--camera=${[...cam.eye, ...cam.center].map(f).join(',')}`,
+      `--projection=${cam.ortho ? 'o' : 'p'}`, '--colorscheme=Tomorrow Night', '--view=axes', file,
+    ]);
+    if (out.cancelled) return;
+    for (const m of parseOutput(out.stderr, 'openscad-gui-render.scad')) if (m.level !== 'info') app.message(m.level, `Render: ${m.text}`, m.line);
+    if (out.code !== 0) { app.message('error', `Render failed (exit code ${out.code}).`); return; }
+    const img = $('render-img');
+    img.src = `data:image/png;base64,${await B.readBase64(png)}`;
+    img.style.display = 'block';
+    $('render-empty').style.display = 'none';
+    showTab('render');
+    app.message('ok', 'OpenSCAD render ready (OpenSCAD render tab).');
+  } catch (e) {
+    app.message('error', `Render: ${e.message || e}`);
+  }
+}
+
+async function exportModel() {
+  if (!needOpenscad()) return;
+  try {
+    let path = await B.saveDialog(`${app.file.name}.stl`, [
+      { name: 'STL', extensions: ['stl'] }, { name: '3MF', extensions: ['3mf'] },
+      { name: 'OFF', extensions: ['off'] }, { name: 'AMF', extensions: ['amf'] },
+    ], 'Export');
+    if (!path) return;
+    if (!/\.(stl|3mf|off|amf)$/i.test(path)) path += '.stl';
+    const file = await writeTemp(`${app.file.name.replace(/[^\w.-]+/g, '_')}-export.scad`);
+    const args = ['-o', path];
+    if (/\.stl$/i.test(path) && app.prefs.binaryStl) args.push('--export-format', 'binstl');
+    args.push(file);
+    const out = await runJob('Export', args);
+    if (out.cancelled) return;
+    for (const m of parseOutput(out.stderr)) if (m.level !== 'info') app.message(m.level, `Export: ${m.text}`);
+    if (out.code !== 0) app.message('error', `Export failed (exit code ${out.code}).`);
+    else app.message('ok', `Exported ${path}`);
+  } catch (e) {
+    app.message('error', `Export: ${e.message || e}`);
+  }
+}
+
+async function launch() {
+  if (!needOpenscad()) return;
+  if (!app.file.scadPath) {
+    await info('Save first', 'OpenSCAD opens the project file, so the project must be saved first.');
+    if (!(await save(true))) return;
+  } else if (app.file.dirty) {
+    await writeFiles();
+  }
+  try {
+    const r = await B.launchOpenscad(app.openscad.exe, app.file.scadPath);
+    app.message('ok', r === 'running'
+      ? 'OpenSCAD is already open on this project.'
+      : 'OpenSCAD started. In OpenSCAD, enable Design → Automatic Reload and Preview so it follows every change made here.');
+    if (!app.prefs.autoWrite) app.message('info', 'Automatic save is off in Preferences: OpenSCAD only sees your changes after Save.');
+  } catch (e) {
+    app.message('error', `Open in OpenSCAD: ${e.message || e}`);
+  }
+}
+
+async function detectOpenscad() {
+  app.openscad = { exe: null, version: null };
+  if (B.isDesktop) {
+    try {
+      const exe = app.prefs.openscadPath || (await B.findOpenscad());
+      if (exe) {
+        const v = parseVersion(await B.openscadVersion(exe));
+        app.openscad = { exe, version: v ? v.text : '?' };
+      }
+    } catch (e) {
+      app.message('error', `OpenSCAD: ${e.message || e}`);
+    }
+  }
+  const el = $('st-openscad');
+  el.textContent = !B.isDesktop ? 'Browser mode: OpenSCAD commands need the desktop app'
+    : app.openscad.exe ? `OpenSCAD ${app.openscad.version} — ${app.openscad.exe}` : 'OpenSCAD not found — set it in Preferences';
+  updateButtons();
+}
+
+// ---------------------------------------------------------------- preferences
+
+function applyPrefs() {
+  document.documentElement.style.setProperty('--ui', `${app.prefs.uiSize}px`);
+}
+
+async function preferences() {
+  const p = app.prefs;
+  const r = await formDialog('Preferences', (form) => {
+    const path = h('input', { type: 'text', value: p.openscadPath, placeholder: 'automatic' });
+    const pathRow = h('div', { class: 'wide' }, path,
+      B.isDesktop ? h('button', { onclick: async () => { const f = await B.openDialog([], 'OpenSCAD executable'); if (f) path.value = f; } }, 'Browse…') : null);
+    const num = (v, step) => h('input', { type: 'number', value: v, step, min: 0 });
+    const tStep = num(p.translateStep, 0.1), rStep = num(p.rotateStep, 1), ui = num(p.uiSize, 1);
+    const cb = (v) => h('input', { type: 'checkbox', checked: v });
+    const autoCheck = cb(p.autoCheck), autoWrite = cb(p.autoWrite), bin = cb(p.binaryStl);
+    form.append(
+      h('label', { text: 'OpenSCAD executable' }), pathRow,
+      h('div', { class: 'hint', text: 'Empty: look in the usual places. On Windows choose openscad.exe; openscad.com next to it is used for command-line runs.' }),
+      h('label', { text: 'Translation step' }), tStep,
+      h('label', { text: 'Rotation step (°)' }), rStep,
+      h('label', { text: 'UI text size (px)' }), ui,
+      h('label', { text: 'Check with OpenSCAD' }), h('label', {}, autoCheck, ' after every change'),
+      h('label', { text: 'Automatic save' }), h('label', {}, autoWrite, ' write the project files after every change (once saved)'),
+      h('label', { text: 'STL export' }), h('label', {}, bin, ' binary STL (smaller files)'),
+    );
+    return () => ({
+      openscadPath: path.value.trim(),
+      translateStep: Math.max(Number(tStep.value) || 1, 0.001),
+      rotateStep: Math.max(Number(rStep.value) || 15, 0.001),
+      uiSize: Math.min(Math.max(Number(ui.value) || 16, 10), 32),
+      autoCheck: autoCheck.checked, autoWrite: autoWrite.checked, binaryStl: bin.checked,
+    });
+  }, 'Save');
+  if (!r) return;
+  app.prefs = { ...app.prefs, ...r };
+  applyPrefs();
+  try { await B.savePrefs(app.prefs); } catch (e) { app.message('error', `Preferences: ${e.message || e}`); }
+  await detectOpenscad();
+  app.refresh();
+}
+
+// ---------------------------------------------------------------- view
+
+function renderMessages() {
+  const el = $('messages');
+  if (!el || !app.scene) return;
+  const items = [];
+  for (const e of app.scene.errors) {
+    const n = e.id != null ? M.find(app.project, e.id)?.node : null;
+    items.push({ level: 'error', text: `${n ? n.name : 'Global'} · ${e.key}: ${e.msg}`, id: e.id });
+  }
+  for (const [name, msg] of app.scene.evaluated.errors) items.push({ level: 'error', text: `Parameter ${name}: ${msg}` });
+  for (const m of app.messages) items.push({ ...m, text: `OpenSCAD: ${m.text}${m.line ? ` (line ${m.line})` : ''}` });
+  for (const m of app.log) items.push(m);
+  el.replaceChildren(...items.map((m) => {
+    const target = m.id ?? (m.line && !app.manual ? app.gen.lineToNode[m.line] : null);
+    return h('div', {
+      class: `msg ${m.level}${target != null ? ' link' : ''}`,
+      onclick: target != null ? () => app.select([target]) : null,
+    }, m.text);
+  }));
+  el.scrollTop = el.scrollHeight;
+}
+
+function updateTitle() {
+  document.title = `${app.file.name}${app.file.dirty ? ' •' : ''} — OpenSCAD GUI`;
+  $('st-file').textContent = `${app.file.scadPath || `${app.file.name}.scad (not saved)`}${app.file.dirty ? ' • modified' : ''}`;
+}
+
+function updateButtons() {
+  const sel = app.selection.length;
+  const f = app.primary != null ? M.find(app.project, app.primary) : null;
+  const locked = !!app.manual;
+  const st = {
+    undo: !locked && app.history.past.length > 0,
+    redo: !locked && app.history.future.length > 0,
+    addCube: !locked, addCylinder: !locked, addSphere: !locked,
+    wrapUnion: !locked && sel > 0, wrapDifference: !locked && sel > 1, wrapIntersection: !locked && sel > 1, wrapGroup: !locked && sel > 0,
+    unwrap: !locked && !!(f && f.node.children),
+    duplicate: !locked && sel > 0, delete: !locked && sel > 0,
+    moveUp: !locked && !!f, moveDown: !locked && !!f, moveOut: !locked && !!(f && f.parent),
+    launch: B.isDesktop && !!app.openscad.exe, render: B.isDesktop && !!app.openscad.exe,
+    check: B.isDesktop && !!app.openscad.exe, export: B.isDesktop && !!app.openscad.exe,
+  };
+  for (const [cmd, on] of Object.entries(st)) {
+    for (const b of document.querySelectorAll(`[data-cmd="${cmd}"]`)) b.disabled = !on;
+  }
+}
+
+function showTab(name) {
+  for (const t of document.querySelectorAll('.tab')) t.classList.toggle('active', t.dataset.tab === name);
+  for (const p of document.querySelectorAll('.tab-page')) p.classList.toggle('active', p.dataset.page === name);
+  $('view-tools').style.visibility = name === 'viewport' ? 'visible' : 'hidden';
+  if (name === 'viewport') app.viewport.resize();
+}
+
+// ---------------------------------------------------------------- commands and keys
+
+const COMMANDS = {
+  new: newProject, open, save: () => save(false), saveAs: () => save(true),
+  undo, redo,
+  addCube: () => addPrimitive('cube'), addCylinder: () => addPrimitive('cylinder'), addSphere: () => addPrimitive('sphere'),
+  wrapUnion: () => wrapSelection('union'), wrapDifference: () => wrapSelection('difference'),
+  wrapIntersection: () => wrapSelection('intersection'), wrapGroup: () => wrapSelection('group'),
+  unwrap: unwrapSelection, duplicate: duplicateSelection, delete: deleteSelection,
+  moveUp: () => moveSelection(-1), moveDown: () => moveSelection(1),
+  moveOut: () => app.primary != null && app.commit('Move out', (p) => M.moveOut(p, app.primary)),
+  launch, render, check: () => check(false), export: exportModel, prefs: preferences,
+  clearMessages: () => { app.log = []; app.messages = []; renderMessages(); },
+  copySource: async () => {
+    try { await navigator.clipboard.writeText(currentText()); app.message('ok', 'Source copied to the clipboard.'); }
+    catch { app.message('error', 'The clipboard is not available.'); }
+  },
+  toggleManual,
+};
+
+function bindUi() {
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cmd]');
+    if (b && !b.disabled) COMMANDS[b.dataset.cmd]();
+    const v = e.target.closest('[data-view]');
+    if (v) {
+      const name = v.dataset.view;
+      if (name === 'fit') app.viewport.fit();
+      else if (name === 'proj') $('proj-btn').textContent = app.viewport.toggleProjection() === 'ortho' ? 'Ortho' : 'Persp';
+      else if (name === 'grid') { const on = !v.classList.contains('on'); v.classList.toggle('on', on); app.viewport.setGrid(on); }
+      else app.viewport.setView(name);
+    }
+    const t = e.target.closest('.tab');
+    if (t) showTab(t.dataset.tab);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+    const ctrl = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    const run = (cmd) => { e.preventDefault(); const b = document.querySelector(`[data-cmd="${cmd}"]`); if (!b || !b.disabled) COMMANDS[cmd](); };
+    if (e.key === 'F5' || (ctrl && k === 'r')) return run('render'); // never reload the page
+    if (ctrl && k === 's') return run(e.shiftKey ? 'saveAs' : 'save');
+    if (ctrl && k === 'o') return run('open');
+    if (ctrl && k === 'n') return run('new');
+    if (typing || document.querySelector('.modal-bg')) return;
+    if (ctrl && k === 'z') return run(e.shiftKey ? 'redo' : 'undo');
+    if (ctrl && k === 'y') return run('redo');
+    if (ctrl && k === 'd') return run('duplicate');
+    if (ctrl && k === 'g') return run('wrapGroup');
+    if (e.key === 'Delete') return run('delete');
+    if (e.key === 'Escape') { app.select([]); return; }
+    if (!ctrl && k === 'f') { app.viewport.fit(); }
+  });
+
+  window.addEventListener('beforeunload', (e) => {
+    if (app.file.dirty && !B.isDesktop) { e.preventDefault(); e.returnValue = ''; }
+  });
+}
+
+// ---------------------------------------------------------------- start
+
+async function start() {
+  $('app-version').textContent = APP_VERSION;
+  app.viewport = new Viewport($('viewport'), {
+    onPick: (id, additive) => {
+      if (id == null) { if (!additive) app.select([]); return; }
+      app.select([id], { toggle: additive });
+    },
+  });
+  bindUi();
+  try { app.prefs = { ...DEFAULT_PREFS, ...(await B.loadPrefs()) }; } catch (e) { app.message('error', `Preferences: ${e.message || e}`); }
+  applyPrefs();
+  app.refresh();
+  await detectOpenscad();
+  if (!B.isDesktop) app.message('info', 'Browser mode: you can build and save projects; launching OpenSCAD, rendering, checking and exporting need the desktop application.');
+  else if (!app.openscad.exe) app.message('warning', 'OpenSCAD was not found. Set its location in Preferences (⚙).');
+}
+
+start();

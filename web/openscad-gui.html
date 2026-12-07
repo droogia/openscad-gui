@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenSCAD GUI</title>
+<link rel="stylesheet" href="css/app.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/three.module.js" } }
+</script>
+</head>
+<body>
+<header id="toolbar">
+  <div class="brand">&gt; OpenSCAD GUI_ <i id="app-version"></i></div>
+  <div class="tb-group">
+    <button data-cmd="new" title="New project (Ctrl+N)">New</button>
+    <button data-cmd="open" title="Open project (Ctrl+O)">Open</button>
+    <button data-cmd="save" title="Save (Ctrl+S)">Save</button>
+    <button data-cmd="saveAs" title="Save as (Ctrl+Shift+S)">Save As</button>
+  </div>
+  <div class="tb-group">
+    <button data-cmd="undo" title="Undo (Ctrl+Z)">↶ Undo</button>
+    <button data-cmd="redo" title="Redo (Ctrl+Y)">↷ Redo</button>
+  </div>
+  <div class="tb-group">
+    <span class="tb-label">Add</span>
+    <button data-cmd="addCube" title="Add a cube">▣ Cube</button>
+    <button data-cmd="addCylinder" title="Add a cylinder">⌭ Cylinder</button>
+    <button data-cmd="addSphere" title="Add a sphere">◯ Sphere</button>
+  </div>
+  <div class="tb-group">
+    <button data-cmd="wrapUnion" title="Union of the selected objects">∪ Union</button>
+    <button data-cmd="wrapDifference" title="Difference: the first selected object (in tree order) is the base">∖ Difference</button>
+    <button data-cmd="wrapIntersection" title="Intersection of the selected objects">∩ Intersection</button>
+    <button data-cmd="wrapGroup" title="Group the selected objects (Ctrl+G)">⊞ Group</button>
+    <button data-cmd="unwrap" title="Ungroup: replace the selected group or operation by its children">Ungroup</button>
+  </div>
+  <div class="tb-group">
+    <button data-cmd="duplicate" title="Duplicate (Ctrl+D)">Duplicate</button>
+    <button data-cmd="delete" title="Delete (Del)">Delete</button>
+  </div>
+  <div class="tb-group">
+    <span class="tb-label">OpenSCAD</span>
+    <button data-cmd="launch" title="Open the project in OpenSCAD">Open in OpenSCAD</button>
+    <button data-cmd="render" title="Render with OpenSCAD from the viewport camera (F5)">Render</button>
+    <button data-cmd="check" title="Check the source with OpenSCAD">Check</button>
+    <button data-cmd="export" title="Export STL, 3MF, … through OpenSCAD">Export…</button>
+  </div>
+  <div class="tb-group right">
+    <button data-cmd="prefs" title="Preferences">⚙ Preferences</button>
+  </div>
+</header>
+
+<main id="main">
+  <section id="left" class="column">
+    <div class="panel" id="tree-panel">
+      <div class="panel-head">
+        <span>Objects</span>
+        <span class="head-tools">
+          <button data-cmd="moveUp" title="Move up">▲</button>
+          <button data-cmd="moveDown" title="Move down">▼</button>
+          <button data-cmd="moveOut" title="Move out of its group">⇤ Out</button>
+        </span>
+      </div>
+      <div class="panel-body" id="tree"></div>
+    </div>
+    <div class="panel" id="props-panel">
+      <div class="panel-head"><span>Properties</span></div>
+      <div class="panel-body" id="props"></div>
+    </div>
+  </section>
+
+  <section id="center" class="column">
+    <div class="panel" id="view-panel">
+      <div class="panel-head tabs">
+        <button class="tab active" data-tab="viewport">Viewport</button>
+        <button class="tab" data-tab="render">OpenSCAD render</button>
+        <span class="head-tools" id="view-tools">
+          <button data-view="iso" title="Isometric view">Iso</button>
+          <button data-view="top" title="Top view">Top</button>
+          <button data-view="front" title="Front view">Front</button>
+          <button data-view="right" title="Right view">Right</button>
+          <button data-view="back" title="Back view">Back</button>
+          <button data-view="left" title="Left view">Left</button>
+          <button data-view="bottom" title="Bottom view">Bottom</button>
+          <button data-view="fit" title="Fit all (F)">Fit</button>
+          <button data-view="proj" id="proj-btn" title="Perspective / orthographic">Persp</button>
+          <button data-view="grid" id="grid-btn" class="on" title="Show grid">Grid</button>
+        </span>
+      </div>
+      <div class="panel-body view-body">
+        <div id="viewport" class="tab-page active" data-page="viewport"></div>
+        <div id="render-page" class="tab-page" data-page="render">
+          <div id="render-empty">Press <b>Render</b> (F5) to let OpenSCAD render the current model from the viewport camera.</div>
+          <img id="render-img" alt="">
+        </div>
+      </div>
+    </div>
+    <div class="panel" id="msg-panel">
+      <div class="panel-head"><span>Messages</span><span class="head-tools"><button data-cmd="clearMessages">Clear</button></span></div>
+      <div class="panel-body" id="messages"></div>
+    </div>
+  </section>
+
+  <section id="right" class="column">
+    <div class="panel" id="params-panel">
+      <div class="panel-head"><span>Parameters</span></div>
+      <div class="panel-body" id="params"></div>
+    </div>
+    <div class="panel" id="source-panel">
+      <div class="panel-head">
+        <span>SCAD source <b id="source-mode" class="badge">GUI-managed</b></span>
+        <span class="head-tools">
+          <button data-cmd="copySource" title="Copy the source">Copy</button>
+          <button data-cmd="toggleManual" id="manual-btn" title="Edit the source by hand">Edit manually</button>
+        </span>
+      </div>
+      <div class="panel-body" id="source"></div>
+    </div>
+  </section>
+</main>
+
+<footer id="status">
+  <span id="st-file"></span>
+  <span id="st-job"></span>
+  <span id="st-openscad"></span>
+</footer>
+
+<datalist id="param-names"></datalist>
+<div id="modal-root"></div>
+<input type="file" id="file-input" accept=".scad,.json" multiple hidden>
+
+<script type="module" src="js/ui/app.js"></script>
+</body>
+</html>

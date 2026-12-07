@@ -1,0 +1,239 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { parse, print, evaluate, references, rename, num } from '../web/js/core/expr.js';
+import { evaluateParams, dependencyOrder, validateName } from '../web/js/core/params.js';
+import * as M from '../web/js/core/model.js';
+import * as G from '../web/js/core/geometry.js';
+import { generate } from '../web/js/core/codegen.js';
+import { serialize, deserialize, hashText } from '../web/js/core/project.js';
+import { parseOutput, parseVersion } from '../web/js/core/messages.js';
+
+const rt = (s) => print(parse(s));
+
+test('expressions round-trip and keep the user\'s parentheses', () => {
+  assert.equal(rt('outer_width - 2*wall_thickness'), 'outer_width - 2 * wall_thickness');
+  assert.equal(rt('(a + b) * 2'), '(a + b) * 2');
+  assert.equal(rt('-5'), '-5');
+  assert.equal(rt('- -5'), '5');
+  assert.equal(rt('-(a+1)'), '-(a + 1)');
+  assert.equal(rt('2.50'), '2.50');
+  assert.equal(rt('sqrt(a^2 + b^2)'), 'sqrt(a^2 + b^2)');
+  assert.equal(rt('max(a, b, 3)'), 'max(a, b, 3)');
+  assert.throws(() => parse('3 +'));
+  assert.throws(() => parse('foo(1)'));
+  assert.throws(() => parse('a b'));
+});
+
+test('evaluation uses degrees and OpenSCAD precedence', () => {
+  const v = (s, env = {}) => evaluate(parse(s), (n) => env[n]);
+  assert.equal(v('2 + 3 * 4'), 14);
+  assert.equal(v('10 - 4 - 3'), 3);
+  assert.equal(v('2^3^2'), 512);
+  assert.ok(Math.abs(v('sin(30)') - 0.5) < 1e-12);
+  assert.equal(v('a * 2', { a: 4 }), 8);
+  assert.ok(Math.abs(v('PI') - Math.PI) < 1e-15);
+});
+
+test('code-built trees get the parentheses they need', () => {
+  const e = { t: 'bin', op: '-', a: { t: 'var', name: 'a' }, b: { t: 'bin', op: '-', a: { t: 'var', name: 'b' }, b: num(1) } };
+  assert.equal(print(e), 'a - (b - 1)');
+  const f = { t: 'bin', op: '*', a: { t: 'bin', op: '+', a: num(1), b: num(2) }, b: num(3) };
+  assert.equal(print(f), '(1 + 2) * 3');
+});
+
+test('references and rename', () => {
+  const e = parse('a + b * sin(a) + PI');
+  assert.deepEqual([...references(e)].sort(), ['a', 'b']);
+  assert.equal(print(rename(e, 'a', 'z')), 'z + b * sin(z) + PI');
+});
+
+test('parameters: names, order, cycles', () => {
+  const ps = [
+    { name: 'inner', expr: parse('outer - 2 * wall') },
+    { name: 'outer', expr: parse('60') },
+    { name: 'wall', expr: parse('3') },
+  ];
+  assert.deepEqual(dependencyOrder(ps).map((p) => p.name), ['outer', 'wall', 'inner']);
+  const ev = evaluateParams(ps);
+  assert.equal(ev.values.get('inner'), 54);
+  assert.ok(validateName('cube', ps));
+  assert.ok(validateName('wall', ps));
+  assert.ok(validateName('2x', ps));
+  assert.equal(validateName('lid_gap', ps), null);
+  const cyc = evaluateParams([{ name: 'a', expr: parse('b') }, { name: 'b', expr: parse('a + 1') }]);
+  assert.equal(cyc.values.size, 0);
+  assert.match(cyc.errors.get('a'), /circular/);
+});
+
+test('rotation matrix follows OpenSCAD order (X, then Y, then Z)', () => {
+  const m = G.rotationXYZ([90, 0, 90]);
+  // (1,0,0): Rx leaves it, Rz(90) → (0,1,0)
+  assert.deepEqual(G.applyPoint(m, [1, 0, 0]).map((v) => +v.toFixed(9)), [0, 1, 0]);
+  // (0,1,0): Rx(90) → (0,0,1), Rz leaves it
+  assert.deepEqual(G.applyPoint(m, [0, 1, 0]).map((v) => +v.toFixed(9)), [0, 0, 1]);
+  const r = [10, 20, 30];
+  assert.deepEqual(G.eulerFromMatrix(G.rotationXYZ(r)).map((v) => +v.toFixed(9)), r);
+});
+
+test('tessellation uses OpenSCAD fragment rules', () => {
+  assert.equal(G.fragments(5), 16);      // min(30, 15.7) → ceil 16
+  assert.equal(G.fragments(100), 30);    // 360 / 12
+  assert.equal(G.fragments(0.5), 5);
+  assert.equal(G.fragments(5, 64), 64);
+  const s = G.sphereMesh(10, 8);         // 4 rings of 8 points
+  assert.equal(s.positions.length / 3, 32);
+  const c = G.cylinderMesh(10, 5, 5, false, 6);
+  assert.equal(c.positions.length / 3, 12);
+});
+
+test('nudge: numbers change, expressions get a named offset', () => {
+  const p = M.newProject();
+  M.addParam(p, 'base_width', num(60));
+  const a = M.insert(p, M.makeNode(p, 'cube'));
+  M.nudge(p, a.id, 'translate', 0, 5);
+  assert.equal(print(a.translate[0]), '5');
+
+  a.translate[1] = parse('base_width + 2');
+  let r = M.nudge(p, a.id, 'translate', 1, 7.5);
+  assert.equal(r.offset, 'offset001');
+  assert.equal(print(a.translate[1]), 'base_width + 2 + offset001');
+  M.nudge(p, a.id, 'translate', 1, 2.5);
+  assert.equal(print(p.params.find((q) => q.name === 'offset001').expr), '10');
+
+  // back to zero: the auto offset disappears
+  M.nudge(p, a.id, 'translate', 1, -10);
+  assert.equal(print(a.translate[1]), 'base_width + 2');
+  assert.ok(!p.params.some((q) => q.name === 'offset001'));
+});
+
+test('nudge: a shared offset asks, then moves all or only this object', () => {
+  const p = M.newProject();
+  M.addParam(p, 'w', num(10));
+  const a = M.insert(p, M.makeNode(p, 'cube'));
+  const b = M.insert(p, M.makeNode(p, 'cube'));
+  a.translate[0] = parse('w');
+  M.nudge(p, a.id, 'translate', 0, 4);          // creates offset001
+  b.translate[0] = parse('w + offset001');      // the user reuses it
+
+  const ask = M.nudge(p, a.id, 'translate', 0, 1);
+  assert.deepEqual(ask.ask.clients, ['Cube 1', 'Cube 2']);
+  assert.equal(print(p.params.find((q) => q.name === 'offset001').expr), '4');
+
+  M.nudge(p, a.id, 'translate', 0, 1, 'all');
+  assert.equal(print(p.params.find((q) => q.name === 'offset001').expr), '5');
+
+  M.nudge(p, a.id, 'translate', 0, 2, 'this');
+  assert.equal(print(a.translate[0]), 'w + offset001 + offset002');
+  assert.equal(print(b.translate[0]), 'w + offset001');
+});
+
+test('renaming a parameter follows every reference; offsets become user parameters', () => {
+  const p = M.newProject();
+  M.addParam(p, 'gap', num(1));
+  const a = M.insert(p, M.makeNode(p, 'cube'));
+  a.translate[0] = parse('gap');
+  M.nudge(p, a.id, 'translate', 0, 3);
+  M.renameParam(p, 'offset001', 'lid_gap');
+  assert.equal(print(a.translate[0]), 'gap + lid_gap');
+  assert.equal(p.params.find((q) => q.name === 'lid_gap').kind, 'user');
+  assert.throws(() => M.renameParam(p, 'lid_gap', 'gap'));
+  assert.throws(() => M.deleteParam(p, 'gap'));
+});
+
+test('difference: base first, subtractive objects keep their own transforms', () => {
+  const p = M.newProject();
+  p.fn = null;
+  M.addParam(p, 'base_height', num(8));
+  M.addParam(p, 'hole_diameter', num(5));
+  const base = M.insert(p, M.makeNode(p, 'cube'));
+  base.name = 'Plate';
+  base.size = [num(60), num(40), parse('base_height')];
+  const hole = M.insert(p, M.makeNode(p, 'cylinder'));
+  hole.name = 'Hole';
+  hole.h = parse('base_height + 2');
+  hole.diameter = true;
+  hole.r = parse('hole_diameter');
+  hole.translate = [num(30), num(20), num(-1)];
+  const d = M.wrap(p, [hole.id, base.id], 'difference');
+  d.name = 'Base';
+  const { text } = generate(p);
+  assert.ok(text.includes([
+    '// Base',
+    'difference() {',
+    '    // Plate',
+    '    cube([60, 40, base_height]);',
+    '',
+    '    // Hole',
+    '    translate([30, 20, -1])',
+    '        cylinder(h = base_height + 2, d = hole_diameter);',
+    '}',
+  ].join('\n')), text);
+  const scene = M.evaluateScene(p);
+  assert.equal(scene.nodes.get(hole.id).role, 'subtract');
+  assert.equal(scene.nodes.get(base.id).role, 'solid');
+});
+
+test('groups with a transform: braces on the last head, hidden objects disabled with *', () => {
+  const p = M.newProject();
+  p.fn = null;
+  const a = M.insert(p, M.makeNode(p, 'cube'));
+  const b = M.insert(p, M.makeNode(p, 'sphere'));
+  const g = M.wrap(p, [a.id, b.id], 'group');
+  g.translate[2] = num(5);
+  g.rotate[0] = num(90);
+  b.visible = false;
+  const { text, lineToNode } = generate(p);
+  assert.ok(text.includes([
+    'translate([0, 0, 5])',
+    '    rotate([90, 0, 0]) {',
+    '        // Cube 1',
+    '        cube([10, 10, 10]);',
+    '',
+    '        // Sphere 1 (hidden)',
+    '        *sphere(r = 5);',
+    '    }',
+  ].join('\n')), text);
+  const lines = text.split('\n');
+  const sphereLine = lines.indexOf('        *sphere(r = 5);') + 1;
+  assert.equal(lineToNode[sphereLine], b.id);
+});
+
+test('unwrapping a transformed group pushes the transform into the children', () => {
+  const p = M.newProject();
+  const a = M.insert(p, M.makeNode(p, 'cube'));
+  a.translate[0] = num(10);
+  const g = M.wrap(p, [a.id], 'group');
+  g.rotate[2] = num(90);
+  const before = M.worldBounds(M.evaluateScene(p), a);
+  const r = M.unwrap(p, g.id);
+  assert.ok(r.warn);
+  const after = M.worldBounds(M.evaluateScene(p), a);
+  for (let k = 0; k < 3; k++) {
+    assert.ok(Math.abs(before.min[k] - after.min[k]) < 1e-6);
+    assert.ok(Math.abs(before.max[k] - after.max[k]) < 1e-6);
+  }
+});
+
+test('project file round-trip and hash', () => {
+  const p = M.newProject();
+  M.insert(p, M.makeNode(p, 'cylinder'));
+  const { text } = generate(p);
+  const json = serialize(p, text, 'x.scad');
+  const back = deserialize(json);
+  assert.deepEqual(back.project, p);
+  assert.equal(back.scadHash, hashText(text));
+  assert.equal(hashText('a\r\nb'), hashText('a\nb'));
+  assert.throws(() => deserialize({ app: 'openscad-gui', format: 0 }));
+});
+
+test('OpenSCAD output parsing', () => {
+  const msgs = parseOutput([
+    'Parsing design (AST generation)...',
+    'WARNING: Ignoring unknown variable \'foo\' in file model.scad, line 12',
+    'ERROR: Parser error in file "/tmp/model.scad", line 3: syntax error',
+    'ECHO: 42',
+  ].join('\n'), 'model.scad');
+  assert.deepEqual(msgs.map((m) => [m.level, m.line]), [['warning', 12], ['error', 3], ['echo', null]]);
+  assert.deepEqual(parseVersion('OpenSCAD version 2021.01'), { text: '2021.01', year: 2021 });
+});

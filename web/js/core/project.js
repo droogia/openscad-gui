@@ -1,0 +1,47 @@
+// Project files (decision §6): name.scad + name.scadgui.json.
+
+import { FORMAT } from './model.js';
+
+/** FNV-1a 32-bit hash of the text with line endings normalised. */
+export function hashText(text) {
+  const s = text.replace(/\r\n?/g, '\n');
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+export function serialize(project, scadText, scadName) {
+  return JSON.stringify({
+    app: 'openscad-gui',
+    format: FORMAT,
+    scad: scadName,
+    scadHash: hashText(scadText),
+    project,
+  }, null, 1);
+}
+
+/**
+ * Read a .scadgui.json. Returns { project, scad, scadHash }.
+ * Throws for files of another format (older formats are not kept loadable during
+ * development).
+ */
+export function deserialize(json) {
+  const d = typeof json === 'string' ? JSON.parse(json) : json;
+  if (d.app !== 'openscad-gui') throw new Error('not an OpenSCAD GUI project file');
+  if (d.format !== FORMAT) throw new Error(`project format ${d.format} is not supported (this version reads format ${FORMAT})`);
+  return { project: d.project, scad: d.scad, scadHash: d.scadHash };
+}
+
+/** Base name without .scad / .scadgui.json. */
+export function baseName(path) {
+  const file = path.split(/[\\/]/).pop();
+  return file.replace(/\.scadgui\.json$/i, '').replace(/\.scad$/i, '');
+}
+
+export function dirName(path) {
+  const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  return i < 0 ? '' : path.slice(0, i + 1);
+}

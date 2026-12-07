@@ -1,0 +1,145 @@
+# OpenSCAD GUI — Implementation plan
+
+This document records the implementation proposal agreed for
+[OpenSCAD GUI Specifications.md](OpenSCAD%20GUI%20Specifications.md) (§16), and the
+decisions taken. The specification remains the reference; this file explains *how*.
+
+## 1. Technology
+
+| Area | Choice | Why |
+|---|---|---|
+| Desktop shell | **Tauri 2** (Rust) | HTML/JS UI with a small Rust backend for what a browser cannot do: launching OpenSCAD, reading its stderr, real file paths, preferences. Uses the system WebView (WebView2 on Windows 10/11), so the executable is small. |
+| UI | Plain HTML + ES modules, no bundler, no framework | Readable, no npm build step. |
+| 3D viewport | three.js (vendored in `web/vendor/three`) | Orbit/pan/zoom, perspective/orthographic cameras, transform gizmos. |
+| Boolean display | No geometry engine (spec §14, §17.3) | The viewport is an interaction preview. A `difference()` base is drawn solid, subtractive objects as translucent red ghosts (like OpenSCAD's `#`), `intersection()` operands translucent. OpenSCAD itself is the authoritative geometry: the **OpenSCAD render** tab shows a PNG rendered by OpenSCAD from the current source and camera. |
+| SCAD view | Own lightweight highlighter | Avoids bundling a code-editor library. |
+| Tests | `node --test` (built into Node ≥ 22) | The core modules have no DOM or three.js dependency, so they are tested directly. |
+
+**Browser mode.** The same `web/openscad-gui.html` also runs in a plain browser (and on
+GitHub Pages). Without the Tauri backend it cannot launch OpenSCAD: saving downloads the
+two project files, and the OpenSCAD commands are disabled.
+
+**Target OpenSCAD.** The official stable release is still 2021.01; the 2026 builds are
+development snapshots. Generated code uses only syntax accepted by both. The executable
+path is configurable; on Windows the console wrapper `openscad.com` (next to
+`openscad.exe`) is used for command-line runs so that warnings and errors can be read.
+
+## 2. Architecture
+
+```
+web/
+  openscad-gui.html      main page (the Tauri window and GitHub Pages both load it)
+  css/app.css
+  js/core/               pure logic, no DOM, no three.js — unit tested
+    expr.js              expression AST: parse, print, evaluate, rename
+    params.js            parameter table: validation, ordering, evaluation, usage
+    model.js             scene graph: nodes, operations, offsets, undo history
+    geometry.js          OpenSCAD-compatible tessellation, matrices, bounding boxes
+    codegen.js           deterministic .scad generator + line → node source map
+    project.js           .scadgui.json (de)serialisation and source hash
+    messages.js          parser for OpenSCAD warnings and errors
+  js/ui/                 DOM and three.js
+    app.js               wiring, commands, toolbar, keyboard
+    viewport.js          three.js scene built from the model
+    tree.js, props.js, params-panel.js, source-panel.js, prefs.js
+    backend.js           Tauri commands, or browser fallbacks
+src-tauri/               Rust: OpenSCAD process manager, file I/O, preferences
+tests/                   node --test
+```
+
+## 3. Internal representation
+
+The scene graph is the master copy; the `.scad` text is always generated from it and
+never parsed back (spec §3).
+
+* **Expressions** (spec §17.2). Every dimension, translation and rotation value is an
+  AST: `num` (keeps its literal text), `var`, `bin` (`+ - * / % ^`), `neg`, `call`
+  (`sin`, `sqrt`, `min`, … — trigonometry in degrees, as in OpenSCAD) and `paren`
+  (keeps the user's parentheses). Text typed by the user is parsed into the AST; the
+  generator prints it back; the viewport evaluates it.
+* **Parameters**: ordered list of `{name, expr, kind}` where `kind` is `user` or
+  `offset`. Names are validated (OpenSCAD identifier, not a keyword or built-in, no
+  duplicates). They are written in dependency order (stable topological sort), because
+  OpenSCAD evaluates assignments in sequence. Cycles are reported as errors.
+* **Nodes**: `{id, type, name, visible, translate[3], rotate[3], …}` with types `cube`,
+  `cylinder`, `sphere`, `group`, `union`, `difference`, `intersection`. A difference's
+  first child is the base, the others are subtractive.
+
+## 4. Transformations (spec §5, §17.1)
+
+Each node stores its rotation and its translation as two separate expression triples,
+never as a matrix. The rotation is applied about the object's own origin, the
+translation places it in its parent's space (world space for top-level objects). The
+generator therefore always writes:
+
+```scad
+translate([tx, ty, tz])
+    rotate([rx, ry, rz])
+        shape();
+```
+
+A translation or rotation that is literally `[0, 0, 0]` is omitted; the order never
+changes. OpenSCAD's `rotate([x, y, z])` rotates about X, then Y, then Z
+(matrix `Rz·Ry·Rx`); `geometry.js` builds exactly that matrix and the viewport uses the
+matrices computed there, so the viewport cannot drift from the generated code.
+
+## 5. Offsets (decision)
+
+When a gizmo drag or a nudge button moves an axis whose value is an expression, the
+expression is kept and a named offset parameter is added:
+
+* X = `base_width + 2`, moved by 7.5 → `offset001 = 7.5`, X = `base_width + 2 + offset001`.
+  Offsets are numbered globally and never reused, and can be renamed (a renamed offset
+  becomes an ordinary parameter).
+* A later move of an axis that already ends in `+ offsetNNN` changes that parameter.
+  If the offset has other clients, the user is **asked** whether to move all of them
+  (update the shared offset) or only this object (add a new offset).
+* A plain number is simply changed.
+* An auto-named offset that returns to 0 and has no other client is removed.
+* In the `.scad` file offsets have their own `// Offsets` block.
+
+## 6. Files (decision)
+
+A project is a pair of files in the same folder: `name.scad` (clean, conventional
+OpenSCAD) and `name.scadgui.json` (the scene graph, the master copy). The JSON stores a
+hash of the `.scad` it last wrote; if the `.scad` no longer matches, the project opens
+as **manually edited** and the user decides which one wins. A `.scad` without a sidecar
+opens as plain code (no object tree). The JSON has a `format` number; older formats are
+not kept loadable while the project is in development.
+
+## 7. OpenSCAD integration (spec §2)
+
+| Action | Command |
+|---|---|
+| Detect version | `openscad --version` |
+| Check (warnings/errors, after each change, debounced) | `openscad -o check.echo file.scad` |
+| Render PNG with the viewport camera | `openscad --render -o view.png --imgsize=W,H --camera=eye,center --projection=p\|o` |
+| Export | `openscad -o out.stl\|.3mf\|.off\|.amf\|.obj file.scad` |
+| Open in OpenSCAD | `openscad file.scad` (one tracked process; enable *Design → Automatic Reload and Preview* there) |
+
+Runs are asynchronous and can be cancelled. Error line numbers are mapped back to tree
+nodes through the generator's source map.
+
+## 8. Technical risks
+
+1. Rotation order (OpenSCAD X→Y→Z = Euler `ZYX`) — covered by tests against OpenSCAD.
+2. Gizmo rotations converted back to three angles: gimbal lock near ±90° on Y,
+   `44.99999`-style noise — round to the angle snap.
+3. Tessellation: the viewport uses OpenSCAD's own `$fn/$fa/$fs` formulas, so facets match.
+4. Face snapping on rotated faces: floating-point build-up — tolerances, snapping last.
+5. Error lines mapped to the wrong object — source map built while generating.
+6. Hand-edited code drifting from the model — sidecar hash, explicit manual state.
+7. CLI differences between OpenSCAD 2021.01 and the 2026 snapshots — version detection.
+8. WebView rendering on weak integrated graphics — low triangle counts, browser mode
+   for testing.
+9. Packaging — GitHub Actions builds the Windows executable.
+
+## 9. Milestones
+
+| | Content |
+|---|---|
+| **M1** | Tauri shell, layout, model, expressions, parameters, cube/cylinder/sphere, numeric transforms with nudge buttons (offsets), groups, union/difference/intersection, generator, save/open, OpenSCAD check/launch/render/export, undo/redo, viewport picking, the §17 acceptance test |
+| M2 | Messages ↔ tree linking polish, OpenSCAD render tab polish, duplicate/delete refinements |
+| M3 | Translation/rotation gizmos (one undo step per drag), grid snapping, basic alignment |
+| M4 | Face-to-face snapping with visual feedback |
+| M5 | Dependency view, parametric snapping, more primitives, experimental source → model sync |

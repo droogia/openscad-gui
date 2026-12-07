@@ -1,0 +1,13 @@
+{
+  "name": "openscad-gui",
+  "version": "0.1.0",
+  "description": "Visual construction GUI that generates readable, parametric OpenSCAD source.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.js\""
+  },
+  "engines": {
+    "node": ">=22.2"
+  }
+}

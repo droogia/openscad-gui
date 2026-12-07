@@ -1,0 +1,172 @@
+// Properties of the selected object (spec §5.2, §9.2).
+
+import { h } from './dom.js';
+import { print, num } from '../core/expr.js';
+import { parseChecked } from '../core/params.js';
+import * as M from '../core/model.js';
+
+const fmt = (v) => (Math.abs(v) < 1e-9 ? '0' : String(+v.toFixed(4)));
+
+export function renderProps(el, app) {
+  const { project, selection } = app;
+  el.replaceChildren();
+  if (!selection.length) {
+    el.append(h('div', { class: 'note', text: 'Select an object in the tree or in the viewport. Ctrl+click selects several.' }));
+    return;
+  }
+  if (selection.length > 1) {
+    const names = selection.map((id) => M.find(project, id)?.node.name).filter(Boolean);
+    el.append(
+      h('div', { class: 'note', text: `${selection.length} objects selected: ${names.join(', ')}` }),
+      h('div', { class: 'note', text: M.siblings(project, selection)
+        ? 'Use Union, Difference, Intersection or Group in the toolbar to combine them. For Difference, the first one in the tree is the base.'
+        : 'They are in different groups: move them into the same group to combine them.' }),
+    );
+    return;
+  }
+  const f = M.find(project, selection[0]);
+  if (!f) return;
+  const n = f.node;
+  const box = h('div', { class: 'props' });
+  el.append(box);
+
+  // ---- identity
+  box.append(h('h4', { text: 'Object' }));
+  const name = h('input', { type: 'text', value: n.name });
+  name.addEventListener('change', () => { const v = name.value.trim(); if (v && v !== n.name) app.commit('Rename', () => { n.name = v; }); });
+  box.append(row('Name', name));
+  if (n.children) {
+    const sel = h('select', {}, M.CONTAINERS.map((t) => h('option', { value: t, selected: t === n.type ? 'selected' : null }, M.TYPE_LABEL[t])));
+    sel.addEventListener('change', () => app.commit('Change operation', () => { n.type = sel.value; }));
+    box.append(row('Type', sel));
+    if (n.type === 'difference') box.append(h('div', { class: 'note', text: 'The first child is the base; the others are subtracted from it. Use ▲ ▼ in the tree header to change the order.' }));
+  } else {
+    box.append(row('Type', h('span', { text: M.TYPE_LABEL[n.type] })));
+  }
+  box.append(flags([
+    check('Visible', n.visible, (v) => app.commit(v ? 'Show' : 'Hide', () => { n.visible = v; })),
+  ]));
+
+  // ---- shape
+  if (n.type === 'cube') {
+    box.append(h('h4', { text: 'Size' }));
+    ['X', 'Y', 'Z'].forEach((a, i) => box.append(exprRow(app, n, a, `size.${a.toLowerCase()}`, () => n.size[i], (e) => { n.size[i] = e; })));
+    box.append(flags([check('Centered', n.center, (v) => app.commit('Center', () => { n.center = v; }))]));
+  }
+  if (n.type === 'cylinder') {
+    box.append(h('h4', { text: 'Cylinder' }));
+    box.append(exprRow(app, n, 'Height', 'h', () => n.h, (e) => { n.h = e; }));
+    const word = n.diameter ? 'Diameter' : 'Radius';
+    if (n.taper) {
+      box.append(exprRow(app, n, `${word} 1`, 'r1', () => n.r1, (e) => { n.r1 = e; }, { title: 'Bottom' }));
+      box.append(exprRow(app, n, `${word} 2`, 'r2', () => n.r2, (e) => { n.r2 = e; }, { title: 'Top' }));
+    } else {
+      box.append(exprRow(app, n, word, 'r', () => n.r, (e) => { n.r = e; }));
+    }
+    box.append(flags([
+      check('Diameter', n.diameter, (v) => app.commit('Radius / diameter', () => convertDiameter(n, v))),
+      check('Different top/bottom', n.taper, (v) => app.commit('Taper', () => { if (v && !n.taper) { n.r1 = n.r; n.r2 = n.r; } if (!v && n.taper) n.r = n.r1; n.taper = v; })),
+      check('Centered', n.center, (v) => app.commit('Center', () => { n.center = v; })),
+    ]));
+    box.append(fnRow(app, n));
+  }
+  if (n.type === 'sphere') {
+    box.append(h('h4', { text: 'Sphere' }));
+    box.append(exprRow(app, n, n.diameter ? 'Diameter' : 'Radius', 'r', () => n.r, (e) => { n.r = e; }));
+    box.append(flags([check('Diameter', n.diameter, (v) => app.commit('Radius / diameter', () => convertDiameter(n, v)))]));
+    box.append(fnRow(app, n));
+  }
+
+  // ---- placement
+  box.append(h('h4', {}, 'Translation ', h('small', { text: f.parent ? `— in the space of “${f.parent.name}”` : '— world coordinates' })));
+  ['X', 'Y', 'Z'].forEach((a, i) => box.append(exprRow(app, n, a, `translate.${a.toLowerCase()}`, () => n.translate[i], (e) => { n.translate[i] = e; }, { nudge: ['translate', i] })));
+  box.append(h('h4', {}, 'Rotation ', h('small', { text: '— degrees, about its own origin (X, then Y, then Z)' })));
+  ['X', 'Y', 'Z'].forEach((a, i) => box.append(exprRow(app, n, a, `rotate.${a.toLowerCase()}`, () => n.rotate[i], (e) => { n.rotate[i] = e; }, { nudge: ['rotate', i] })));
+
+  // ---- world readout
+  const info = app.scene.nodes.get(n.id);
+  if (info) {
+    const w = info.world;
+    const b = M.worldBounds(app.scene, n);
+    box.append(h('h4', { text: 'World' }));
+    box.append(h('div', { class: 'readout', text: `origin  [${[w[12], w[13], w[14]].map(fmt).join(', ')}]` }));
+    if (b) {
+      box.append(h('div', { class: 'readout', text: `min     [${b.min.map(fmt).join(', ')}]\nmax     [${b.max.map(fmt).join(', ')}]\nsize    [${b.max.map((v, k) => fmt(v - b.min[k])).join(', ')}]` }));
+    }
+  }
+}
+
+function row(label, control, extra = null) {
+  return h('div', { class: 'prop' }, h('label', { text: label }), control, extra || h('span'));
+}
+
+function flags(items) {
+  return h('div', { class: 'prop flags' }, h('label'), h('span', {}, items));
+}
+
+function check(label, value, onChange) {
+  const c = h('input', { type: 'checkbox', checked: value });
+  c.addEventListener('change', () => onChange(c.checked));
+  return h('label', {}, c, ' ', label);
+}
+
+/** A radius ↔ diameter switch keeps the size: wrap the expressions in * 2 or / 2. */
+function convertDiameter(n, toDiameter) {
+  if (n.diameter === toDiameter) return;
+  const conv = (e) => {
+    if (e.t === 'num') return num(toDiameter ? e.v * 2 : e.v / 2);
+    return { t: 'bin', op: toDiameter ? '*' : '/', a: e.t === 'bin' ? { t: 'paren', a: e } : e, b: num(2) };
+  };
+  for (const k of ['r', 'r1', 'r2']) if (n[k]) n[k] = conv(n[k]);
+  n.diameter = toDiameter;
+}
+
+function fnRow(app, n) {
+  return exprRow(app, n, '$fn', 'fn', () => n.fn, (e) => { n.fn = e; }, {
+    allowEmpty: true, placeholder: 'global', title: 'Facet count. Empty: use the global $fn (Parameters panel)',
+  });
+}
+
+/** An expression input with its evaluated value, "make parameter" and optional nudge buttons. */
+function exprRow(app, n, label, key, get, set, opts = {}) {
+  const cur = get();
+  const input = h('input', { type: 'text', value: cur ? print(cur) : '', list: 'param-names', placeholder: opts.placeholder || '', title: opts.title || null });
+  const val = h('span', { class: 'val' });
+  if (cur) {
+    try { val.textContent = `= ${fmt(app.ev(cur))}`; } catch (e) { val.textContent = 'error'; val.title = e.message; val.classList.add('bad'); input.classList.add('bad'); }
+  }
+  const commit = () => {
+    const text = input.value.trim();
+    if (cur && text === print(cur)) return;
+    if (!text) {
+      if (opts.allowEmpty) { app.commit(`Change ${label}`, () => set(null)); return; }
+      input.value = cur ? print(cur) : '';
+      return;
+    }
+    let e;
+    try { e = parseChecked(text, app.project.params); } catch (err) {
+      input.classList.add('bad');
+      input.title = err.message;
+      app.message('error', `${n.name} · ${label}: ${err.message}`);
+      return;
+    }
+    app.commit(`Change ${label}`, () => set(e));
+  };
+  input.addEventListener('change', commit);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); if (e.key === 'Escape') { input.value = cur ? print(cur) : ''; input.blur(); } });
+
+  const tools = [];
+  if (opts.nudge) {
+    const [field, axis] = opts.nudge;
+    const step = (e, sign) => {
+      const base = field === 'rotate' ? app.prefs.rotateStep : app.prefs.translateStep;
+      app.nudge(n.id, field, axis, sign * base * (e.shiftKey ? 10 : 1));
+    };
+    tools.push(
+      h('button', { title: 'Decrease by one step (Shift: ×10)', onclick: (e) => step(e, -1) }, '◀'),
+      h('button', { title: 'Increase by one step (Shift: ×10)', onclick: (e) => step(e, +1) }, '▶'),
+    );
+  }
+  if (cur) tools.push(h('button', { title: 'Make this value a named parameter', onclick: () => app.makeParameter(n, key, get, set) }, 'P'));
+  return h('div', { class: 'prop' }, h('label', { text: label }), h('span', { class: 'expr' }, input, ...tools), val);
+}

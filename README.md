@@ -1,0 +1,139 @@
+# OpenSCAD GUI
+
+A visual construction tool for OpenSCAD: build models from cubes, cylinders and spheres,
+place and rotate them, combine them with union / difference / intersection, and get a
+clean, readable, parametric `.scad` file. OpenSCAD itself stays the engine that renders
+and exports the geometry.
+
+Live (browser mode) at  https://droogia.github.io/openscad-gui/
+
+The browser version can build, save and open projects. Launching OpenSCAD, rendering,
+checking and exporting need the desktop application (below), because a web page cannot
+start programs.
+
+Status: **v000.1 — milestone M1** (see [IMPLEMENTATION.md](IMPLEMENTATION.md)). Gizmos
+and snapping come in the next milestones.
+
+## What the generated code looks like
+
+```scad
+// Parameters
+base_width = 60;
+base_depth = 40;
+base_height = 8;
+wall_thickness = 3;
+hole_diameter = 6;
+inner_width = base_width - 2 * wall_thickness;
+
+// Base
+difference() {
+    // Plate
+    cube([base_width, base_depth, base_height]);
+
+    // Hole
+    translate([30, 20, -1])
+        cylinder(h = base_height + 2, d = hole_diameter);
+}
+
+// Wall
+translate([base_width + 10, 0, 0])
+    rotate([0, 0, 45])
+        cube([inner_width, wall_thickness, 20]);
+```
+
+Every object is rotated about its own origin first and translated afterwards
+(`translate` always outside `rotate`). Zero translations and rotations are left out.
+
+## Usage
+
+| Area | What it does |
+|---|---|
+| **Objects** (left, top) | The model tree. Click to select, Ctrl+click to add to the selection, Shift+click for a range, double-click to rename, ◉ to hide/show. ▲ ▼ reorder, ⇤ Out moves an object out of its group. |
+| **Properties** (left, bottom) | Size, translation and rotation of the selected object. Every field takes a number or an expression (`base_height + 2`). ◀ ▶ move by one step (Shift: ×10), **P** turns the value into a named parameter. The World readout shows where the object really is. |
+| **Viewport** (centre) | Orbit with the left mouse button, pan with the right one, zoom with the wheel. Click an object to select it. Standard views, Fit (F), perspective/orthographic, grid. In a difference the subtracted objects are red ghosts, in an intersection the operands are translucent blue. |
+| **OpenSCAD render** (centre tab) | **Render** (F5) lets OpenSCAD render the model from the viewport camera: this is the real geometry. |
+| **Messages** (centre, bottom) | Errors and warnings. OpenSCAD is asked to check the source after every change; click a message to select its object. |
+| **Parameters** (right, top) | Named values and expressions, how many times each is used (click to select the objects), renaming that follows every reference, and the global `$fn`. |
+| **SCAD source** (right, bottom) | The generated code; click a line to select its object. **Edit manually** switches to hand editing (the tree is locked until you discard the edits). |
+
+**Combining objects.** Select objects that are in the same group and press Union,
+Difference, Intersection or Group. For Difference the first object in the tree is the
+base, the others are subtracted; ▲ ▼ change which one is first. Adding an object while
+a group or operation is selected puts it inside.
+
+**Offsets.** Moving with ◀ ▶ a value that is an expression (for example
+`base_width + 2`) keeps the expression and adds a named offset parameter:
+`base_width + 2 + offset001`, with `offset001 = 1`. Further moves change the offset.
+If the offset is also used elsewhere you are asked whether to move all its users or
+only this object. Rename an offset to make it a normal parameter.
+
+**Files.** A project is two files side by side: `name.scad` (plain OpenSCAD) and
+`name.scadgui.json` (the object tree). Open either of them. If the `.scad` was changed
+by hand since it was saved, you choose whether the tree or the edited code wins. A
+`.scad` without its `.scadgui.json` opens as plain code. Once saved, the files are
+written again after every change (Preferences → Automatic save), so OpenSCAD can follow
+along: in OpenSCAD enable **Design → Automatic Reload and Preview**.
+
+**Open in OpenSCAD** starts OpenSCAD on the project. **Export…** writes STL, 3MF, OFF or
+AMF through OpenSCAD.
+
+**Shortcuts.** Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+Z undo,
+Ctrl+Y redo, Ctrl+D duplicate, Ctrl+G group, Del delete, Esc deselect, F fit, F5 render.
+
+**Preferences** (⚙): OpenSCAD location (found automatically in the usual places),
+translation and rotation steps, UI text size, automatic check and save, binary STL.
+
+## OpenSCAD
+
+Any OpenSCAD from 2021.01 on works; the 2026 development snapshots are recommended
+(much faster rendering). On Windows point Preferences to `openscad.exe`; the
+`openscad.com` next to it is used for command-line runs.
+
+## Desktop application
+
+Download `openscad-gui.exe` (portable) or the installer from the
+[Releases](https://github.com/droogia/openscad-gui/releases) page, or from the latest
+*Build* run in the Actions tab. It needs Microsoft Edge WebView2, which Windows 10 and
+11 already have.
+
+### Building it yourself
+
+Requires the Rust toolchain (https://rustup.rs) and the Tauri CLI:
+
+```
+cargo install tauri-cli --version "^2" --locked
+cd src-tauri
+cargo tauri build
+```
+
+The result is `src-tauri/target/release/openscad-gui.exe`, and an installer in
+`src-tauri/target/release/bundle/nsis/`. No Node.js or npm is needed to build.
+
+## Tests
+
+Requires Node 22.2 or newer; no packages to install.
+
+```
+npm test
+```
+
+The tests cover expressions, parameters, offsets, code generation, project files and the
+acceptance test of the specification (§17). When `openscad` is on the PATH (or in the
+`OPENSCAD` environment variable) they also export models with OpenSCAD and check that
+its geometry matches the viewport's: rotation order and the facets of cylinders and
+spheres.
+
+## Repository layout
+
+| Path | Content |
+|---|---|
+| `web/openscad-gui.html` | The application page (desktop window and GitHub Pages) |
+| `web/js/core/` | Model, expressions, code generator — no UI, unit tested |
+| `web/js/ui/` | Panels, viewport, commands |
+| `web/vendor/three/` | three.js r187 (MIT) |
+| `src-tauri/` | Desktop shell (Rust): OpenSCAD process, files, preferences |
+| `tests/` | `node --test` tests |
+
+## License
+
+MIT, see [LICENSE](LICENSE).

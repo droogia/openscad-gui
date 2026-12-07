@@ -1,0 +1,76 @@
+// Access to the Tauri backend, with browser fallbacks.
+// In a plain browser OpenSCAD cannot be launched: those calls throw NoBackend.
+
+const T = window.__TAURI__;
+export const isDesktop = !!(T && T.core);
+
+export class NoBackend extends Error {
+  constructor() { super('This needs the desktop application (OpenSCAD cannot be launched from a browser page).'); }
+}
+
+const invoke = (cmd, args) => {
+  if (!isDesktop) throw new NoBackend();
+  return T.core.invoke(cmd, args);
+};
+
+// ---------------------------------------------------------------- preferences
+
+const PREFS_KEY = 'openscad-gui.prefs';
+
+export async function loadPrefs() {
+  if (isDesktop) {
+    const text = await invoke('load_prefs');
+    return text ? JSON.parse(text) : {};
+  }
+  try { return JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'); } catch { return {}; }
+}
+
+export async function savePrefs(prefs) {
+  if (isDesktop) return invoke('save_prefs', { text: JSON.stringify(prefs, null, 1) });
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* not available */ }
+}
+
+// ---------------------------------------------------------------- files
+
+export const openDialog = (filters, title) => T.dialog.open({ multiple: false, directory: false, filters, title });
+export const saveDialog = (defaultPath, filters, title) => T.dialog.save({ defaultPath, filters, title });
+
+export const readText = (path) => invoke('read_text', { path });
+export const writeText = (path, text) => invoke('write_text', { path, text });
+export const exists = (path) => invoke('path_exists', { path });
+export const tempDir = () => invoke('temp_dir');
+export const readBase64 = (path) => invoke('read_base64', { path });
+
+/** Browser: offer a text file for download. */
+export function download(name, text, type = 'text/plain') {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+/** Browser: pick files; resolves with [{ name, text }]. */
+export function pickFiles(input) {
+  return new Promise((resolve) => {
+    input.value = '';
+    input.onchange = async () => {
+      const files = [...input.files];
+      resolve(await Promise.all(files.map(async (f) => ({ name: f.name, text: await f.text() }))));
+    };
+    input.click();
+  });
+}
+
+// ---------------------------------------------------------------- OpenSCAD
+
+export const findOpenscad = () => invoke('find_openscad');
+export const openscadVersion = (exe) => invoke('openscad_version', { exe });
+
+/** Run OpenSCAD on the command line: resolves { code, stdout, stderr, cancelled }. */
+export const runOpenscad = (exe, args, job) => invoke('run_openscad', { exe, args, job });
+export const cancelJob = (job) => invoke('cancel_job', { job });
+
+/** Start the OpenSCAD application on a file: resolves 'started' or 'running'. */
+export const launchOpenscad = (exe, file) => invoke('launch_openscad', { exe, file });

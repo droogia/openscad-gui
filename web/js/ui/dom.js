@@ -1,0 +1,79 @@
+// Small DOM helpers and modal dialogs.
+
+export function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'text') el.textContent = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === 'value') el.value = v;
+    else if (k === 'checked') el.checked = !!v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) el.append(k.nodeType ? k : String(k));
+  return el;
+}
+
+const root = () => document.getElementById('modal-root');
+
+/**
+ * Modal with buttons. `buttons` = [{ label, value, primary? }]; Escape resolves null.
+ */
+export function ask(title, text, buttons) {
+  return new Promise((resolve) => {
+    const done = (v) => { bg.remove(); document.removeEventListener('keydown', key, true); resolve(v); };
+    const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } };
+    const bg = h('div', { class: 'modal-bg' },
+      h('div', { class: 'modal' },
+        h('h3', { text: title }),
+        h('div', { class: 'text', text }),
+        h('div', { class: 'buttons' }, buttons.map((b) => h('button', { class: b.primary ? 'primary' : '', onclick: () => done(b.value) }, b.label)))));
+    document.addEventListener('keydown', key, true);
+    root().append(bg);
+    bg.querySelector('button.primary')?.focus();
+  });
+}
+
+export const info = (title, text) => ask(title, text, [{ label: 'OK', value: true, primary: true }]);
+
+/** Single text input; resolves the string or null. `check(v)` returns an error or null. */
+export function promptText(title, label, value = '', check = () => null) {
+  return new Promise((resolve) => {
+    const input = h('input', { type: 'text', value });
+    const err = h('div', { class: 'hint' });
+    const done = (v) => { bg.remove(); resolve(v); };
+    const ok = () => {
+      const e = check(input.value.trim());
+      if (e) { err.textContent = e; input.classList.add('bad'); return; }
+      done(input.value.trim());
+    };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok(); if (e.key === 'Escape') done(null); });
+    const bg = h('div', { class: 'modal-bg' },
+      h('div', { class: 'modal' },
+        h('h3', { text: title }),
+        h('div', { class: 'form' }, h('label', { text: label }), input, err),
+        h('div', { class: 'buttons' },
+          h('button', { onclick: () => done(null) }, 'Cancel'),
+          h('button', { class: 'primary', onclick: ok }, 'OK'))));
+    root().append(bg);
+    input.focus();
+    input.select();
+  });
+}
+
+/** Generic form dialog: `build(form)` fills the form and returns a function giving the result. */
+export function formDialog(title, build, okLabel = 'OK') {
+  return new Promise((resolve) => {
+    const form = h('div', { class: 'form' });
+    const result = build(form);
+    const done = (v) => { bg.remove(); resolve(v); };
+    const bg = h('div', { class: 'modal-bg' },
+      h('div', { class: 'modal' },
+        h('h3', { text: title }), form,
+        h('div', { class: 'buttons' },
+          h('button', { onclick: () => done(null) }, 'Cancel'),
+          h('button', { class: 'primary', onclick: () => done(result()) }, okLabel))));
+    root().append(bg);
+  });
+}
