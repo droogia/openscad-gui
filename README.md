@@ -11,8 +11,8 @@ The browser version can build, save and open projects. Launching OpenSCAD, rende
 checking and exporting need the desktop application (below), because a web page cannot
 start programs.
 
-Status: **v000.4 — milestone M3** (see [IMPLEMENTATION.md](IMPLEMENTATION.md)). Face
-snapping comes next (M4).
+Status: **v000.5 — milestone M4** (see [IMPLEMENTATION.md](IMPLEMENTATION.md)). Loops
+(`for`) are being designed.
 
 ## What the generated code looks like
 
@@ -50,7 +50,7 @@ Every object is rotated about its own origin first and translated afterwards
 |---|---|
 | **Objects** (left, top) | The model tree. Click to select, Ctrl+click to add to the selection, Shift+click for a range, double-click to rename, ◉ to hide/show. Drag objects to reorder them or to move them into or out of groups and operations (drop on the middle of a group's row to put it inside). ▲ ▼ reorder, ⇥ In moves an object into the group or operation just above it, ⇤ Out moves it out. |
 | **Properties** (left, bottom) | Size, translation and rotation of the selected object. Every field takes a number, a parameter name or an expression (`base_height + 2`); a name that does not exist yet is offered for creation. The arrow buttons change the value by one step: − + for sizes, ← → ↙ ↗ ↓ ↑ to move along X, Y, Z, ↻ ↺ to rotate. Hold them to repeat (one undo step per hold); Shift gives ×10 for sizes and moves, 90° for rotations. **P** turns the value into a named parameter. **Align** moves objects so that their min, center or max along X, Y or Z match the last one selected (or, with one object, the origin: Z ⤓ puts it on the print bed). The World readout shows where the object really is. |
-| **Viewport** (centre) | Orbit with the left mouse button, pan with the right one, zoom with the wheel. Click an object to select it. **✥ Move** (T) and **⟳ Rotate** (R) show a gizmo on the selected object: drag an arrow or a plane to move it, a ring to turn it. The rings are a gimbal of OpenSCAD's `rotate([x, y, z])`, so each one changes exactly one angle. A drag is one undo step and follows the same offset rules as the arrow buttons. **Snap** makes moves land on multiples of the translation step and turns go by the rotation step. Standard views, Fit (F), perspective/orthographic, grid. In a difference the subtracted objects are red ghosts, in an intersection the operands are translucent blue. |
+| **Viewport** (centre) | Orbit with the left mouse button, pan with the right one, zoom with the wheel. Click an object to select it. **✥ Move** (T) and **⟳ Rotate** (R) show a gizmo on the selected object: drag an arrow or a plane to move it, a ring to turn it. The rings are a gimbal of OpenSCAD's `rotate([x, y, z])`, so each one changes exactly one angle. A drag is one undo step and follows the same offset rules as the arrow buttons. **Snap** makes moves land on multiples of the translation step and turns go by the rotation step. **⧉ Face snap** (S): click a face of the selected object, then a face of another one; the object moves (without turning) so that the two faces lie on the same plane, resting against each other or flush. The face under the pointer is shown in green when it is parallel, red when it is not. **Center** also centres the first face on the second. The **view cube** in the corner turns with the view: click a face, an edge or a corner to look from there, drag it to turn the view. Fit (F), perspective/orthographic, grid. In a difference the subtracted objects are red ghosts, in an intersection the operands are translucent blue. |
 | **OpenSCAD render** (centre tab) | **Render** (F5) lets OpenSCAD render the model from the viewport camera: this is the real geometry. |
 | **Messages** (centre, bottom) | Errors and warnings. OpenSCAD is asked to check the source after every change; click a message to select its object. |
 | **Parameters** (right, top) | Named values and expressions, how many times each is used (click to select the objects), renaming that follows every reference, and the global `$fn`. |
@@ -87,12 +87,12 @@ along: in OpenSCAD enable **Design → Automatic Reload and Preview**.
 AMF through OpenSCAD.
 
 **Shortcuts.** Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+Z undo,
-Ctrl+Y redo, Ctrl+D duplicate, Ctrl+G group, Del delete, Esc deselect, F fit, F5 render,
-T move gizmo, R rotate gizmo (press again to hide it).
+Ctrl+Y redo, Ctrl+D duplicate, Ctrl+G group, Del delete, Esc deselect (or cancel face
+snap), F fit, F5 render, T move gizmo, R rotate gizmo (press again to hide it), S face snap.
 
 **Preferences** (⚙): OpenSCAD location (found automatically in the usual places),
 translation and rotation steps (arrow buttons and gizmo snap), grid spacing (drawn grid
-only, independent of the snap), UI text size, automatic check and save, binary STL.
+only, independent of the snap), face snap tolerance, UI text size, automatic check and save, binary STL.
 
 ## OpenSCAD
 

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { OrbitControls } from '../../vendor/three/controls/OrbitControls.js';
 import { TransformControls } from '../../vendor/three/controls/TransformControls.js';
 import * as G from '../core/geometry.js';
+import { ViewCube } from './viewcube.js';
 
 const STYLE = {
   solid: { color: 0xb7c3c8, opacity: 1, edge: 0x27302c },
@@ -27,10 +28,11 @@ const m4 = (a) => new THREE.Matrix4().fromArray(a);
 const DEG = Math.PI / 180;
 
 export class Viewport {
-  constructor(el, { onPick, onGizmoEnd }) {
+  constructor(el, { onPick, onGizmoEnd, onFaceSnap }) {
     this.el = el;
     this.onPick = onPick;
     this.onGizmoEnd = onGizmoEnd;
+    this.onFaceSnap = onFaceSnap;
     this.holders = new Map(); // node id → displayed group (primitives)
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(window.devicePixelRatio || 1);
@@ -72,13 +74,15 @@ export class Viewport {
       if (!down || e.button !== 0) return;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       down = null;
-      if (moved < 4) this.pick(e);
+      if (moved < 4) { if (this.snapState) this.faceSnapClick(e); else this.pick(e); }
     });
 
     this.readout = document.createElement('div');
     this.readout.className = 'gizmo-readout';
     el.appendChild(this.readout);
     this.setupGizmos();
+    this.setupFaceSnap();
+    this.viewcube = new ViewCube(el, this);
 
     new ResizeObserver(() => this.resize()).observe(el);
     this.resize();
@@ -103,7 +107,10 @@ export class Viewport {
     this.ortho.updateProjectionMatrix();
   }
 
-  render() { this.renderer.render(this.scene, this.camera); }
+  render() {
+    this.renderer.render(this.scene, this.camera);
+    if (this.viewcube) this.viewcube.render();
+  }
 
   /** Rebuild the displayed objects from an evaluated scene. */
   update(evaluated, selection, gizmo = null) {
@@ -149,10 +156,12 @@ export class Viewport {
       holder.matrix.fromArray(info.world);
       holder.add(mesh, edges);
       holder.userData.world = info.world;
+      holder.userData.mesh = info.mesh;
+      holder.userData.id = id;
       this.holders.set(id, holder);
       this.models.add(holder);
     }
-    this.setGizmoTarget(gizmo);
+    this.setGizmoTarget(this.snapState ? null : gizmo);
     this.render();
   }
 
@@ -173,6 +182,20 @@ export class Viewport {
     this.models.updateMatrixWorld(true);
     this.models.traverse((o) => { if (o.isMesh) box.expandByObject(o); });
     return box;
+  }
+
+  /** Look from a direction [x, y, z] (each −1, 0 or 1), keeping the distance. */
+  setViewDir(d) {
+    let v = new THREE.Vector3(...d);
+    if (v.lengthSq() === 0) return;
+    // straight down or up: a hair off the axis so that Y stays up on the screen
+    if (d[0] === 0 && d[1] === 0) v = new THREE.Vector3(0, -0.0001, d[2]);
+    const dist = this.camera.position.distanceTo(this.controls.target);
+    this.controls.target.copy(this.controls.target);
+    this.camera.position.copy(this.controls.target).addScaledVector(v.normalize(), dist);
+    this.camera.lookAt(this.controls.target);
+    this.controls.update();
+    this.render();
   }
 
   setView(name, dist = null) {
@@ -259,6 +282,7 @@ export class Viewport {
       this.scene.add(proxy);
       tc.attach(proxy);
       tc.proxy = proxy;
+      toneGizmo(tc);
       tc.enabled = false;
       tc.getHelper().visible = false;
       this.scene.add(tc.getHelper());
@@ -269,8 +293,8 @@ export class Viewport {
     };
     this.tcMove = make('translate');
     this.tcRotate = [0, 1, 2].map((a) => make('rotate', a));
-    // Where two rings are under the pointer (a ring seen edge-on crosses the others),
-    // the one facing the camera most squarely takes the drag.
+    // Where two rings are under the pointer (they cross, and a ring seen edge-on lies
+    // over the others), the ring whose centre line is closest to the pointer takes it.
     const dom = this.renderer.domElement;
     this.pointerNdc = new THREE.Vector2();
     dom.addEventListener('pointermove', (e) => {
@@ -281,14 +305,19 @@ export class Viewport {
     dom.addEventListener('pointerdown', () => {
       const hit = this.tcRotate.filter((tc) => tc.enabled && tc.axis);
       if (hit.length < 2) return;
-      const view = new THREE.Vector3();
-      this.camera.getWorldDirection(view);
-      const score = (tc) => {
+      this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+      const miss = (tc) => {
+        const handle = tc._gizmo.picker.rotate.children.find((c) => c.name === tc.axis);
+        const x = handle && this.raycaster.intersectObject(handle, false)[0];
+        if (!x) return Infinity;
+        const q = handle.worldToLocal(x.point.clone()); // torus of radius 0.5 in its XY plane
+        // rings cross each other: near a crossing, the ring facing the camera wins
         const k = tc.userData.axis;
-        const dir = new THREE.Vector3(k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0).applyQuaternion(tc.proxy.quaternion);
-        return Math.abs(dir.dot(view));
+        const axisDir = new THREE.Vector3(k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0).applyQuaternion(tc.proxy.quaternion);
+        const facing = Math.abs(axisDir.dot(this.raycaster.ray.direction));
+        return Math.hypot(Math.hypot(q.x, q.y) - 0.5, q.z) - 0.1 * facing;
       };
-      hit.sort((a, b) => score(b) - score(a));
+      hit.sort((a, b) => miss(a) - miss(b));
       suspended = hit.slice(1);
       for (const tc of suspended) tc.enabled = false;
     }, { capture: true });
@@ -436,6 +465,110 @@ export class Viewport {
     return p ? p.sub(d.start) : null;
   }
 
+  // ---------------------------------------------------------------- face snapping (spec §7.2)
+  //
+  // Click a face of the selected object, then a face of another object: the first one
+  // moves so that the two faces lie on the same plane (orientation is kept).
+
+  setupFaceSnap() {
+    this.snapState = null;
+    this.faceHighlight = new THREE.Group();
+    this.scene.add(this.faceHighlight);
+    this.renderer.domElement.addEventListener('pointermove', () => { if (this.snapState) this.faceSnapHover(); });
+  }
+
+  /** Start: `ids` = the subtree of the object that will move. */
+  startFaceSnap(ids) {
+    this.snapState = { ids: new Set(ids), first: null };
+    this.setGizmoTarget(null);
+    this.renderer.domElement.style.cursor = 'crosshair';
+    this.showReadout('Face snap: click a face of the selected object (Esc to cancel)');
+    this.render();
+  }
+
+  stopFaceSnap() {
+    if (!this.snapState) return;
+    this.snapState = null;
+    this.clearFaces();
+    this.renderer.domElement.style.cursor = '';
+    this.readout.style.display = 'none';
+    this.render();
+  }
+
+  /** The planar face under the pointer: { id, face } or null. */
+  faceUnderPointer() {
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const meshes = [];
+    this.models.traverse((o) => { if (o.isMesh) meshes.push(o); });
+    const hits = this.raycaster.intersectObjects(meshes, false);
+    const st = this.snapState;
+    const want = (h) => (st.first ? !st.ids.has(h.object.parent.userData.id) : st.ids.has(h.object.parent.userData.id));
+    const hit = hits.find(want);
+    if (!hit) return null;
+    const holder = hit.object.parent;
+    return { id: holder.userData.id, face: G.planarFace(holder.userData.mesh, hit.faceIndex, holder.userData.world) };
+  }
+
+  clearFaces(keepFirst = false) {
+    for (const o of [...this.faceHighlight.children]) {
+      if (keepFirst && o.userData.first) continue;
+      this.faceHighlight.remove(o);
+      o.geometry.dispose();
+      o.material.dispose();
+    }
+  }
+
+  drawFace(id, face, color, first = false) {
+    const holder = this.holders.get(id);
+    const mesh = holder.userData.mesh, m = holder.userData.world;
+    const pts = [];
+    const lift = face.normal.map((v) => v * 0.02);
+    for (const t of face.tris) {
+      for (let k = 0; k < 3; k++) {
+        const i = mesh.indices[t * 3 + k] * 3;
+        const p = G.applyPoint(m, [mesh.positions[i], mesh.positions[i + 1], mesh.positions[i + 2]]);
+        pts.push(p[0] + lift[0], p[1] + lift[1], p[2] + lift[2]);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    const o = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthTest: false }));
+    o.renderOrder = 10;
+    o.userData.first = first;
+    this.faceHighlight.add(o);
+  }
+
+  faceSnapHover() {
+    const st = this.snapState;
+    this.clearFaces(true);
+    const f = this.faceUnderPointer();
+    if (f) {
+      let ok = true;
+      if (st.first) {
+        try { G.faceSnapDelta(st.first.face, f.face, { tolDeg: this.snapTolerance || 3 }); } catch { ok = false; }
+      }
+      this.drawFace(f.id, f.face, ok ? 0x39ff14 : 0xff5050);
+    }
+    this.render();
+  }
+
+  faceSnapClick() {
+    const st = this.snapState;
+    const f = this.faceUnderPointer();
+    if (!f) return;
+    if (!st.first) {
+      st.first = f;
+      this.clearFaces();
+      this.drawFace(f.id, f.face, 0xffa040, true);
+      this.showReadout('Face snap: now click the face to put it against (green: parallel)');
+      this.render();
+      return;
+    }
+    const first = st.first;
+    this.stopFaceSnap();
+    this.onFaceSnap(first.face, f.face);
+  }
+
   showReadout(text) {
     this.readout.textContent = text;
     this.readout.style.display = 'block';
@@ -452,6 +585,32 @@ export class Viewport {
       eye: [p.x, p.y, p.z], center: [c.x, c.y, c.z], ortho: this.isOrtho,
       width: this.el.clientWidth, height: this.el.clientHeight,
     };
+  }
+}
+
+/**
+ * Calmer gizmo colours: muted axis colours, a bit transparent, a soft highlight; the
+ * ring pickers are made thicker so that the rings are easier to grab.
+ */
+function toneGizmo(tc) {
+  const g = tc._gizmo;
+  const map = { ff0000: 0xc86a6a, '00ff00': 0x6fbf6a, '0000ff': 0x6f8fd6, ffff00: 0xd6cc72 };
+  const seen = new Set();
+  g.traverse((o) => {
+    const m = o.material;
+    if (!m || seen.has(m) || !m.color) return;
+    seen.add(m);
+    const hex = m.color.getHexString();
+    if (map[hex] !== undefined) m.color.setHex(map[hex]);
+    if (m.opacity === 1) m.opacity = 0.8;
+    else if (m.opacity === 0.5) m.opacity = 0.3;
+  });
+  g.materialLib.active.color.setHex(0xe8e48a);
+  for (const c of g.picker.rotate.children) {
+    if (['X', 'Y', 'Z'].includes(c.name)) {
+      c.geometry.dispose();
+      c.geometry = new THREE.TorusGeometry(0.5, 0.17, 4, 32);
+    }
   }
 }
 

@@ -249,3 +249,6 @@ textarea.manual {
 .align-grid > span.ax-x { color: #ff6060; font-weight: bold; } .align-grid > span.ax-y { color: #50e050; font-weight: bold; } .align-grid > span.ax-z { color: #6a9cff; font-weight: bold; }
 .align-grid button { padding: 2px 0; }
 .tb-sep { width: 10px; }
+
+.viewcube { position: absolute; right: 8px; top: 8px; cursor: pointer; z-index: 2; }
+#facesnap-btn.on { background: #17301a; }

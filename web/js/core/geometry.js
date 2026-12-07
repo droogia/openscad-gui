@@ -199,3 +199,63 @@ export function meshBounds(mesh, m = identity(), into = null) {
 }
 
 export const emptyBounds = (b) => !b || b.min[0] > b.max[0];
+
+// ---------------------------------------------------------------- face snapping (spec §7.2)
+
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const scale = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const len = (a) => Math.hypot(a[0], a[1], a[2]);
+
+/**
+ * The planar face of a mesh that contains triangle `tri`, in world space (after
+ * matrix `m`): every triangle of the mesh on the same plane.
+ * Returns { normal, point, centroid, area, tris }.
+ */
+export function planarFace(mesh, tri, m = identity()) {
+  const P = mesh.positions, I = mesh.indices;
+  const corner = (t, k) => applyPoint(m, [P[I[t * 3 + k] * 3], P[I[t * 3 + k] * 3 + 1], P[I[t * 3 + k] * 3 + 2]]);
+  const triangle = (t) => [corner(t, 0), corner(t, 1), corner(t, 2)];
+  const [a, b, c] = triangle(tri);
+  const nRaw = cross(sub(b, a), sub(c, a));
+  const normal = scale(nRaw, 1 / len(nRaw));
+  const d = dot(normal, a);
+  let size = 0;
+  for (let i = 0; i < P.length; i++) size = Math.max(size, Math.abs(P[i]));
+  const eps = 1e-6 * Math.max(1, size);
+  const tris = [];
+  let area = 0, cen = [0, 0, 0];
+  for (let t = 0; t < I.length / 3; t++) {
+    const [p, q, r] = triangle(t);
+    const n = cross(sub(q, p), sub(r, p));
+    const ln = len(n);
+    if (ln < 1e-12) continue;
+    if (dot(n, normal) / ln < 1 - 1e-6) continue;
+    if (Math.abs(dot(normal, p) - d) > eps) continue;
+    tris.push(t);
+    const ar = ln / 2;
+    area += ar;
+    cen = add(cen, scale(add(add(p, q), r), ar / 3));
+  }
+  return { normal, point: a, centroid: scale(cen, 1 / area), area, tris };
+}
+
+/**
+ * World translation that makes face A (of the object to move) coincide with the plane
+ * of face B: facing each other (normals opposite: A rests against B) or flush (same
+ * direction). With `center`, A's face centre also moves onto B's. Orientation is kept,
+ * so the faces must be parallel within `tolDeg` degrees.
+ * Returns { delta, contact: true|false } or throws.
+ */
+export function faceSnapDelta(A, B, { center = false, tolDeg = 3 } = {}) {
+  const c = dot(A.normal, B.normal);
+  const angle = (Math.acos(Math.min(1, Math.abs(c))) * 180) / Math.PI;
+  if (angle > tolDeg) throw new Error(`the faces are not parallel (${angle.toFixed(1)}° apart); rotate the object first`);
+  const v = sub(B.centroid, A.centroid);
+  const along = dot(v, B.normal);
+  let delta = scale(B.normal, along);
+  if (center) delta = add(delta, sub(v, scale(B.normal, along)));
+  return { delta: delta.map((x) => (Math.abs(x) < 1e-9 ? 0 : x)), contact: c < 0 };
+}

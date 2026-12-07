@@ -361,3 +361,41 @@ test('world moves inside a rotated group become parent-space values', () => {
   assert.deepEqual(d.map((x) => [x.key, +x.delta.toFixed(9)]), [['translate.y', -10]]);
   assert.deepEqual(M.sharedOffsets(p, [{ id: a.id, deltas: d }]), []);
 });
+
+test('face snapping: rest one cube on another, flush, centred, and refuse tilted faces', () => {
+  const top = G.cubeMesh([10, 10, 10], true);                 // centred at 0
+  const bottomOfA = (mesh, m) => {
+    // the triangle whose normal points down
+    for (let t = 0; t < mesh.indices.length / 3; t++) {
+      const f = G.planarFace(mesh, t, m);
+      if (f.normal[2] < -0.999) return f;
+    }
+  };
+  const topOfB = (mesh, m) => {
+    for (let t = 0; t < mesh.indices.length / 3; t++) {
+      const f = G.planarFace(mesh, t, m);
+      if (f.normal[2] > 0.999) return f;
+    }
+  };
+  const mA = G.nodeMatrix([30, 7, 40], [0, 0, 0]);
+  const mB = G.nodeMatrix([0, 0, 0], [0, 0, 0]);
+  const A = bottomOfA(top, mA), B = topOfB(top, mB);
+  assert.equal(A.tris.length, 2);
+  assert.ok(Math.abs(A.area - 100) < 1e-9);
+  const r = G.faceSnapDelta(A, B);
+  assert.ok(r.contact);
+  assert.deepEqual(r.delta.map((v) => +v.toFixed(6)), [0, 0, -30]);  // bottom 35 → top 5
+  const rc = G.faceSnapDelta(A, B, { center: true });
+  assert.deepEqual(rc.delta.map((v) => +v.toFixed(6)), [-30, -7, -30]);
+  // flush: top of A onto the plane of the top of B
+  const r2 = G.faceSnapDelta(topOfB(top, mA), B);
+  assert.ok(!r2.contact);
+  assert.deepEqual(r2.delta.map((v) => +v.toFixed(6)), [0, 0, -40]);
+  // a cylinder cap is one planar face
+  const cyl = G.cylinderMesh(10, 5, 5, false, 32);
+  const cap = G.planarFace(cyl, 0);
+  assert.equal(cap.tris.length, 30);
+  // tilted by 10°: refused
+  const tilted = bottomOfA(top, G.nodeMatrix([0, 0, 40], [10, 0, 0])) || G.planarFace(top, 0, G.nodeMatrix([0, 0, 40], [10, 0, 0]));
+  assert.throws(() => G.faceSnapDelta(tilted, B), /not parallel/);
+});

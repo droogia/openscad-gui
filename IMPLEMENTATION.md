@@ -141,5 +141,40 @@ nodes through the generator's source map.
 | **M1** ✓ | Tauri shell, layout, model, expressions, parameters, cube/cylinder/sphere, numeric transforms with nudge buttons (offsets), groups, union/difference/intersection, generator, save/open, OpenSCAD check/launch/render/export, undo/redo, viewport picking, the §17 acceptance test |
 | M2 | Messages ↔ tree linking polish, OpenSCAD render tab polish, duplicate/delete refinements |
 | M3 ✓ | Translation/rotation gizmos (one undo step per drag), grid snapping, basic alignment. The rotation gizmo is a gimbal of `rotate([x, y, z])`: the X ring turns about the object's own X axis, the Y ring about the axis after the Z rotation, the Z ring about the parent's Z axis, so each ring changes one angle only |
-| M4 | Face-to-face snapping with visual feedback |
+| M4 ✓ | Face-to-face snapping with visual feedback: pick a face of the selected object, then a face of another; the object is translated (never rotated) so that the planes coincide, optionally centred. Planar faces = all coplanar triangles of the picked mesh. Also: navigation view cube |
 | M5 | Dependency view, parametric snapping, more primitives, experimental source → model sync |
+
+## 10. Proposal: loops (`for`) — draft for discussion
+
+**Node.** A new container, *For*, in the object tree. Its properties are a loop variable
+name (`i`, then `j` for a nested loop) and a range: start, end and step, each an
+expression (`[0 : 1 : hole_count - 1]`). Its children are the template: their values can
+use the loop variable, e.g. translate X = `i * hole_pitch`.
+
+**Generated code.** Plain OpenSCAD, with the usual transform order outside the loop:
+
+```scad
+// Holes
+for (i = [0 : 1 : hole_count - 1])
+    translate([i * hole_pitch, 0, -1])
+        cylinder(h = base_height + 2, d = hole_diameter, center = true);
+```
+
+Inside a `difference()` a loop subtracts all its instances (OpenSCAD unites the
+iterations), so hole patterns work directly.
+
+**Presets.** *Linear pattern* (count, pitch, axis), *Grid pattern* (two nested loops)
+and *Circular pattern* (count, angle: `rotate([0, 0, i * 360 / count])`) only fill in
+the expressions: the result is an ordinary For node that can be edited further.
+
+**Viewport.** Every iteration is drawn. The first instance is the template: clicking any
+instance selects the child; gizmos and arrow buttons act on the template values, so with
+`i * pitch + offset001` all instances follow. Iterations shown are capped (e.g. 500) to
+keep the viewport responsive; OpenSCAD still renders them all.
+
+**Scope.** The loop variable exists only inside its loop: it is offered in the fields of
+the loop's descendants, not in the global parameter list; the expression evaluator gets
+scoped variables.
+
+**Not in the first step.** Loops over explicit lists of values or vectors,
+`intersection_for`, `let`, conditions.

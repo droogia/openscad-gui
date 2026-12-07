@@ -9,12 +9,13 @@ import { parseOutput, parseVersion } from '../core/messages.js';
 import * as B from './backend.js';
 import { h, ask, info, promptText, formDialog } from './dom.js';
 import { Viewport } from './viewport.js';
+import * as G from '../core/geometry.js';
 import { renderTree, displayOrder } from './tree.js';
 import { renderProps } from './props.js';
 import { renderParams } from './params-panel.js';
 import { renderSource } from './source-panel.js';
 
-export const APP_VERSION = 'v000.4';
+export const APP_VERSION = 'v000.5';
 
 const DEFAULT_PREFS = {
   openscadPath: '',
@@ -27,6 +28,8 @@ const DEFAULT_PREFS = {
   gridSize: 5,
   snap: true,
   gizmo: 'move',
+  snapCenter: false,
+  snapTolerance: 3,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -101,6 +104,44 @@ app.applyChanges = async function applyChanges(label, changes) {
   }
   app.commit(label, (p) => M.applyChanges(p, changes, policy));
 };
+
+// ---------------------------------------------------------------- face snapping (spec §7.2)
+
+let snapId = null;
+
+function faceSnap() {
+  if (app.viewport.snapState) { stopFaceSnap(); return; }
+  if (app.selection.length !== 1 || app.manual) { app.message('warning', 'Face snap: select the one object to move first.'); return; }
+  const info = app.scene.nodes.get(app.selection[0]);
+  if (!info || !info.visible) { app.message('warning', 'Face snap: the selected object is hidden.'); return; }
+  snapId = info.node.id;
+  app.viewport.startFaceSnap([...M.walk([info.node])].map(({ node }) => node.id));
+  $('facesnap-btn').classList.add('on');
+}
+
+function stopFaceSnap() {
+  app.viewport.stopFaceSnap();
+  $('facesnap-btn').classList.remove('on');
+  app.refresh();
+}
+
+function finishFaceSnap(a, b) {
+  $('facesnap-btn').classList.remove('on');
+  let r;
+  try {
+    r = G.faceSnapDelta(a, b, { center: app.prefs.snapCenter, tolDeg: app.prefs.snapTolerance });
+  } catch (e) {
+    app.message('warning', `Face snap: ${e.message}.`);
+    app.refresh();
+    return;
+  }
+  const deltas = M.worldMoveDeltas(app.scene, snapId, r.delta);
+  if (!deltas.length) { app.message('info', 'Face snap: the faces are already on the same plane.'); app.refresh(); return; }
+  const name = M.find(app.project, snapId)?.node.name;
+  app.applyChanges('Face snap', [{ id: snapId, deltas }]).then(() => {
+    app.message('ok', `Face snap: “${name}” ${r.contact ? 'rests against' : 'is flush with'} the other face${app.prefs.snapCenter ? ', centred' : ''}.`);
+  });
+}
 
 app.align = function align(axis, mode) {
   const ref = app.selection.length > 1 ? app.primary : null;
@@ -811,6 +852,8 @@ function applyPrefs() {
     app.viewport.setGizmoMode(p.gizmo);
   }
   $('snap-btn').classList.toggle('on', p.snap);
+  $('snapcenter-btn').classList.toggle('on', p.snapCenter);
+  if (app.viewport) app.viewport.snapTolerance = p.snapTolerance;
   $('gz-move').classList.toggle('on', p.gizmo === 'move');
   $('gz-rotate').classList.toggle('on', p.gizmo === 'rotate');
 }
@@ -828,7 +871,7 @@ async function preferences() {
     const pathRow = h('div', { class: 'wide' }, path,
       B.isDesktop ? h('button', { onclick: async () => { const f = await B.openDialog([], 'OpenSCAD executable'); if (f) path.value = f; } }, 'Browse…') : null);
     const num = (v, step) => h('input', { type: 'number', value: v, step, min: 0 });
-    const tStep = num(p.translateStep, 0.1), rStep = num(p.rotateStep, 1), ui = num(p.uiSize, 1), grid = num(p.gridSize, 1);
+    const tStep = num(p.translateStep, 0.1), rStep = num(p.rotateStep, 1), ui = num(p.uiSize, 1), grid = num(p.gridSize, 1), tol = num(p.snapTolerance, 0.5);
     const cb = (v) => h('input', { type: 'checkbox', checked: v });
     const autoCheck = cb(p.autoCheck), autoWrite = cb(p.autoWrite), bin = cb(p.binaryStl);
     form.append(
@@ -839,6 +882,8 @@ async function preferences() {
       h('div', { class: 'hint', text: 'Steps of the arrow buttons, and the snap of the gizmos when Snap is on (viewport toolbar). With Snap, a plain number lands on a multiple of the step.' }),
       h('label', { text: 'Grid spacing' }), grid,
       h('div', { class: 'hint', text: 'Only the drawn grid: independent of the snap. A stronger line every 10 cells.' }),
+      h('label', { text: 'Face snap tolerance (°)' }), tol,
+      h('div', { class: 'hint', text: 'How far from parallel two faces may be for Face snap. Face snap is independent of Snap: it places faces exactly.' }),
       h('label', { text: 'UI text size (px)' }), ui,
       h('label', { text: 'Check with OpenSCAD' }), h('label', {}, autoCheck, ' after every change'),
       h('label', { text: 'Automatic save' }), h('label', {}, autoWrite, ' write the project files after every change (once saved)'),
@@ -850,6 +895,7 @@ async function preferences() {
       rotateStep: Math.max(Number(rStep.value) || 15, 0.001),
       uiSize: Math.min(Math.max(Number(ui.value) || 16, 10), 32),
       gridSize: Math.max(Number(grid.value) || 5, 0.1),
+      snapTolerance: Math.min(Math.max(Number(tol.value) || 3, 0.01), 45),
       autoCheck: autoCheck.checked, autoWrite: autoWrite.checked, binaryStl: bin.checked,
     });
   }, 'Save');
@@ -953,6 +999,8 @@ function bindUi() {
         setPref('gizmo', app.prefs.gizmo === mode ? 'off' : mode);
       }
       else if (name === 'snap') setPref('snap', !app.prefs.snap);
+      else if (name === 'facesnap') faceSnap();
+      else if (name === 'snapcenter') setPref('snapCenter', !app.prefs.snapCenter);
       else app.viewport.setView(name);
     }
     const t = e.target.closest('.tab');
@@ -974,7 +1022,8 @@ function bindUi() {
     if (ctrl && k === 'd') return run('duplicate');
     if (ctrl && k === 'g') return run('wrapGroup');
     if (e.key === 'Delete') return run('delete');
-    if (e.key === 'Escape') { app.select([]); return; }
+    if (e.key === 'Escape') { if (app.viewport.snapState) stopFaceSnap(); else app.select([]); return; }
+    if (!ctrl && k === 's') { faceSnap(); return; }
     if (!ctrl && k === 'f') { app.viewport.fit(); }
     if (!ctrl && k === 't') setPref('gizmo', app.prefs.gizmo === 'move' ? 'off' : 'move');
     if (!ctrl && k === 'r') setPref('gizmo', app.prefs.gizmo === 'rotate' ? 'off' : 'rotate');
@@ -995,6 +1044,7 @@ async function start() {
       app.select([id], { toggle: additive });
     },
     onGizmoEnd: (id, deltas) => app.applyChanges(deltas[0].key.startsWith('rotate') ? 'Rotate' : 'Move', [{ id, deltas }]),
+    onFaceSnap: (a, b) => finishFaceSnap(a, b),
   });
   bindUi();
   B.onCloseRequested(async () => confirmDiscard());
