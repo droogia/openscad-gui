@@ -524,4 +524,12 @@ Build a small, working foundation first and expand incrementally.
 
 Prioritize correctness, simplicity, maintainability and a useful workflow over feature count.
 
+# 17. Three implementation details to enforce
+1. Rotation semantics: store the object's rotation and translation separately. The scene graph should use a local object coordinate system, with rotation applied locally and translation in world coordinates. This prevents the GUI's behaviour from becoming dependent on SCAD nesting accidents.
+2. Parametric expressions: do not store dimensions as floating-point numbers only. Use a small expression representation supporting literals, variable references and arithmetic. Otherwise, reusable parameters will become difficult to implement correctly later.
+3. OpenSCAD preview: since OpenSCAD is external, the GUI's own viewport should be considered an interaction preview, while OpenSCAD remains the authoritative geometry and rendering engine. This avoids making every mouse movement dependent on a full OpenSCAD render.
+
+One particularly important acceptance test: create two cubes using the same wall_thickness variable, rotate one by 45°, translate it, and verify that the generated SCAD has the correct transformation order and that changing wall_thickness updates both objects. If that works, the architectural foundation is sound.
+
+
 **Final guiding principle: The application should make constructing OpenSCAD models visually faster without making the resulting OpenSCAD code any less understandable or maintainable.**
