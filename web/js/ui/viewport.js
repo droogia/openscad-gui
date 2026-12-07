@@ -3,6 +3,8 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from '../../vendor/three/controls/OrbitControls.js';
+import { TransformControls } from '../../vendor/three/controls/TransformControls.js';
+import * as G from '../core/geometry.js';
 
 const STYLE = {
   solid: { color: 0xb7c3c8, opacity: 1, edge: 0x27302c },
@@ -21,10 +23,15 @@ const VIEWS = {
   right: [1, 0, 0],
 };
 
+const m4 = (a) => new THREE.Matrix4().fromArray(a);
+const DEG = Math.PI / 180;
+
 export class Viewport {
-  constructor(el, { onPick }) {
+  constructor(el, { onPick, onGizmoEnd }) {
     this.el = el;
     this.onPick = onPick;
+    this.onGizmoEnd = onGizmoEnd;
+    this.holders = new Map(); // node id → displayed group (primitives)
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(window.devicePixelRatio || 1);
     this.renderer.setClearColor(0x161a18);
@@ -47,7 +54,8 @@ export class Viewport {
 
     this.models = new THREE.Group();
     this.scene.add(this.models);
-    this.grid = makeGrid();
+    this.gridSize = 5;
+    this.grid = makeGrid(this.gridSize);
     this.scene.add(this.grid);
     this.scene.add(makeAxes(40));
 
@@ -59,13 +67,18 @@ export class Viewport {
     this.raycaster = new THREE.Raycaster();
     let down = null;
     const dom = this.renderer.domElement;
-    dom.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
+    dom.addEventListener('pointerdown', (e) => { down = this.overGizmo() ? null : { x: e.clientX, y: e.clientY }; });
     dom.addEventListener('pointerup', (e) => {
       if (!down || e.button !== 0) return;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       down = null;
       if (moved < 4) this.pick(e);
     });
+
+    this.readout = document.createElement('div');
+    this.readout.className = 'gizmo-readout';
+    el.appendChild(this.readout);
+    this.setupGizmos();
 
     new ResizeObserver(() => this.resize()).observe(el);
     this.resize();
@@ -93,7 +106,8 @@ export class Viewport {
   render() { this.renderer.render(this.scene, this.camera); }
 
   /** Rebuild the displayed objects from an evaluated scene. */
-  update(evaluated, selection) {
+  update(evaluated, selection, gizmo = null) {
+    this.holders.clear();
     for (const o of [...this.models.children]) {
       this.models.remove(o);
       o.traverse((x) => { if (x.geometry) x.geometry.dispose(); if (x.material) x.material.dispose(); });
@@ -134,8 +148,11 @@ export class Viewport {
       holder.matrixAutoUpdate = false;
       holder.matrix.fromArray(info.world);
       holder.add(mesh, edges);
+      holder.userData.world = info.world;
+      this.holders.set(id, holder);
       this.models.add(holder);
     }
+    this.setGizmoTarget(gizmo);
     this.render();
   }
 
@@ -199,6 +216,7 @@ export class Viewport {
     }
     this.camera = to;
     this.controls.object = to;
+    for (const tc of this.allGizmos()) tc.camera = to;
     this.controls.update();
     this.render();
     return to === this.ortho ? 'ortho' : 'persp';
@@ -207,6 +225,221 @@ export class Viewport {
   get isOrtho() { return this.camera === this.ortho; }
 
   setGrid(on) { this.grid.visible = on; this.render(); }
+
+  setGridSize(size) {
+    if (!(size > 0) || size === this.gridSize) return;
+    const visible = this.grid.visible;
+    this.scene.remove(this.grid);
+    this.grid.traverse((x) => { if (x.geometry) x.geometry.dispose(); if (x.material) x.material.dispose(); });
+    this.gridSize = size;
+    this.grid = makeGrid(size);
+    this.grid.visible = visible;
+    this.scene.add(this.grid);
+    this.render();
+  }
+
+  // ---------------------------------------------------------------- gizmos (spec §5.2)
+  //
+  // Move: one TransformControls whose axes are the parent's axes, so each arrow
+  // changes exactly one translate value.
+  // Rotate: three single-ring controls arranged as a gimbal for OpenSCAD's
+  // rotate([x, y, z]) = Rz·Ry·Rx: the X ring turns about the object's own X axis, the
+  // Y ring about the axis after the Z rotation, the Z ring about the parent's Z axis.
+  // Each ring changes exactly one angle, so the code stays readable.
+
+  setupGizmos() {
+    const make = (mode, axis = null) => {
+      const tc = new TransformControls(this.camera, this.renderer.domElement);
+      tc.setMode(mode);
+      tc.setSpace('local');
+      tc.size = 1.05;
+      if (axis !== null) { tc.showX = axis === 0; tc.showY = axis === 1; tc.showZ = axis === 2; }
+      tc.userData = { axis };
+      const proxy = new THREE.Object3D();
+      this.scene.add(proxy);
+      tc.attach(proxy);
+      tc.proxy = proxy;
+      tc.enabled = false;
+      tc.getHelper().visible = false;
+      this.scene.add(tc.getHelper());
+      tc.addEventListener('change', () => this.render());
+      tc.addEventListener('dragging-changed', (e) => this.gizmoDragging(tc, e.value));
+      tc.addEventListener('objectChange', () => this.gizmoMoved(tc));
+      return tc;
+    };
+    this.tcMove = make('translate');
+    this.tcRotate = [0, 1, 2].map((a) => make('rotate', a));
+    // Where two rings are under the pointer (a ring seen edge-on crosses the others),
+    // the one facing the camera most squarely takes the drag.
+    const dom = this.renderer.domElement;
+    this.pointerNdc = new THREE.Vector2();
+    dom.addEventListener('pointermove', (e) => {
+      const r = dom.getBoundingClientRect();
+      this.pointerNdc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    });
+    let suspended = [];
+    dom.addEventListener('pointerdown', () => {
+      const hit = this.tcRotate.filter((tc) => tc.enabled && tc.axis);
+      if (hit.length < 2) return;
+      const view = new THREE.Vector3();
+      this.camera.getWorldDirection(view);
+      const score = (tc) => {
+        const k = tc.userData.axis;
+        const dir = new THREE.Vector3(k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0).applyQuaternion(tc.proxy.quaternion);
+        return Math.abs(dir.dot(view));
+      };
+      hit.sort((a, b) => score(b) - score(a));
+      suspended = hit.slice(1);
+      for (const tc of suspended) tc.enabled = false;
+    }, { capture: true });
+    window.addEventListener('pointerup', () => {
+      for (const tc of suspended) tc.enabled = tc.getHelper().visible && !this.drag;
+      suspended = [];
+    });
+    this.gizmoMode = 'move';
+    this.snap = { on: true, move: 1, rotate: 15 };
+    this.target = null;
+    this.drag = null;
+  }
+
+  allGizmos() { return [this.tcMove, ...this.tcRotate]; }
+
+  overGizmo() { return this.allGizmos().some((tc) => tc.enabled && tc.axis); }
+
+  setGizmoMode(mode) { this.gizmoMode = mode; this.setGizmoTarget(this.target); this.render(); }
+
+  setSnap(snap) {
+    this.snap = { ...this.snap, ...snap };
+    for (const tc of this.tcRotate) tc.rotationSnap = this.snap.on ? this.snap.rotate * DEG : null;
+  }
+
+  /**
+   * target = { id, ids (the subtree), t: [3 numbers], r: [3 numbers], numT: [3 bools],
+   *            world, parent } or null.
+   */
+  setGizmoTarget(target) {
+    if (this.drag) return;
+    this.target = target;
+    const active = target ? (this.gizmoMode === 'move' ? [this.tcMove] : this.gizmoMode === 'rotate' ? this.tcRotate : []) : [];
+    for (const tc of this.allGizmos()) {
+      const on = active.includes(tc);
+      tc.enabled = on;
+      tc.getHelper().visible = on;
+    }
+    if (!target) return;
+    const origin = new THREE.Vector3().setFromMatrixPosition(m4(target.world));
+    const qParent = new THREE.Quaternion().setFromRotationMatrix(m4(target.parent));
+    const [rx, ry, rz] = target.r;
+    this.tcMove.proxy.position.copy(origin);
+    this.tcMove.proxy.quaternion.copy(qParent);
+    const frames = [
+      G.multiply(target.parent, G.rotationXYZ([rx, ry, rz])),   // X ring: the object's own axes
+      G.multiply(target.parent, G.rotationXYZ([0, 0, rz])),     // Y ring: after the Z rotation
+      target.parent,                                            // Z ring: the parent's axes
+    ];
+    this.tcRotate.forEach((tc, k) => {
+      tc.proxy.position.copy(origin);
+      tc.proxy.quaternion.setFromRotationMatrix(m4(frames[k]));
+    });
+  }
+
+  gizmoDragging(tc, on) {
+    this.controls.enabled = !on;
+    if (on) {
+      for (const other of this.allGizmos()) if (other !== tc) other.enabled = false;
+      this.drag = {
+        tc,
+        start: tc.proxy.position.clone(),
+        q: tc.proxy.quaternion.clone(),
+        deltas: [],
+      };
+      if (tc !== this.tcMove) {
+        const k = tc.userData.axis;
+        this.drag.n = new THREE.Vector3(k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0).applyQuaternion(tc.proxy.quaternion).normalize();
+        this.drag.v0 = this.ringVector(this.drag);
+        this.drag.prev = 0;
+        this.drag.total = 0;
+      }
+      return;
+    }
+    const drag = this.drag;
+    this.drag = null;
+    this.readout.style.display = 'none';
+    for (const tc2 of this.allGizmos()) tc2.enabled = tc2.getHelper().visible;
+    if (drag && drag.deltas.length && this.target) this.onGizmoEnd(this.target.id, drag.deltas);
+    else this.setGizmoTarget(this.target);
+    this.render();
+  }
+
+  gizmoMoved(tc) {
+    const d = this.drag, t = this.target;
+    if (!d || !t) return;
+    let newT = [...t.t], newR = [...t.r];
+    const fmt = (v) => String(+v.toFixed(3));
+    if (tc === this.tcMove) {
+      // movement in the parent's axes
+      const w = tc.proxy.position.clone().sub(d.start);
+      const raw = G.applyDir(G.invertRigid(t.parent), [w.x, w.y, w.z]);
+      const step = this.snap.move;
+      const delta = raw.map((r, k) => {
+        if (Math.abs(r) < 1e-6) return 0;
+        if (!this.snap.on) return Math.round(r * 1000) / 1000;
+        // a plain number lands on the grid; an expression moves by whole steps
+        if (t.numT[k]) return Math.round((t.t[k] + r) / step) * step - t.t[k];
+        return Math.round(r / step) * step;
+      });
+      newT = t.t.map((v, k) => v + delta[k]);
+      d.deltas = delta.map((v, k) => ({ key: `translate.${'xyz'[k]}`, delta: v })).filter((x) => Math.abs(x.delta) > 1e-9);
+      // show the snapped position
+      const snappedW = G.applyDir(t.parent, delta);
+      tc.proxy.position.copy(d.start).add(new THREE.Vector3(...snappedW));
+      this.showReadout(d.deltas.length ? d.deltas.map((x) => `${x.key.slice(-1).toUpperCase()} ${x.delta > 0 ? '+' : ''}${fmt(x.delta)}`).join('   ') : 'no move');
+    } else {
+      const k = tc.userData.axis;
+      // follow the pointer around the ring; for a ring seen nearly edge-on use the
+      // drag distance along it (TransformControls' own angle)
+      let rad = tc.rotationAngle;
+      const v = d.v0 ? this.ringVector(d) : null;
+      if (v) {
+        const a = Math.atan2(d.n.dot(new THREE.Vector3().crossVectors(d.v0, v)), d.v0.dot(v));
+        let step = a - d.prev;
+        if (step > Math.PI) step -= 2 * Math.PI;
+        if (step < -Math.PI) step += 2 * Math.PI;
+        d.total += step;
+        d.prev = a;
+        rad = d.total;
+      }
+      let deg = rad / DEG;
+      deg = this.snap.on ? Math.round(deg / this.snap.rotate) * this.snap.rotate : Math.round(deg * 100) / 100;
+      newR[k] += deg;
+      d.deltas = Math.abs(deg) > 1e-9 ? [{ key: `rotate.${'xyz'[k]}`, delta: deg }] : [];
+      this.showReadout(`rotate ${'XYZ'[k]} ${deg > 0 ? '+' : ''}${fmt(deg)}°`);
+    }
+    // preview: move the displayed meshes of the subtree
+    const before = G.multiply(t.parent, G.nodeMatrix(t.t, t.r));
+    const after = G.multiply(t.parent, G.nodeMatrix(newT, newR));
+    const c = G.multiply(after, G.invertRigid(before));
+    for (const id of t.ids) {
+      const h = this.holders.get(id);
+      if (h) h.matrix.fromArray(G.multiply(c, h.userData.world));
+    }
+    this.render();
+  }
+
+  /** Pointer position on the plane of the dragged ring, relative to its centre. */
+  ringVector(d) {
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const ray = this.raycaster.ray;
+    if (Math.abs(ray.direction.dot(d.n)) < 0.2) return null;
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(d.n, d.start);
+    const p = ray.intersectPlane(plane, new THREE.Vector3());
+    return p ? p.sub(d.start) : null;
+  }
+
+  showReadout(text) {
+    this.readout.textContent = text;
+    this.readout.style.display = 'block';
+  }
 
   /** Camera for an OpenSCAD render: eye, center, and the image size. */
   cameraForOpenscad() {
@@ -222,10 +455,12 @@ export class Viewport {
   }
 }
 
-function makeGrid() {
+function makeGrid(step) {
   const g = new THREE.Group();
-  const minor = new THREE.GridHelper(400, 80, 0x26302a, 0x1f2722);
-  const major = new THREE.GridHelper(400, 8, 0x3a4a3e, 0x34433a);
+  const cells = Math.max(10, Math.min(200, Math.round(400 / step / 10) * 10)); // at most 200 lines
+  const size = cells * step;
+  const minor = new THREE.GridHelper(size, cells, 0x26302a, 0x1f2722);
+  const major = new THREE.GridHelper(size, cells / 10, 0x3a4a3e, 0x34433a);
   for (const x of [minor, major]) { x.rotation.x = Math.PI / 2; x.material.depthWrite = false; g.add(x); }
   major.position.z = 0.001;
   return g;

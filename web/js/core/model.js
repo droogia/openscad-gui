@@ -401,7 +401,7 @@ export function evaluateScene(p) {
       const world = G.multiply(parentM, local);
       let myRole = role;
       const visible = shown && n.visible;
-      const info = { node: n, local, world, role: myRole, visible, mesh: null };
+      const info = { node: n, t, r, local, world, parent: parentM, role: myRole, visible, mesh: null };
       if (n.type === 'cube') {
         info.mesh = G.cubeMesh(n.size.map((e, k) => val(n, `size.${'xyz'[k]}`, e, 1)), n.center);
       } else if (n.type === 'cylinder') {
@@ -429,14 +429,81 @@ export function evaluateScene(p) {
   return { nodes: out, errors, evaluated };
 }
 
-/** World bounding box of a node (and its children). */
+/**
+ * World bounding box of a node: a primitive's mesh; for a group or union all the
+ * children; for a difference its base; for an intersection the overlap of the children.
+ */
 export function worldBounds(scene, node) {
-  const box = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
-  for (const { node: n } of walk([node])) {
-    const info = scene.nodes.get(n.id);
-    if (info && info.mesh) G.meshBounds(info.mesh, info.world, box);
+  const info = scene.nodes.get(node.id);
+  if (!info) return null;
+  if (info.mesh) return G.meshBounds(info.mesh, info.world);
+  const kids = (node.children || []).map((c) => worldBounds(scene, c)).filter(Boolean);
+  if (!kids.length) return null;
+  if (node.type === 'difference') return worldBounds(scene, node.children[0]);
+  const box = { min: [...kids[0].min], max: [...kids[0].max] };
+  for (const b of kids.slice(1)) {
+    for (let k = 0; k < 3; k++) {
+      if (node.type === 'intersection') { box.min[k] = Math.max(box.min[k], b.min[k]); box.max[k] = Math.min(box.max[k], b.max[k]); }
+      else { box.min[k] = Math.min(box.min[k], b.min[k]); box.max[k] = Math.max(box.max[k], b.max[k]); }
+    }
   }
-  return G.emptyBounds(box) ? null : box;
+  return box.min.every((v, k) => v <= box.max[k]) ? box : null;
+}
+
+/**
+ * Translation changes that move a node by a world-space vector. The node's translation
+ * is in its parent's space, so a parent rotation spreads one world axis over several
+ * values. Returns [{ key, delta }] without the near-zero ones.
+ */
+export function worldMoveDeltas(scene, id, worldDelta) {
+  const info = scene.nodes.get(id);
+  const local = G.applyDir(G.invertRigid(info.parent), worldDelta);
+  return local.map((d, k) => ({ key: `translate.${'xyz'[k]}`, delta: Math.abs(d) < 1e-9 ? 0 : d })).filter((x) => x.delta !== 0);
+}
+
+/**
+ * Alignment (spec §7.1): the deltas that bring each node's world bounding box
+ * min / center / max on `axis` (0, 1, 2) to the reference's — the node `refId`, or the
+ * origin when refId is null. Returns [{ id, deltas: [{ key, delta }] }].
+ */
+export function alignMoves(p, scene, ids, refId, axis, mode) {
+  const pick = (b) => (mode === 'min' ? b.min[axis] : mode === 'max' ? b.max[axis] : (b.min[axis] + b.max[axis]) / 2);
+  let target = 0;
+  if (refId != null) {
+    const rb = worldBounds(scene, find(p, refId).node);
+    if (!rb) throw new Error('the reference object has no size');
+    target = pick(rb);
+  }
+  const out = [];
+  for (const id of topmost(p, ids)) {
+    if (id === refId) continue;
+    const b = worldBounds(scene, find(p, id).node);
+    if (!b) continue;
+    const d = target - pick(b);
+    if (Math.abs(d) < 1e-9) continue;
+    const w = [0, 0, 0];
+    w[axis] = d;
+    out.push({ id, deltas: worldMoveDeltas(scene, id, w) });
+  }
+  return out;
+}
+
+/** Shared offsets that a set of changes would touch: [{ offset, clients }]. */
+export function sharedOffsets(p, changes) {
+  const probe = JSON.parse(JSON.stringify(p));
+  const asks = [];
+  for (const { id, deltas } of changes) {
+    for (const { key, delta } of deltas) {
+      const r = nudge(probe, id, key, delta, null);
+      if (r.ask && !asks.some((a) => a.offset === r.ask.offset)) asks.push(r.ask);
+    }
+  }
+  return asks;
+}
+
+/** Apply several changes [{ id, deltas: [{ key, delta }] }] with one policy. */
+export function applyChanges(p, changes, policy = 'all') {
+  for (const { id, deltas } of changes) for (const { key, delta } of deltas) nudge(p, id, key, delta, policy);
 }
 
 // ---------------------------------------------------------------- undo / redo (spec §11)

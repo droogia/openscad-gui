@@ -21,6 +21,7 @@ export function renderProps(el, app) {
         ? 'Use Union, Difference, Intersection or Group in the toolbar to combine them. For Difference, the first one in the tree is the base.'
         : 'They are in different groups: move them into the same group to combine them.' }),
     );
+    alignSection(el, app);
     return;
   }
   const f = M.find(project, selection[0]);
@@ -82,6 +83,8 @@ export function renderProps(el, app) {
   box.append(h('h4', {}, 'Rotation ', h('small', { text: '— degrees, about its own origin (X, then Y, then Z)' })));
   ['X', 'Y', 'Z'].forEach((a, i) => box.append(exprRow(app, n, a, `rotate.${a.toLowerCase()}`, () => n.rotate[i], (e) => { n.rotate[i] = e; }, { arrows: 'rotate', axis: a.toLowerCase() })));
 
+  alignSection(box, app);
+
   // ---- world readout
   const info = app.scene.nodes.get(n.id);
   if (info) {
@@ -127,7 +130,7 @@ function fnRow(app, n) {
 }
 
 const ARROWS = {
-  move: { x: ['←', '→'], y: ['↙', '↗'], z: ['↓', '↑'] },
+  move: { x: ['←', '→'], y: ['↗', '↙'], z: ['↓', '↑'] }, // Y: as seen in the default view
   rotate: { x: ['↻', '↺'], y: ['↻', '↺'], z: ['↻', '↺'] },
   size: ['−', '+'],
 };
@@ -170,8 +173,9 @@ function exprRow(app, n, label, key, get, set, opts = {}) {
     const icons = kind === 'size' ? ARROWS.size : ARROWS[kind][opts.axis];
     const base = kind === 'rotate' ? app.prefs.rotateStep : app.prefs.translateStep;
     [-1, 1].forEach((sign, i) => {
-      const b = h('button', { class: `arrow${opts.axis ? ` ax-${opts.axis}` : ''}`, title: `${arrowTitle(kind, opts.axis, sign, base)} — hold to repeat, Shift ×10` }, icons[i]);
-      const delta = (e) => sign * base * (e.shiftKey ? 10 : 1);
+      const shiftText = kind === 'rotate' ? 'Shift: 90°' : 'Shift ×10';
+      const b = h('button', { class: `arrow${opts.axis ? ` ax-${opts.axis}` : ''}`, title: `${arrowTitle(kind, opts.axis, sign, base)} — hold to repeat, ${shiftText}` }, icons[i]);
+      const delta = (e) => sign * (kind === 'rotate' ? (e.shiftKey ? 90 : base) : base * (e.shiftKey ? 10 : 1));
       b.addEventListener('pointerdown', (e) => {
         if (e.button !== 0) return;
         e.preventDefault();
@@ -186,4 +190,24 @@ function exprRow(app, n, label, key, get, set, opts = {}) {
   }
   if (cur) tools.push(h('button', { title: 'Make this value a named parameter', onclick: () => app.makeParameter(n, key, get, set) }, 'P'));
   return h('div', { class: 'prop' }, h('label', { text: label, class: opts.axis ? `ax-${opts.axis}` : null }), h('span', { class: 'expr' }, input, ...tools), val);
+}
+
+/** Align min / center / max along X, Y, Z (spec §7.1). */
+function alignSection(box, app) {
+  const multi = app.selection.length > 1;
+  const ref = multi ? M.find(app.project, app.primary)?.node : null;
+  box.append(h('h4', {}, 'Align ', h('small', { text: multi ? `— to “${ref ? ref.name : '?'}” (the last one selected)` : '— to the origin' })));
+  const grid = h('div', { class: 'align-grid' }, h('span'), h('span', { text: 'Min' }), h('span', { text: 'Center' }), h('span', { text: 'Max' }));
+  ['X', 'Y', 'Z'].forEach((a, k) => {
+    grid.append(h('span', { class: `ax-${a.toLowerCase()}`, text: a }));
+    for (const mode of ['min', 'center', 'max']) {
+      grid.append(h('button', {
+        title: multi
+          ? `Move the others so that their ${mode} ${a} matches “${ref ? ref.name : ''}”`
+          : `Move so that the object's ${mode} ${a} is 0${a === 'Z' && mode === 'min' ? ' (on the print bed)' : ''}`,
+        onclick: () => app.align(k, mode),
+      }, { min: a === 'Z' ? '⤓' : '⇤', center: '⇹', max: a === 'Z' ? '⤒' : '⇥' }[mode]));
+    }
+  });
+  box.append(grid);
 }

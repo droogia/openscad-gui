@@ -138,8 +138,8 @@ nodes through the generator's source map.
 
 | | Content |
 |---|---|
-| **M1** | Tauri shell, layout, model, expressions, parameters, cube/cylinder/sphere, numeric transforms with nudge buttons (offsets), groups, union/difference/intersection, generator, save/open, OpenSCAD check/launch/render/export, undo/redo, viewport picking, the §17 acceptance test |
+| **M1** ✓ | Tauri shell, layout, model, expressions, parameters, cube/cylinder/sphere, numeric transforms with nudge buttons (offsets), groups, union/difference/intersection, generator, save/open, OpenSCAD check/launch/render/export, undo/redo, viewport picking, the §17 acceptance test |
 | M2 | Messages ↔ tree linking polish, OpenSCAD render tab polish, duplicate/delete refinements |
-| M3 | Translation/rotation gizmos (one undo step per drag), grid snapping, basic alignment |
+| M3 ✓ | Translation/rotation gizmos (one undo step per drag), grid snapping, basic alignment. The rotation gizmo is a gimbal of `rotate([x, y, z])`: the X ring turns about the object's own X axis, the Y ring about the axis after the Z rotation, the Z ring about the parent's Z axis, so each ring changes one angle only |
 | M4 | Face-to-face snapping with visual feedback |
 | M5 | Dependency view, parametric snapping, more primitives, experimental source → model sync |

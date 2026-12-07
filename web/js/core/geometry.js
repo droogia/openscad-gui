@@ -55,6 +55,24 @@ export function cosSin(deg) {
   return { c: Math.cos(deg * DEG), s: Math.sin(deg * DEG) };
 }
 
+/** Inverse of a rotation + translation matrix (no scaling). */
+export function invertRigid(m) {
+  const r = identity();
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) r[j * 4 + i] = m[i * 4 + j];
+  const t = [m[12], m[13], m[14]];
+  for (let i = 0; i < 3; i++) r[12 + i] = -(r[i] * t[0] + r[4 + i] * t[1] + r[8 + i] * t[2]);
+  return r;
+}
+
+/** Direction (no translation) through the 3×3 part of a matrix. */
+export function applyDir(m, [x, y, z]) {
+  return [
+    m[0] * x + m[4] * y + m[8] * z,
+    m[1] * x + m[5] * y + m[9] * z,
+    m[2] * x + m[6] * y + m[10] * z,
+  ];
+}
+
 /** Local matrix of a node: translate(T) · rotate(R). */
 export const nodeMatrix = (t, r) => multiply(translation(t), rotationXYZ(r));
 

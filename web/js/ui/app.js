@@ -1,7 +1,7 @@
 // Application wiring: state, commands, files and OpenSCAD jobs.
 
 import * as M from '../core/model.js';
-import { variable, print, parse, references, ExprError } from '../core/expr.js';
+import { variable, print, parse, references, ExprError, isNum } from '../core/expr.js';
 import { validateName } from '../core/params.js';
 import { generate } from '../core/codegen.js';
 import { serialize, deserialize, hashText, baseName, dirName } from '../core/project.js';
@@ -14,7 +14,7 @@ import { renderProps } from './props.js';
 import { renderParams } from './params-panel.js';
 import { renderSource } from './source-panel.js';
 
-export const APP_VERSION = 'v000.3';
+export const APP_VERSION = 'v000.4';
 
 const DEFAULT_PREFS = {
   openscadPath: '',
@@ -24,6 +24,9 @@ const DEFAULT_PREFS = {
   autoCheck: true,
   autoWrite: true,
   binaryStl: true,
+  gridSize: 5,
+  snap: true,
+  gizmo: 'move',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -63,11 +66,48 @@ app.refresh = function refresh() {
   renderParams($('params'), app);
   renderSource($('source'), app);
   renderMessages();
-  app.viewport.update(app.scene, app.selection);
+  app.viewport.update(app.scene, app.selection, gizmoTarget());
   for (const id of ['left', 'params-panel']) $(id).classList.toggle('locked', !!app.manual);
   updateButtons();
   updateTitle();
   app.keepSourceScroll = false;
+};
+
+/** What the gizmo acts on: the single selected, visible object. */
+function gizmoTarget() {
+  if (app.selection.length !== 1 || app.manual) return null;
+  const info = app.scene.nodes.get(app.selection[0]);
+  if (!info || !info.visible) return null;
+  return {
+    id: info.node.id,
+    ids: [...M.walk([info.node])].map(({ node }) => node.id),
+    t: info.t, r: info.r, numT: info.node.translate.map(isNum),
+    world: info.world, parent: info.parent,
+  };
+}
+
+/** Apply value changes from a drag or an alignment, asking about shared offsets once. */
+app.applyChanges = async function applyChanges(label, changes) {
+  const asks = M.sharedOffsets(app.project, changes);
+  let policy = 'all';
+  if (asks.length) {
+    const lines = asks.map((a) => `“${a.offset}”, used by: ${a.clients.join(', ')}`).join('\n');
+    policy = await ask('Shared offset', `This change touches offsets that other objects use too:\n\n${lines}\n\nChange all of them, or only this object?`, [
+      { label: 'Cancel', value: null },
+      { label: 'Only this object (new offset)', value: 'this' },
+      { label: 'Change all', value: 'all', primary: true },
+    ]);
+    if (!policy) { app.refresh(); return; }
+  }
+  app.commit(label, (p) => M.applyChanges(p, changes, policy));
+};
+
+app.align = function align(axis, mode) {
+  const ref = app.selection.length > 1 ? app.primary : null;
+  let moves;
+  try { moves = M.alignMoves(app.project, app.scene, app.selection, ref, axis, mode); } catch (e) { app.message('error', `Align: ${e.message}`); return; }
+  if (!moves.length) { app.message('info', 'Already aligned.'); return; }
+  app.applyChanges('Align', moves);
 };
 
 /** Run `fn(project)` as one undoable operation (spec §11). */
@@ -763,7 +803,22 @@ async function detectOpenscad() {
 // ---------------------------------------------------------------- preferences
 
 function applyPrefs() {
-  document.documentElement.style.setProperty('--ui', `${app.prefs.uiSize}px`);
+  const p = app.prefs;
+  document.documentElement.style.setProperty('--ui', `${p.uiSize}px`);
+  if (app.viewport) {
+    app.viewport.setGridSize(p.gridSize);
+    app.viewport.setSnap({ on: p.snap, move: p.translateStep, rotate: p.rotateStep });
+    app.viewport.setGizmoMode(p.gizmo);
+  }
+  $('snap-btn').classList.toggle('on', p.snap);
+  $('gz-move').classList.toggle('on', p.gizmo === 'move');
+  $('gz-rotate').classList.toggle('on', p.gizmo === 'rotate');
+}
+
+function setPref(key, value) {
+  app.prefs[key] = value;
+  applyPrefs();
+  B.savePrefs(app.prefs).catch(() => {});
 }
 
 async function preferences() {
@@ -773,7 +828,7 @@ async function preferences() {
     const pathRow = h('div', { class: 'wide' }, path,
       B.isDesktop ? h('button', { onclick: async () => { const f = await B.openDialog([], 'OpenSCAD executable'); if (f) path.value = f; } }, 'Browse…') : null);
     const num = (v, step) => h('input', { type: 'number', value: v, step, min: 0 });
-    const tStep = num(p.translateStep, 0.1), rStep = num(p.rotateStep, 1), ui = num(p.uiSize, 1);
+    const tStep = num(p.translateStep, 0.1), rStep = num(p.rotateStep, 1), ui = num(p.uiSize, 1), grid = num(p.gridSize, 1);
     const cb = (v) => h('input', { type: 'checkbox', checked: v });
     const autoCheck = cb(p.autoCheck), autoWrite = cb(p.autoWrite), bin = cb(p.binaryStl);
     form.append(
@@ -781,6 +836,9 @@ async function preferences() {
       h('div', { class: 'hint', text: 'Empty: look in the usual places. On Windows choose openscad.exe; openscad.com next to it is used for command-line runs.' }),
       h('label', { text: 'Translation step' }), tStep,
       h('label', { text: 'Rotation step (°)' }), rStep,
+      h('div', { class: 'hint', text: 'Steps of the arrow buttons, and the snap of the gizmos when Snap is on (viewport toolbar). With Snap, a plain number lands on a multiple of the step.' }),
+      h('label', { text: 'Grid spacing' }), grid,
+      h('div', { class: 'hint', text: 'Only the drawn grid: independent of the snap. A stronger line every 10 cells.' }),
       h('label', { text: 'UI text size (px)' }), ui,
       h('label', { text: 'Check with OpenSCAD' }), h('label', {}, autoCheck, ' after every change'),
       h('label', { text: 'Automatic save' }), h('label', {}, autoWrite, ' write the project files after every change (once saved)'),
@@ -791,6 +849,7 @@ async function preferences() {
       translateStep: Math.max(Number(tStep.value) || 1, 0.001),
       rotateStep: Math.max(Number(rStep.value) || 15, 0.001),
       uiSize: Math.min(Math.max(Number(ui.value) || 16, 10), 32),
+      gridSize: Math.max(Number(grid.value) || 5, 0.1),
       autoCheck: autoCheck.checked, autoWrite: autoWrite.checked, binaryStl: bin.checked,
     });
   }, 'Save');
@@ -889,6 +948,11 @@ function bindUi() {
       if (name === 'fit') app.viewport.fit();
       else if (name === 'proj') $('proj-btn').textContent = app.viewport.toggleProjection() === 'ortho' ? 'Ortho' : 'Persp';
       else if (name === 'grid') { const on = !v.classList.contains('on'); v.classList.toggle('on', on); app.viewport.setGrid(on); }
+      else if (name === 'gizmo-move' || name === 'gizmo-rotate') {
+        const mode = name.slice(6);
+        setPref('gizmo', app.prefs.gizmo === mode ? 'off' : mode);
+      }
+      else if (name === 'snap') setPref('snap', !app.prefs.snap);
       else app.viewport.setView(name);
     }
     const t = e.target.closest('.tab');
@@ -912,6 +976,8 @@ function bindUi() {
     if (e.key === 'Delete') return run('delete');
     if (e.key === 'Escape') { app.select([]); return; }
     if (!ctrl && k === 'f') { app.viewport.fit(); }
+    if (!ctrl && k === 't') setPref('gizmo', app.prefs.gizmo === 'move' ? 'off' : 'move');
+    if (!ctrl && k === 'r') setPref('gizmo', app.prefs.gizmo === 'rotate' ? 'off' : 'rotate');
   });
 
   window.addEventListener('beforeunload', (e) => {
@@ -928,6 +994,7 @@ async function start() {
       if (id == null) { if (!additive) app.select([]); return; }
       app.select([id], { toggle: additive });
     },
+    onGizmoEnd: (id, deltas) => app.applyChanges(deltas[0].key.startsWith('rotate') ? 'Rotate' : 'Move', [{ id, deltas }]),
   });
   bindUi();
   B.onCloseRequested(async () => confirmDiscard());

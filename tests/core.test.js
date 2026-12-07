@@ -319,3 +319,45 @@ test('duplicate: a group is copied with new ids for everything inside', () => {
   assert.equal(print(copy.translate[0]), '10');
   assert.equal(print(g.translate[0]), '0');
 });
+
+test('bounds: a difference is as big as its base', () => {
+  const p = M.newProject();
+  const a = M.insert(p, M.makeNode(p, 'cube'));
+  const b = M.insert(p, M.makeNode(p, 'cylinder'));
+  b.h = num(50);
+  const d = M.wrap(p, [a.id, b.id], 'difference');
+  const bb = M.worldBounds(M.evaluateScene(p), d);
+  assert.deepEqual([bb.min, bb.max], [[-5, -5, -5], [5, 5, 5]]);
+});
+
+test('align: min / center / max to another object or to the origin', () => {
+  const p = M.newProject();
+  M.addParam(p, 'gap', num(30));
+  const a = M.insert(p, M.makeNode(p, 'cube'));          // 10³ centered at 0
+  const b = M.insert(p, M.makeNode(p, 'cube'));
+  b.size = [num(4), num(4), num(4)];
+  b.translate = [parse('gap'), num(7), num(3)];
+  const scene = M.evaluateScene(p);
+  // b's Z max on a's Z max: b center z 3, half 2 → max 5 → a max 5: no move
+  assert.deepEqual(M.alignMoves(p, scene, [a.id, b.id], a.id, 2, 'max'), []);
+  // b's X min on a's X min (-5): b min = 28 → delta -33 on an expression → offset
+  const moves = M.alignMoves(p, scene, [b.id], a.id, 0, 'min');
+  M.applyChanges(p, moves);
+  assert.equal(print(b.translate[0]), 'gap + offset001');
+  assert.equal(print(p.params.find((q) => q.name === 'offset001').expr), '-33');
+  // single object, to the origin: put it on Z = 0
+  M.applyChanges(p, M.alignMoves(p, M.evaluateScene(p), [a.id], null, 2, 'min'));
+  assert.equal(print(a.translate[2]), '5');
+});
+
+test('world moves inside a rotated group become parent-space values', () => {
+  const p = M.newProject();
+  const a = M.insert(p, M.makeNode(p, 'cube'));
+  const g = M.wrap(p, [a.id], 'group');
+  g.rotate[2] = num(90);
+  const scene = M.evaluateScene(p);
+  // +10 along world X is −10 along the group's Y
+  const d = M.worldMoveDeltas(scene, a.id, [10, 0, 0]);
+  assert.deepEqual(d.map((x) => [x.key, +x.delta.toFixed(9)]), [['translate.y', -10]]);
+  assert.deepEqual(M.sharedOffsets(p, [{ id: a.id, deltas: d }]), []);
+});
