@@ -252,3 +252,4 @@ textarea.manual {
 
 .viewcube { position: absolute; right: 8px; top: 8px; cursor: pointer; z-index: 2; }
 #facesnap-btn.on { background: #17301a; }
+.row .tag.loop { color: var(--cyan); border-color: #24586b; font-family: var(--mono); }

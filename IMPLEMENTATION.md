@@ -144,7 +144,14 @@ nodes through the generator's source map.
 | M4 ✓ | Face-to-face snapping with visual feedback: pick a face of the selected object, then a face of another; the object is translated (never rotated) so that the planes coincide, optionally centred. Planar faces = all coplanar triangles of the picked mesh. Also: navigation view cube |
 | M5 | Dependency view, parametric snapping, more primitives, experimental source → model sync |
 
-## 10. Proposal: loops (`for`) — draft for discussion
+## 10. Loops (`for`) — implemented in v000.6
+
+Decisions: generic For node plus presets; values are a range or the pair `[-d, d]`
+(the only list in regular use); presets create named parameters. A loop's translation
+and rotation are applied in each iteration; when a loop only translates a single object,
+its translation is folded into the object's (`translate([-30 + i * pitch, 0, 0])`).
+Loop variables must differ from parameter names and from the loops around or inside
+them; separate loops can all use `i`.
 
 **Node.** A new container, *For*, in the object tree. Its properties are a loop variable
 name (`i`, then `j` for a nested loop) and a range: start, end and step, each an

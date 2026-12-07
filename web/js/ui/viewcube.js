@@ -119,7 +119,7 @@ export class ViewCube {
     // Z-up spherical coordinates
     sph.setFromCartesianCoords(off.x, off.z, -off.y);
     sph.theta -= dx * 0.012;
-    sph.phi = Math.min(Math.PI - 0.001, Math.max(0.001, sph.phi + dy * 0.012));
+    sph.phi = Math.min(Math.PI - 0.001, Math.max(0.001, sph.phi - dy * 0.012)); // drag down: see more of the top
     const v = new THREE.Vector3().setFromSpherical(sph);
     vp.camera.position.copy(target).add(new THREE.Vector3(v.x, -v.z, v.y));
     vp.camera.lookAt(target);

@@ -127,8 +127,11 @@ export class Viewport {
         while (stack.length) { const n = stack.pop(); selected.add(n.id); if (n.children) stack.push(...n.children); }
       }
     }
-    for (const [id, info] of evaluated.nodes) {
+    // every instance (loops repeat their children); holders keeps the first one of each
+    // object, the template that gizmos preview
+    for (const info of evaluated.instances) {
       if (!info.mesh || !info.visible) continue;
+      const id = info.node.id;
       const style = STYLE[info.role] || STYLE.solid;
       const sel = selected.has(id);
       const geom = new THREE.BufferGeometry();
@@ -158,7 +161,7 @@ export class Viewport {
       holder.userData.world = info.world;
       holder.userData.mesh = info.mesh;
       holder.userData.id = id;
-      this.holders.set(id, holder);
+      if (!this.holders.has(id)) this.holders.set(id, holder);
       this.models.add(holder);
     }
     this.setGizmoTarget(this.snapState ? null : gizmo);
@@ -184,18 +187,32 @@ export class Viewport {
     return box;
   }
 
-  /** Look from a direction [x, y, z] (each −1, 0 or 1), keeping the distance. */
-  setViewDir(d) {
+  /** Look from a direction [x, y, z] (each −1, 0 or 1), keeping the distance; animated. */
+  setViewDir(d, ms = 380) {
     let v = new THREE.Vector3(...d);
     if (v.lengthSq() === 0) return;
     // straight down or up: a hair off the axis so that Y stays up on the screen
     if (d[0] === 0 && d[1] === 0) v = new THREE.Vector3(0, -0.0001, d[2]);
-    const dist = this.camera.position.distanceTo(this.controls.target);
-    this.controls.target.copy(this.controls.target);
-    this.camera.position.copy(this.controls.target).addScaledVector(v.normalize(), dist);
-    this.camera.lookAt(this.controls.target);
-    this.controls.update();
-    this.render();
+    v.normalize();
+    const target = this.controls.target.clone();
+    const dist = this.camera.position.distanceTo(target);
+    const from = this.camera.position.clone().sub(target).normalize();
+    const turn = new THREE.Quaternion().setFromUnitVectors(from, v);
+    const t0 = performance.now();
+    const id = (this.anim = (this.anim || 0) + 1);
+    const step = (now) => {
+      if (id !== this.anim) return; // a newer view request took over
+      const t = Math.min(1, (now - t0) / ms);
+      const e = t * t * (3 - 2 * t);
+      const q = new THREE.Quaternion().slerp(turn, e);
+      const dir = t < 1 ? from.clone().applyQuaternion(q) : v;
+      this.camera.position.copy(target).addScaledVector(dir, dist);
+      this.camera.lookAt(target);
+      this.controls.update();
+      this.render();
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
 
   setView(name, dist = null) {
@@ -310,12 +327,14 @@ export class Viewport {
         const handle = tc._gizmo.picker.rotate.children.find((c) => c.name === tc.axis);
         const x = handle && this.raycaster.intersectObject(handle, false)[0];
         if (!x) return Infinity;
-        const q = handle.worldToLocal(x.point.clone()); // torus of radius 0.5 in its XY plane
-        // rings cross each other: near a crossing, the ring facing the camera wins
+        // the ring of axis k is a torus of radius 0.5 around that axis of the handle
+        const q = handle.worldToLocal(x.point.clone()).toArray();
         const k = tc.userData.axis;
+        const radial = Math.hypot(q[(k + 1) % 3], q[(k + 2) % 3]) - 0.5;
+        // rings cross each other: near a crossing, the ring facing the camera wins
         const axisDir = new THREE.Vector3(k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0).applyQuaternion(tc.proxy.quaternion);
         const facing = Math.abs(axisDir.dot(this.raycaster.ray.direction));
-        return Math.hypot(Math.hypot(q.x, q.y) - 0.5, q.z) - 0.1 * facing;
+        return Math.hypot(radial, q[k]) - 0.1 * facing;
       };
       hit.sort((a, b) => miss(a) - miss(b));
       suspended = hit.slice(1);
@@ -606,10 +625,14 @@ function toneGizmo(tc) {
     else if (m.opacity === 0.5) m.opacity = 0.3;
   });
   g.materialLib.active.color.setHex(0xe8e48a);
+  // same orientations as TransformControls' own pickers (they are baked into the geometry)
+  const turn = { X: [0, -Math.PI / 2, -Math.PI / 2], Y: [Math.PI / 2, 0, 0], Z: [0, 0, -Math.PI / 2] };
   for (const c of g.picker.rotate.children) {
-    if (['X', 'Y', 'Z'].includes(c.name)) {
+    if (turn[c.name]) {
+      const geo = new THREE.TorusGeometry(0.5, 0.17, 4, 32);
+      geo.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(...turn[c.name])));
       c.geometry.dispose();
-      c.geometry = new THREE.TorusGeometry(0.5, 0.17, 4, 32);
+      c.geometry = geo;
     }
   }
 }

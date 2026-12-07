@@ -7,13 +7,34 @@
 // A translation or rotation that is literally [0, 0, 0] is left out; the order never
 // changes. The generator also returns a source map: line number (1-based) → node id.
 
-import { print, isNum } from './expr.js';
+import { print, isNum, num } from './expr.js';
 import { dependencyOrder } from './params.js';
 
 const IND = '    ';
 const WRAP_AT = 90;
 
 const isZeroVec = (v) => v.every((e) => isNum(e) && e.v === 0);
+const isZero = (e) => isNum(e) && e.v === 0;
+
+/** a + b without "+ 0" (used to fold a loop's translation into its only child). */
+function sum(a, b) {
+  if (isZero(b)) return a;
+  if (isZero(a)) return b;
+  if (isNum(a) && isNum(b)) return num(a.v + b.v);
+  if (isNum(b) && b.v < 0) return { t: 'bin', op: '-', a, b: num(-b.v) };
+  return { t: 'bin', op: '+', a, b };
+}
+
+/** [start : end] (step 1) / [start : step : end], or [-value, value]. */
+function loopRange(n) {
+  if (n.mode === 'pair') {
+    const v = print(n.value);
+    const neg = n.value.t === 'bin' ? `-(${v})` : isNum(n.value) && n.value.v < 0 ? String(-n.value.v) : `-${v}`;
+    return `[${neg}, ${v}]`;
+  }
+  const step = isNum(n.step) && n.step.v === 1 ? '' : ` : ${print(n.step)}`;
+  return `[${print(n.start)}${step} : ${print(n.end)}]`;
+}
 const vec = (v) => `[${v.map(print).join(', ')}]`;
 
 /**
@@ -56,12 +77,36 @@ export function generate(p, { title = 'untitled', version = '' } = {}) {
   return { text: lines.join('\n') + '\n', lineToNode: owner };
 }
 
-function emit(n, indent, out, comment) {
+function emit(n, indent, out, comment, extraT = null) {
   if (comment) out(`${indent}// ${n.name.replace(/\n/g, ' ')}${n.visible ? '' : ' (hidden)'}`, n.id);
   const hidden = n.visible ? '' : '*';
+  const T = extraT ? n.translate.map((e, k) => sum(e, extraT[k])) : n.translate;
+
+  if (n.type === 'for') {
+    // for (...) then the per-iteration translate / rotate, then the template
+    const heads = [`for (${n.variable} = ${loopRange(n)})`];
+    const kids = n.children;
+    // a loop that only translates, around a single object: one translate, summed
+    const fold = kids.length === 1 && isZeroVec(n.rotate) && !isZeroVec(T);
+    if (!fold) {
+      if (!isZeroVec(T)) heads.push(`translate(${vec(T)})`);
+      if (!isZeroVec(n.rotate)) heads.push(`rotate(${vec(n.rotate)})`);
+    }
+    if (!kids.length) { writeHeads(heads, indent, hidden, n.id, out, false); out(`${indent}${IND.repeat(heads.length)};`, n.id); return; }
+    if (kids.length === 1) {
+      const ind = writeHeads(heads, indent, hidden, n.id, out, false);
+      emit(kids[0], ind, out, true, fold ? T : null);
+      return;
+    }
+    const ind = writeHeads(heads, indent, hidden, n.id, out, true);
+    kids.forEach((ch, i) => { if (i) out(''); emit(ch, ind, out, true); });
+    out(`${ind.slice(IND.length)}}`, n.id);
+    return;
+  }
+
   // transform statements, outermost first: translate, then rotate (spec §5.1)
   const heads = [];
-  if (!isZeroVec(n.translate)) heads.push(`translate(${vec(n.translate)})`);
+  if (!isZeroVec(T)) heads.push(`translate(${vec(T)})`);
   if (!isZeroVec(n.rotate)) heads.push(`rotate(${vec(n.rotate)})`);
 
   if (n.children) {

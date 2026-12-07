@@ -17,10 +17,11 @@ import * as G from './geometry.js';
 
 export const FORMAT = 1;
 export const PRIMITIVES = ['cube', 'cylinder', 'sphere'];
-export const CONTAINERS = ['group', 'union', 'difference', 'intersection'];
+export const CONTAINERS = ['group', 'union', 'difference', 'intersection', 'for'];
+export const LOOP_LIMIT = 500; // iterations drawn per loop
 export const TYPE_LABEL = {
   cube: 'Cube', cylinder: 'Cylinder', sphere: 'Sphere', group: 'Group',
-  union: 'Union', difference: 'Difference', intersection: 'Intersection',
+  union: 'Union', difference: 'Difference', intersection: 'Intersection', for: 'For',
 };
 
 const zero3 = () => [num(0), num(0), num(0)];
@@ -40,6 +41,12 @@ export function makeNode(p, type) {
     case 'cube': Object.assign(n, { size: [num(10), num(10), num(10)], center: true }); break;
     case 'cylinder': Object.assign(n, { h: num(10), r: num(5), r1: num(5), r2: num(3), diameter: false, taper: false, center: true, fn: null }); break;
     case 'sphere': Object.assign(n, { r: num(5), diameter: false, fn: null }); break;
+    case 'for':
+      // a loop: `variable` takes the values of the range [start : step : end], or of the
+      // pair [-value, value]; translate/rotate are applied in every iteration (they may
+      // use the variable); the children are the template
+      Object.assign(n, { variable: 'i', mode: 'range', start: num(0), end: num(3), step: num(1), value: num(10), children: [] });
+      break;
     default: n.children = [];
   }
   return n;
@@ -90,12 +97,71 @@ export function slots(n) {
   if (n.type === 'cylinder') ['h', 'r', 'r1', 'r2'].forEach((k) => add(k, n, k));
   if (n.type === 'sphere') add('r', n, 'r');
   if ((n.type === 'cylinder' || n.type === 'sphere') && n.fn) add('fn', n, 'fn');
+  if (n.type === 'for') ['start', 'end', 'step', 'value'].forEach((k) => add(k, n, k));
   return out;
 }
 
 /** Slots that are actually written to the .scad file (inactive cylinder radii excluded). */
 export function activeSlots(n) {
-  return slots(n).filter((s) => n.type !== 'cylinder' || (n.taper ? s.key !== 'r' : s.key !== 'r1' && s.key !== 'r2'));
+  return slots(n).filter((s) => {
+    if (n.type === 'cylinder') return n.taper ? s.key !== 'r' : s.key !== 'r1' && s.key !== 'r2';
+    if (n.type === 'for') return n.mode === 'pair' ? !['start', 'end', 'step'].includes(s.key) : s.key !== 'value';
+    return true;
+  });
+}
+
+// ---------------------------------------------------------------- loop variables
+
+/** Every loop variable name in the project. */
+export function loopVars(p) {
+  return [...walk(p.root)].filter(({ node }) => node.type === 'for').map(({ node }) => node.variable);
+}
+
+/** Names taken by parameters or loop variables. */
+export function takenNames(p) {
+  return new Set([...p.params.map((q) => q.name), ...loopVars(p)]);
+}
+
+/**
+ * A free loop variable name: i, j, k, m, n, … — not a parameter and not the variable
+ * of a loop around or inside `forNode` (when given). Separate loops can all use i.
+ */
+export function loopVarName(p, forNode = null) {
+  const taken = new Set(p.params.map((q) => q.name));
+  if (forNode) for (const v of nestedLoopVars(p, forNode)) taken.add(v);
+  for (const v of ['i', 'j', 'k', 'm', 'n', 'u', 'v', 'w']) if (!taken.has(v)) return v;
+  for (let x = 2; ; x++) if (!taken.has(`i${x}`)) return `i${x}`;
+}
+
+/** Variables of the loops around and inside a loop node (not its own). */
+function nestedLoopVars(p, forNode) {
+  const around = pathTo(p, forNode.id).slice(0, -1).filter((n) => n.type === 'for').map((n) => n.variable);
+  const inside = [...walk(forNode.children || [])].filter(({ node }) => node.type === 'for').map(({ node }) => node.variable);
+  return [...around, ...inside];
+}
+
+/**
+ * Loop variables visible from a value of node `id`: those of the enclosing loops and,
+ * for the translate/rotate of a loop itself, its own variable (they are applied in each
+ * iteration). The range of a loop does not see its own variable.
+ */
+export function scopeOf(p, id, key = 'translate.x') {
+  const path = pathTo(p, id);
+  const vars = path.slice(0, -1).filter((n) => n.type === 'for').map((n) => n.variable);
+  const self = path[path.length - 1];
+  if (self && self.type === 'for' && /^(translate|rotate)\./.test(key)) vars.push(self.variable);
+  return vars;
+}
+
+export function renameLoopVar(p, id, to) {
+  const f = find(p, id);
+  const from = f.node.variable;
+  if (from === to) return;
+  const err = validateName(to, [...p.params, ...nestedLoopVars(p, f.node).map((name) => ({ name }))]);
+  if (err) throw new ExprError(err);
+  f.node.variable = to;
+  for (const s of slots(f.node)) if (/^(translate|rotate)\./.test(s.key)) s.set(rename(s.get(), from, to));
+  for (const ch of f.node.children) for (const { node } of walk([ch])) for (const s of slots(node)) s.set(rename(s.get(), from, to));
 }
 
 // ---------------------------------------------------------------- parameters
@@ -113,7 +179,7 @@ export function usages(p, name) {
 }
 
 export function addParam(p, name, expr, kind = 'user') {
-  const err = validateName(name, p.params);
+  const err = validateName(name, p.params) || (loopVars(p).includes(name) ? `'${name}' is a loop variable` : null);
   if (err) throw new ExprError(err);
   const prm = { name, expr, kind };
   p.params.push(prm);
@@ -122,7 +188,7 @@ export function addParam(p, name, expr, kind = 'user') {
 
 export function renameParam(p, from, to) {
   if (from === to) return;
-  const err = validateName(to, p.params, from);
+  const err = validateName(to, p.params, from) || (loopVars(p).includes(to) ? `'${to}' is a loop variable` : null);
   if (err) throw new ExprError(err);
   for (const q of p.params) {
     q.expr = rename(q.expr, from, to);
@@ -283,6 +349,7 @@ export function wrap(p, ids, type) {
   c.children = chosen;
   for (const n of chosen) list.splice(list.indexOf(n), 1);
   list.splice(at, 0, c);
+  if (type === 'for') c.variable = loopVarName(p, c);
   return c;
 }
 
@@ -293,6 +360,14 @@ export function wrap(p, ids, type) {
 export function unwrap(p, id) {
   const f = find(p, id);
   const c = f.node;
+  if (c.type === 'for') {
+    const uses = [...walk(c.children)].some(({ node }) => slots(node).some((s) => references(s.get()).has(c.variable)));
+    if (uses) throw new Error(`the objects inside use the loop variable ${c.variable}: remove those uses first`);
+    const loopT = [...c.translate, ...c.rotate].some((e) => !(isNum(e) && e.v === 0));
+    if (loopT) throw new Error('the loop has its own translation/rotation: set them to 0 first');
+    f.list.splice(f.index, 1, ...c.children);
+    return { warn: false };
+  }
   let warn = false;
   const hasT = !c.translate.every((e) => isNum(e) && e.v === 0) || !c.rotate.every((e) => isNum(e) && e.v === 0);
   if (hasT) {
@@ -367,41 +442,89 @@ export function moveIn(p, id) {
 
 // ---------------------------------------------------------------- evaluation
 
-/** Number evaluator for this project (throws ExprError). */
-export function evaluator(p, evaluated = evaluateParams(p.params)) {
+/** Number evaluator for this project (throws ExprError); `scope` = loop values. */
+export function evaluator(p, evaluated = evaluateParams(p.params), scope = null) {
   const look = lookupIn(evaluated);
+  const lookup = scope ? (name) => (name in scope ? scope[name] : look(name)) : look;
   return (e) => {
-    const v = evaluate(e, look);
+    const v = evaluate(e, lookup);
     if (!Number.isFinite(v)) throw new ExprError('not a finite number');
     return v;
   };
 }
 
+/** The values a loop takes. Throws ExprError for a bad range. */
+export function loopValues(n, ev) {
+  if (n.mode === 'pair') { const v = ev(n.value); return [-v, v]; }
+  const a = ev(n.start), b = ev(n.end), st = ev(n.step);
+  if (!(st > 0)) throw new ExprError('the step must be greater than 0');
+  const out = [];
+  // OpenSCAD: [start : step : end] includes end when it is reached exactly
+  for (let x = a, k = 0; x <= b + 1e-9 * Math.max(1, Math.abs(b)); x = a + ++k * st) {
+    out.push(x);
+    if (out.length > 100000) break;
+  }
+  return out;
+}
+
 /**
- * Evaluate the whole scene: for every node its world matrix, local mesh (primitives),
- * role ('solid' | 'subtract' | 'intersect'), effective visibility and errors.
+ * Evaluate the whole scene. Every drawn instance (loops repeat their children) is in
+ * `instances`; `nodes` maps each node id to its first instance, the template that the
+ * properties, gizmos and alignment work with. Each instance has its world matrix,
+ * local mesh (primitives), role ('solid' | 'subtract' | 'intersect'), visibility and
+ * the loop values in effect (`scope`).
  */
 export function evaluateScene(p) {
   const evaluated = evaluateParams(p.params);
-  const ev = evaluator(p, evaluated);
-  const errors = [];
-  const out = new Map();
-  let globalFn = 0;
-  if (p.fn) { try { globalFn = ev(p.fn); } catch (e) { errors.push({ id: null, key: '$fn', msg: e.message }); } }
-
-  const val = (node, key, e, fallback = 0) => {
-    try { return ev(e); } catch (err) { errors.push({ id: node.id, key, msg: err.message }); return fallback; }
+  const errors = [], seen = new Set();
+  const out = new Map(), instances = [];
+  const report = (id, key, msg) => {
+    const k = `${id}|${key}|${msg}`;
+    if (!seen.has(k)) { seen.add(k); errors.push({ id, key, msg }); }
   };
+  let globalFn = 0;
+  if (p.fn) { try { globalFn = evaluator(p, evaluated)(p.fn); } catch (e) { report(null, '$fn', e.message); } }
 
-  const rec = (list, parentM, role, shown) => {
-    list.forEach((n, i) => {
+  const rec = (list, parentM, role, shown, scope) => {
+    const ev = evaluator(p, evaluated, scope);
+    const val = (node, key, e, fallback = 0) => {
+      try { return ev(e); } catch (err) { report(node.id, key, err.message); return fallback; }
+    };
+    list.forEach((n) => {
+      const visible = shown && n.visible;
+      if (n.type === 'for') {
+        let values = [];
+        try { values = loopValues(n, ev); } catch (err) { report(n.id, n.mode === 'pair' ? 'value' : 'range', err.message); }
+        if (values.length > LOOP_LIMIT) {
+          report(n.id, 'range', `${values.length} iterations: only the first ${LOOP_LIMIT} are drawn`);
+          values = values.slice(0, LOOP_LIMIT);
+        }
+        if (!values.length) {
+          // still give the loop a place, for the gizmo and the properties
+          const info = { node: n, t: [0, 0, 0], r: [0, 0, 0], local: G.identity(), world: parentM, parent: parentM, role, visible, mesh: null, scope };
+          if (!out.has(n.id)) out.set(n.id, info);
+          return;
+        }
+        values.forEach((v) => {
+          const inner = { ...scope, [n.variable]: v };
+          const evi = evaluator(p, evaluated, inner);
+          const vi = (key, e) => { try { return evi(e); } catch (err) { report(n.id, key, err.message); return 0; } };
+          const t = n.translate.map((e, k) => vi(`translate.${'xyz'[k]}`, e));
+          const r = n.rotate.map((e, k) => vi(`rotate.${'xyz'[k]}`, e));
+          const local = G.nodeMatrix(t, r);
+          const world = G.multiply(parentM, local);
+          const info = { node: n, t, r, local, world, parent: parentM, role, visible, mesh: null, scope: inner };
+          if (!out.has(n.id)) out.set(n.id, info);
+          instances.push(info);
+          rec(n.children, world, role, visible, inner);
+        });
+        return;
+      }
       const t = n.translate.map((e, k) => val(n, `translate.${'xyz'[k]}`, e));
       const r = n.rotate.map((e, k) => val(n, `rotate.${'xyz'[k]}`, e));
       const local = G.nodeMatrix(t, r);
       const world = G.multiply(parentM, local);
-      let myRole = role;
-      const visible = shown && n.visible;
-      const info = { node: n, t, r, local, world, parent: parentM, role: myRole, visible, mesh: null };
+      const info = { node: n, t, r, local, world, parent: parentM, role, visible, mesh: null, scope };
       if (n.type === 'cube') {
         info.mesh = G.cubeMesh(n.size.map((e, k) => val(n, `size.${'xyz'[k]}`, e, 1)), n.center);
       } else if (n.type === 'cylinder') {
@@ -414,19 +537,20 @@ export function evaluateScene(p) {
         const fn = n.fn ? val(n, 'fn', n.fn) : globalFn;
         info.mesh = G.sphereMesh(Math.max(val(n, 'r', n.r, 1) * (n.diameter ? 0.5 : 1), 0), fn);
       }
-      out.set(n.id, info);
+      if (!out.has(n.id)) out.set(n.id, info);
+      instances.push(info);
       if (n.children) {
         n.children.forEach((ch, ci) => {
           let childRole = role;
           if (n.type === 'difference' && ci > 0) childRole = 'subtract';
           else if (n.type === 'intersection') childRole = role === 'subtract' ? 'subtract' : 'intersect';
-          rec([ch], world, childRole, visible);
+          rec([ch], world, childRole, visible, scope);
         });
       }
     });
   };
-  rec(p.root, G.identity(), 'solid', true);
-  return { nodes: out, errors, evaluated };
+  rec(p.root, G.identity(), 'solid', true, null);
+  return { nodes: out, instances, errors, evaluated };
 }
 
 /**
@@ -440,6 +564,13 @@ export function worldBounds(scene, node) {
   const kids = (node.children || []).map((c) => worldBounds(scene, c)).filter(Boolean);
   if (!kids.length) return null;
   if (node.type === 'difference') return worldBounds(scene, node.children[0]);
+  if (node.type === 'for') {
+    // every iteration of every primitive inside
+    const ids = new Set([...walk(node.children)].map(({ node: x }) => x.id));
+    const box = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
+    for (const inf of scene.instances) if (inf.mesh && ids.has(inf.node.id)) G.meshBounds(inf.mesh, inf.world, box);
+    return G.emptyBounds(box) ? null : box;
+  }
   const box = { min: [...kids[0].min], max: [...kids[0].max] };
   for (const b of kids.slice(1)) {
     for (let k = 0; k < 3; k++) {

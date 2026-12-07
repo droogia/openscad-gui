@@ -11,8 +11,7 @@ The browser version can build, save and open projects. Launching OpenSCAD, rende
 checking and exporting need the desktop application (below), because a web page cannot
 start programs.
 
-Status: **v000.5 — milestone M4** (see [IMPLEMENTATION.md](IMPLEMENTATION.md)). Loops
-(`for`) are being designed.
+Status: **v000.6 — M4 plus loops** (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
 
 ## What the generated code looks like
 
@@ -69,6 +68,24 @@ everything inside them. A dialog asks where the copy goes: *move the copy by* X,
 selected, ready to be moved further. Copies use the same parameters as the original.
 
 **New objects** are centered on their origin (cube and cylinder `center = true`, like a sphere); untick *Centered* to place them by their corner / base instead.
+
+**Loops and patterns.** **∀ Loop** wraps the selected objects in a `for` loop; its
+properties are the loop variable (`i`; nested loops get `j`, …) and its values: a range
+`[from : step : to]` or a mirrored pair `[-d, d]`. The loop's translation and rotation are
+applied in every iteration and may use the variable (X = `i * 20`); the objects inside
+can use it too. **⁙ Pattern…** builds the common cases and creates named parameters for
+them (prefix of your choice): *linear* (count, pitch, axis), *grid* (two nested loops),
+*circular* (count around an axis through the group's origin; place the object away from
+the centre first) and *mirrored pair* (±d along an axis). Every iteration is drawn;
+clicking any copy selects the template. Inside a Difference a loop subtracts all its
+copies:
+
+```scad
+for (i = [0 : hole_count - 1])
+    // Hole
+    translate([-30 + i * hole_pitch, 0, 0])
+        cylinder(h = 10, r = 2, center = true);
+```
 
 **Offsets.** Moving with the arrow buttons a value that is an expression (for example
 `base_width + 2`) keeps the expression and adds a named offset parameter:

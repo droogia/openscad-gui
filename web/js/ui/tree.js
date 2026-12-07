@@ -2,7 +2,7 @@
 
 import { h } from './dom.js';
 
-const ICON = { cube: '▣', cylinder: '⌭', sphere: '◯', group: '⊞', union: '∪', difference: '∖', intersection: '∩' };
+const ICON = { cube: '▣', cylinder: '⌭', sphere: '◯', group: '⊞', union: '∪', difference: '∖', intersection: '∩', for: '∀' };
 const collapsed = new Set();
 let dragIds = null;
 
@@ -30,7 +30,8 @@ export function renderTree(el, app) {
   const build = (list, parent) => h('ul', {}, list.map((n, i) => {
     const sel = selection.includes(n.id);
     let tag = null;
-    if (parent && parent.type === 'difference') tag = i === 0 ? h('span', { class: 'tag base', text: 'base' }) : h('span', { class: 'tag sub', text: '−' });
+    if (n.type === 'for') tag = h('span', { class: 'tag loop', text: n.variable, title: `Loop variable ${n.variable}` });
+    else if (parent && parent.type === 'difference') tag = i === 0 ? h('span', { class: 'tag base', text: 'base' }) : h('span', { class: 'tag sub', text: '−' });
     const name = h('span', { class: 'name', text: n.name, title: `${n.name} (${n.type})` });
     const row = h('div', {
       class: `row${sel ? ' sel' : ''}${app.primary === n.id ? ' primary' : ''}${n.visible ? '' : ' hidden'}${errIds.has(n.id) ? ' err' : ''}`,

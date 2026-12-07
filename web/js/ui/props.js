@@ -35,8 +35,10 @@ export function renderProps(el, app) {
   const name = h('input', { type: 'text', value: n.name });
   name.addEventListener('change', () => { const v = name.value.trim(); if (v && v !== n.name) app.commit('Rename', () => { n.name = v; }); });
   box.append(row('Name', name));
-  if (n.children) {
-    const sel = h('select', {}, M.CONTAINERS.map((t) => h('option', { value: t, selected: t === n.type ? 'selected' : null }, M.TYPE_LABEL[t])));
+  if (n.type === 'for') {
+    box.append(row('Type', h('span', { text: 'For loop' })));
+  } else if (n.children) {
+    const sel = h('select', {}, M.CONTAINERS.filter((t) => t !== 'for').map((t) => h('option', { value: t, selected: t === n.type ? 'selected' : null }, M.TYPE_LABEL[t])));
     sel.addEventListener('change', () => app.commit('Change operation', () => { n.type = sel.value; }));
     box.append(row('Type', sel));
     if (n.type === 'difference') box.append(h('div', { class: 'note', text: 'The first child is the base; the others are subtracted from it. Use ▲ ▼ in the tree header to change the order.' }));
@@ -77,10 +79,13 @@ export function renderProps(el, app) {
     box.append(fnRow(app, n));
   }
 
+  if (n.type === 'for') loopSection(box, app, n);
+
   // ---- placement
-  box.append(h('h4', {}, 'Translation ', h('small', { text: f.parent ? `— in the space of “${f.parent.name}”` : '— world coordinates' })));
+  const space = f.parent ? `in the space of “${f.parent.name}”` : 'world coordinates';
+  box.append(h('h4', {}, 'Translation ', h('small', { text: n.type === 'for' ? `— in every iteration, may use ${n.variable}` : `— ${space}` })));
   ['X', 'Y', 'Z'].forEach((a, i) => box.append(exprRow(app, n, a, `translate.${a.toLowerCase()}`, () => n.translate[i], (e) => { n.translate[i] = e; }, { arrows: 'move', axis: a.toLowerCase() })));
-  box.append(h('h4', {}, 'Rotation ', h('small', { text: '— degrees, about its own origin (X, then Y, then Z)' })));
+  box.append(h('h4', {}, 'Rotation ', h('small', { text: n.type === 'for' ? `— in every iteration, may use ${n.variable}` : '— degrees, about its own origin (X, then Y, then Z)' })));
   ['X', 'Y', 'Z'].forEach((a, i) => box.append(exprRow(app, n, a, `rotate.${a.toLowerCase()}`, () => n.rotate[i], (e) => { n.rotate[i] = e; }, { arrows: 'rotate', axis: a.toLowerCase() })));
 
   alignSection(box, app);
@@ -152,7 +157,7 @@ function exprRow(app, n, label, key, get, set, opts = {}) {
   const val = h('span', { class: 'val' });
   let curValue = null;
   if (cur) {
-    try { curValue = app.ev(cur); val.textContent = `= ${fmt(curValue)}`; } catch (e) { val.textContent = 'error'; val.title = e.message; val.classList.add('bad'); input.classList.add('bad'); }
+    try { curValue = app.evFor(n)(cur); val.textContent = `= ${fmt(curValue)}`; } catch (e) { val.textContent = 'error'; val.title = e.message; val.classList.add('bad'); input.classList.add('bad'); }
   }
   const commit = () => {
     const text = input.value.trim();
@@ -162,7 +167,7 @@ function exprRow(app, n, label, key, get, set, opts = {}) {
       input.value = cur ? print(cur) : '';
       return;
     }
-    app.setExpression(`${n.name} · ${label}`, text, curValue, set);
+    app.setExpression(`${n.name} · ${label}`, text, curValue, set, M.scopeOf(app.project, n.id, key));
   };
   input.addEventListener('change', commit);
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); if (e.key === 'Escape') { input.value = cur ? print(cur) : ''; input.blur(); } });
@@ -210,4 +215,35 @@ function alignSection(box, app) {
     }
   });
   box.append(grid);
+}
+
+/** The loop itself: variable, values (spec: generic loop, ranges and ±pairs). */
+function loopSection(box, app, n) {
+  box.append(h('h4', {}, 'Loop ', h('small', { text: '— the objects inside are repeated' })));
+  const v = h('input', { type: 'text', value: n.variable });
+  v.addEventListener('change', () => {
+    const to = v.value.trim();
+    if (to && to !== n.variable) app.commit('Rename loop variable', (p) => M.renameLoopVar(p, n.id, to));
+  });
+  box.append(row('Variable', v));
+  const mode = h('select', {},
+    h('option', { value: 'range', selected: n.mode === 'range' ? 'selected' : null }, 'Range  [from : step : to]'),
+    h('option', { value: 'pair', selected: n.mode === 'pair' ? 'selected' : null }, 'Pair  [−d, +d]'));
+  mode.addEventListener('change', () => app.commit('Loop values', () => { n.mode = mode.value; }));
+  box.append(row('Values', mode));
+  if (n.mode === 'pair') {
+    box.append(exprRow(app, n, '± d', 'value', () => n.value, (e) => { n.value = e; }));
+  } else {
+    box.append(exprRow(app, n, 'From', 'start', () => n.start, (e) => { n.start = e; }));
+    box.append(exprRow(app, n, 'To', 'end', () => n.end, (e) => { n.end = e; }));
+    box.append(exprRow(app, n, 'Step', 'step', () => n.step, (e) => { n.step = e; }));
+  }
+  let text;
+  try {
+    const vals = M.loopValues(n, app.evFor(n, true));
+    text = `${vals.length} iteration${vals.length === 1 ? '' : 's'}: ${n.variable} = ${vals.slice(0, 8).map(fmt).join(', ')}${vals.length > 8 ? ', …' : ''}`;
+  } catch (e) {
+    text = `error: ${e.message}`;
+  }
+  box.append(h('div', { class: 'readout', text }));
 }

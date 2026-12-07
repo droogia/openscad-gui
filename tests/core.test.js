@@ -399,3 +399,97 @@ test('face snapping: rest one cube on another, flush, centred, and refuse tilted
   const tilted = bottomOfA(top, G.nodeMatrix([0, 0, 40], [10, 0, 0])) || G.planarFace(top, 0, G.nodeMatrix([0, 0, 40], [10, 0, 0]));
   assert.throws(() => G.faceSnapDelta(tilted, B), /not parallel/);
 });
+
+test('loops: generated code, folding, pair lists, instances and scope', () => {
+  const p = M.newProject();
+  p.fn = null;
+  M.addParam(p, 'hole_count', num(4));
+  M.addParam(p, 'hole_pitch', num(12));
+  const h = M.insert(p, M.makeNode(p, 'cylinder'));
+  h.name = 'Hole';
+  h.translate = [num(5), num(0), num(-1)];
+  const loop = M.wrap(p, [h.id], 'for');
+  loop.name = 'Holes';
+  assert.equal(loop.variable, 'i');
+  loop.end = parse('hole_count - 1');
+  loop.translate[0] = parse('i * hole_pitch');
+  let { text } = generate(p);
+  assert.ok(text.includes([
+    '// Holes',
+    'for (i = [0 : hole_count - 1])',
+    '    // Hole',
+    '    translate([5 + i * hole_pitch, 0, -1])',
+    '        cylinder(h = 10, r = 5, center = true);',
+  ].join('\n')), text);
+  let scene = M.evaluateScene(p);
+  const xs = scene.instances.filter((x) => x.node.id === h.id).map((x) => x.world[12]);
+  assert.deepEqual(xs, [5, 17, 29, 41]);
+  assert.equal(scene.errors.length, 0);
+  assert.deepEqual(M.scopeOf(p, h.id), ['i']);
+  assert.deepEqual(M.scopeOf(p, loop.id, 'end'), []);
+  assert.deepEqual(M.scopeOf(p, loop.id, 'translate.x'), ['i']);
+  const b = M.worldBounds(scene, loop);
+  assert.deepEqual([b.min[0], b.max[0]], [0, 46]);
+
+  // ±offset pair, rotation in the loop: no folding
+  loop.mode = 'pair';
+  loop.value = parse('hole_pitch');
+  loop.translate[0] = num(0);
+  loop.rotate[2] = parse('i * 2');
+  ({ text } = generate(p));
+  assert.ok(text.includes('for (i = [-hole_pitch, hole_pitch])\n    rotate([0, 0, i * 2])\n        // Hole'), text);
+  scene = M.evaluateScene(p);
+  assert.equal(scene.instances.filter((x) => x.node.id === h.id).length, 2);
+
+  // names: a parameter cannot take a loop variable's name, renaming follows the uses
+  assert.throws(() => M.addParam(p, 'i', num(1)));
+  M.renameLoopVar(p, loop.id, 'k');
+  assert.equal(print(loop.rotate[2]), 'k * 2');
+  // separate loops may share a name, nested loops may not
+  const other = M.wrap(p, [M.insert(p, M.makeNode(p, 'cube')).id], 'for');
+  assert.equal(other.variable, 'i');
+  const outerLoop = M.wrap(p, [other.id], 'for');
+  assert.equal(outerLoop.variable, 'j');
+  assert.throws(() => M.renameLoopVar(p, outerLoop.id, 'i'));
+  assert.throws(() => M.unwrap(p, loop.id), /translation\/rotation|loop variable/);
+  // a bad range is reported, not thrown
+  loop.mode = 'range';
+  loop.step = num(0);
+  assert.ok(M.evaluateScene(p).errors.some((e) => /step/.test(e.msg)));
+});
+
+test('loops: OpenSCAD renders the same pattern', { skip: !hasOpenscad() && 'OpenSCAD not found' }, () => {
+  const p = M.newProject();
+  p.fn = null;
+  const c = M.insert(p, M.makeNode(p, 'cube'));
+  c.size = [num(2), num(2), num(2)];
+  c.translate = [num(1), num(0), num(0)];
+  const inner = M.wrap(p, [c.id], 'for');
+  inner.end = num(2);
+  inner.translate[0] = parse('i * 5');
+  const outer = M.wrap(p, [inner.id], 'for');
+  outer.mode = 'pair';
+  outer.value = num(10);
+  outer.rotate[2] = parse(`${outer.variable} * 3`);
+  const box = stlBox(generate(p).text);
+  const mine = M.worldBounds(M.evaluateScene(p), outer);
+  for (let k = 0; k < 3; k++) {
+    assert.ok(Math.abs(box.min[k] - mine.min[k]) < 1e-3 && Math.abs(box.max[k] - mine.max[k]) < 1e-3, `${box.min},${box.max} vs ${mine.min},${mine.max}`);
+  }
+});
+
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+function hasOpenscad() { try { execFileSync(process.env.OPENSCAD || 'openscad', ['--version'], { stdio: 'pipe' }); return true; } catch { return false; } }
+function stlBox(scad) {
+  const dir = mkdtempSync(join(tmpdir(), 'oscadgui-'));
+  writeFileSync(join(dir, 'a.scad'), scad);
+  execFileSync(process.env.OPENSCAD || 'openscad', ['-o', join(dir, 'a.stl'), '--export-format', 'asciistl', join(dir, 'a.scad')], { stdio: 'pipe' });
+  const box = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
+  for (const m of readFileSync(join(dir, 'a.stl'), 'utf8').matchAll(/vertex\s+(\S+)\s+(\S+)\s+(\S+)/g)) {
+    for (let k = 0; k < 3; k++) { box.min[k] = Math.min(box.min[k], +m[k + 1]); box.max[k] = Math.max(box.max[k], +m[k + 1]); }
+  }
+  return box;
+}
