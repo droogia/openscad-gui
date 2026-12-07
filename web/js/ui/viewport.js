@@ -84,6 +84,9 @@ export class Viewport {
     this.setupFaceSnap();
     this.viewcube = new ViewCube(el, this);
 
+    // double-click: go one level into the selected group
+    dom.addEventListener('dblclick', (e) => { if (!this.snapState && !this.overGizmo()) this.pick(e, true); });
+
     new ResizeObserver(() => this.resize()).observe(el);
     this.resize();
     this.setView('iso', 260);
@@ -168,7 +171,7 @@ export class Viewport {
     this.render();
   }
 
-  pick(e) {
+  pick(e, drill = false) {
     const r = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
@@ -177,7 +180,7 @@ export class Viewport {
     const hits = this.raycaster.intersectObjects(meshes, false);
     // prefer solid objects over translucent ghosts in front of them
     const hit = hits.find((h) => !h.object.material.transparent) || hits[0];
-    this.onPick(hit ? hit.object.userData.id : null, e.ctrlKey || e.shiftKey || e.metaKey);
+    this.onPick(hit ? hit.object.userData.id : null, e.ctrlKey || e.shiftKey || e.metaKey, drill);
   }
 
   bounds() {

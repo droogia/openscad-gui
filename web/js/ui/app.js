@@ -15,7 +15,7 @@ import { renderProps } from './props.js';
 import { renderParams } from './params-panel.js';
 import { renderSource } from './source-panel.js';
 
-export const APP_VERSION = 'v000.6';
+export const APP_VERSION = 'v000.7';
 
 const DEFAULT_PREFS = {
   openscadPath: '',
@@ -86,6 +86,24 @@ app.evFor = function evFor(n, outer = false) {
   if (scope && outer && n.type === 'for') { scope = { ...scope }; delete scope[n.variable]; }
   return M.evaluator(app.project, app.scene.evaluated, scope);
 };
+
+/**
+ * What a click in the viewport selects (groups are picked as a whole): the top-level
+ * object that contains the hit one; or, once you are inside a group (something in it
+ * is selected), the object at that level. A double-click goes one level further in.
+ */
+function pickTarget(hitId, drill) {
+  const path = M.pathTo(app.project, hitId);
+  if (!path.length) return hitId;
+  const at = app.primary != null ? path.findIndex((n) => n.id === app.primary) : -1;
+  if (drill) return at >= 0 && at < path.length - 1 ? path[at + 1].id : path[0].id;
+  const cur = app.primary != null ? M.find(app.project, app.primary) : null;
+  if (cur && cur.parent) {
+    const i = path.findIndex((n) => n.id === cur.parent.id);
+    if (i >= 0) return path[i + 1].id;
+  }
+  return path[0].id;
+}
 
 /** What the gizmo acts on: the single selected, visible object. */
 function gizmoTarget() {
@@ -1165,9 +1183,9 @@ function bindUi() {
 async function start() {
   $('app-version').textContent = APP_VERSION;
   app.viewport = new Viewport($('viewport'), {
-    onPick: (id, additive) => {
+    onPick: (id, additive, drill) => {
       if (id == null) { if (!additive) app.select([]); return; }
-      app.select([id], { toggle: additive });
+      app.select([pickTarget(id, drill)], { toggle: additive });
     },
     onGizmoEnd: (id, deltas) => app.applyChanges(deltas[0].key.startsWith('rotate') ? 'Rotate' : 'Move', [{ id, deltas }]),
     onFaceSnap: (a, b) => finishFaceSnap(a, b),
