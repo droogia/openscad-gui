@@ -12,7 +12,7 @@ The browser version can build, save and open projects. Launching OpenSCAD, rende
 checking and exporting need the desktop application (below), because a web page cannot
 start programs.
 
-Status: **v001.9** — all planned milestones, plus menus, section view, libraries (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
+Status: **v001.10** — all planned milestones, plus menus, section view, libraries (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
 
 ## What the generated code looks like
 
@@ -73,6 +73,20 @@ them as `union()`), in the viewport and in OpenSCAD alike: to subtract several o
 put them directly in the difference. A difference with a single object is reported in
 Messages, and grouping all the objects of a difference offers to group the difference
 itself instead.
+
+**Origin of a group.** Tools → **Origin to the centre** moves the origin of a group
+(or union, difference, …) to the middle of its objects, and **Origin at a point…** to a
+point you click (corners snap). Nothing moves on the screen: the objects inside get the
+opposite offset. The origin is the point a group turns around (rotation rings, Rotate
+values), so after this it turns in place.
+
+**Clearance.** Tools → **Add clearance (fit)** enlarges the selected cubes, cylinders,
+spheres or library shapes (usually the holes) by the project parameter `fit`, created
+the first time with 0.2 mm: radius `r + fit`, sizes `size + 2 * fit`. Tune `fit` once
+for your printer and every hole follows.
+
+**Keyboard.** The arrow keys move the selection by the translation step along X (←
+→) and Y (↑ ↓), Page Up / Page Down along Z; Shift: ×10.
 
 **Locked groups.** A Group is **Locked** when it is made (tick box in its properties,
 🔒 in the tree; click it to unlock): its parts move and turn only together. The
@@ -222,9 +236,16 @@ along: in OpenSCAD enable **Design → Automatic Reload and Preview**.
 **Open in OpenSCAD** starts OpenSCAD on the project. **Export…** writes STL, 3MF, OFF or
 AMF through OpenSCAD.
 
+**Recent files** (desktop): File → Open recent; the last project opens again at
+start-up (it can be turned off in the same submenu).
+
+**Text font**: *Choose…* next to the font name lists the fonts installed on the computer,
+each shown in its own face, with their styles and a preview of the text (in the
+browser, where fonts cannot be listed, a list of common fonts).
+
 **Shortcuts.** Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+Z undo,
 Ctrl+Y redo, Ctrl+D duplicate, Ctrl+Shift+D linked copy, Ctrl+G group, Del delete, Esc deselect (or cancel face
-snap), F fit, F5 render, F6 open in OpenSCAD, B drop to bed, T move gizmo, R rotate gizmo (press again to hide it), S face snap, A axis snap, M measure.
+snap), F fit, F5 render, F6 open in OpenSCAD, B drop to bed, T move gizmo, R rotate gizmo (press again to hide it), S face snap, A axis snap, M measure, arrows / Page Up / Page Down move the selection.
 
 **Preferences** (Edit → Preferences): OpenSCAD location (found automatically in the usual places),
 translation and rotation steps (arrow buttons and gizmo snap), grid spacing (drawn grid
@@ -240,7 +261,7 @@ Any OpenSCAD from 2021.01 on works; the 2026 development snapshots are recommend
 
 Download `openscad-gui.exe` from the
 [Releases](https://github.com/droogia/openscad-gui/releases) page: every new version
-(`v001.9`, …) is built and published there automatically. It is a single portable
+(`v001.10`, …) is built and published there automatically. It is a single portable
 program, no installation: put it in the OpenSCAD folder, next to `openscad.exe`. It
 then finds OpenSCAD by itself and keeps its preferences next to it, in
 `openscad-gui-preferences.json` (if that folder cannot be written, they go to the

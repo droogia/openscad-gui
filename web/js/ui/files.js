@@ -56,6 +56,11 @@ export async function open() {
 export async function openDesktop() {
   const path = await B.openDialog([{ name: 'OpenSCAD GUI project or OpenSCAD file', extensions: ['json', 'scad'] }], 'Open');
   if (!path) return;
+  await openPath(path);
+}
+
+/** Open a project (or a plain .scad) by its path (desktop). */
+export async function openPath(path) {
   const dir = dirName(path), base = baseName(path);
   const jsonPath = /\.json$/i.test(path) ? path : `${dir}${base}.scadgui.json`;
   let scadPath = /\.scad$/i.test(path) ? path : `${dir}${base}.scad`;
@@ -71,6 +76,42 @@ export async function openDesktop() {
   if (d.scad) scadPath = `${dir}${d.scad}`;
   const scadText = (await B.exists(scadPath)) ? await B.readText(scadPath) : null;
   await finishOpen(d, scadText, { name: base, scadPath, jsonPath });
+  rememberRecent(scadPath);
+}
+
+// ---- recent files (desktop)
+
+export function rememberRecent(path) {
+  if (!B.isDesktop || !path) return;
+  const list = [path, ...(app.prefs.recent || []).filter((x) => x !== path)].slice(0, 10);
+  app.prefs.recent = list;
+  B.savePrefs(app.prefs).catch(() => {});
+}
+
+export async function openRecent(path) {
+  if (!(await confirmDiscard())) return;
+  try {
+    if (!(await B.exists(path))) {
+      app.message('warning', `${path} no longer exists: removed from the recent files.`);
+      app.prefs.recent = (app.prefs.recent || []).filter((x) => x !== path);
+      B.savePrefs(app.prefs).catch(() => {});
+      return;
+    }
+    await openPath(path);
+  } catch (e) {
+    app.message('error', `Open: ${e.message || e}`);
+  }
+}
+
+/** At start-up: the last project, if wanted and still there. */
+export async function reopenLast() {
+  const last = (app.prefs.recent || [])[0];
+  if (!B.isDesktop || !app.prefs.reopenLast || !last) return;
+  try {
+    if (await B.exists(last)) await openPath(last);
+  } catch (e) {
+    app.message('warning', `Could not reopen ${last}: ${e.message || e}`);
+  }
 }
 
 export async function openBrowser() {
@@ -124,6 +165,7 @@ export async function save(as) {
       app.refresh();
     }
     await writeFiles();
+    rememberRecent(app.file.scadPath);
     app.message('ok', `Saved ${app.file.scadPath}${app.manual?.noModel ? '' : ' and .scadgui.json'}.`);
     return true;
   } catch (e) {

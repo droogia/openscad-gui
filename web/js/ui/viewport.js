@@ -736,10 +736,23 @@ export class Viewport {
     this.render();
   }
 
+  /** Pick one point (corners snap), then call `done(point)`. */
+  startPointPick(prompt, done) {
+    this.startMeasure();
+    this.measureState.pick = done;
+    this.showReadout(prompt);
+  }
+
   measureClick() {
     const st = this.measureState;
     const q = this.measurePoint();
     if (!q) return;
+    if (st.pick) {
+      const done = st.pick;
+      this.stopMeasure();
+      done(q.point);
+      return;
+    }
     if (!st.a) {
       this.clearMeasure();
       st.a = q;

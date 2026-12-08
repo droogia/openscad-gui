@@ -164,7 +164,12 @@ export function renderProps(el, app) {
     box.append(exprRow(app, n, 'Height', 'h', () => n.h, (e) => { n.h = e; }, { arrows: 'size', title: 'Extrusion height' }));
     const font = h('input', { type: 'text', value: n.font, list: 'font-names', title: 'Font name as OpenSCAD knows it; add :style=Bold for bold' });
     font.addEventListener('change', () => { if (font.value !== n.font) app.commit('Font', () => { n.font = font.value.trim(); }); });
-    box.append(row('Font', font));
+    const choose = h('button', { title: 'Choose among the fonts of this computer, with a preview', onclick: async () => {
+      const { pickFont } = await import('./fonts.js');
+      const f = await pickFont(n.font, n.text);
+      if (f && f !== n.font) app.commit('Font', () => { n.font = f; });
+    } }, 'Choose…');
+    box.append(row('Font', h('div', { class: 'font-field' }, font, choose)));
     const sel = (value, opts, set) => {
       const x = h('select', {}, opts.map((o) => h('option', { value: o, selected: o === value ? 'selected' : null }, o)));
       x.addEventListener('change', () => app.commit('Text alignment', () => set(x.value)));

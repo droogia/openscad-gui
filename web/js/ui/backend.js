@@ -102,3 +102,5 @@ export function onCloseRequested(handler) {
 }
 
 export const prefsLocation = () => invoke('prefs_location');
+
+export const listFonts = () => invoke('list_fonts');

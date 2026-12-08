@@ -199,7 +199,7 @@ export function cmdState() {
     moveUp: !locked && !!f, moveDown: !locked && !!f, moveOut: !locked && !!(f && f.parent),
     moveIn: !locked && !!(f && f.index > 0 && f.list[f.index - 1].children),
     launch: scad, render: scad, check: scad, export: scad,
-    faceSnap: !locked && sel === 1, axisSnap: !locked && sel === 1, dropToBed: !locked && sel > 0, saveLibShape: !locked && sel === 1, measure: true,
+    faceSnap: !locked && sel === 1, axisSnap: !locked && sel === 1, dropToBed: !locked && sel > 0, saveLibShape: !locked && sel === 1, originCentre: !locked && sel === 1, originPoint: !locked && sel === 1, makeFit: !locked && sel > 0, openRecent: true, toggleReopen: true, measure: true,
   };
 }
 
@@ -212,7 +212,7 @@ app.enabled = (cmd) => cmdState()[cmd] !== false;
  */
 export function syncToolButtons() {
   const vp = app.viewport;
-  const tool = vp ? (vp.measureState ? 'measure' : vp.snapState ? vp.snapState.mode : null) : null;
+  const tool = vp ? (vp.measureState ? (vp.measureState.pick ? 'point' : 'measure') : vp.snapState ? vp.snapState.mode : null) : null;
   const gz = tool ? 'off' : app.prefs.gizmo;
   $('gz-move').classList.toggle('on', gz === 'move');
   $('gz-rotate').classList.toggle('on', gz === 'rotate');

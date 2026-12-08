@@ -14,7 +14,7 @@ import { renderSource } from './source-panel.js';
 import { renderDeps } from './depview.js';
 import { MenuBar } from './menu.js';
 import { bindUi, menus } from './commands.js';
-import { confirmDiscard, scheduleAutoWrite } from './files.js';
+import { confirmDiscard, reopenLast, scheduleAutoWrite } from './files.js';
 import { moveAll } from './objects.js';
 import { gizmoTarget, importMesh, loadImports } from './imports.js';
 import { applyPrefs, bindGutters, renderMessages, updateButtons, updateTitle } from './layout.js';
@@ -222,6 +222,7 @@ export async function start() {
   loadManifold();
   await detectOpenscad();
   await app.scanLibraries(false);
+  await reopenLast();
   if (!B.isDesktop) app.message('info', 'Browser mode: you can build and save projects; launching OpenSCAD, rendering, checking and exporting need the desktop application.');
   else if (!app.openscad.exe) app.message('warning', 'OpenSCAD was not found. Set its location in Preferences (⚙).');
 }

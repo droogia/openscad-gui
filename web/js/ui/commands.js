@@ -5,10 +5,10 @@ import * as B from './backend.js';
 import { formDialog, h, info } from './dom.js';
 import { renderDeps } from './depview.js';
 import { currentText, redo, toggleManual, undo } from './app.js';
-import { newProject, open, save } from './files.js';
+import { newProject, open, openRecent, save } from './files.js';
 import { preferences, renderMessages, setPref } from './layout.js';
 import { addLibShape, saveAsLibraryShape } from './libraries.js';
-import { addPrimitive, deleteSelection, dropToBed, duplicateSelection, moveSelection, regularPrismDialog, unwrapSelection, wrapSelection } from './objects.js';
+import { addPrimitive, deleteSelection, dropToBed, duplicateSelection, originToCentre, originAtPoint, makeFitting, keyNudge, moveSelection, regularPrismDialog, unwrapSelection, wrapSelection } from './objects.js';
 import { check, exportModel, launch, render, renderedText } from './openscad.js';
 import { patternDialog } from './patterns.js';
 import { $, APP_VERSION, app } from './state.js';
@@ -22,6 +22,7 @@ export function menus() {
     { title: 'File', items: [
       { cmd: 'new', icon: '🗋', label: 'New', key: 'Ctrl+N' },
       { cmd: 'open', icon: '📂', label: 'Open…', key: 'Ctrl+O', hint: 'A .scadgui.json project, or a .scad file' },
+      { label: 'Open recent', icon: '🕘', desktop: true, sub: () => recentItems() },
       { cmd: 'save', icon: '💾', label: 'Save', key: 'Ctrl+S' },
       { cmd: 'saveAs', label: 'Save As…', key: 'Ctrl+Shift+S' },
       '-',
@@ -77,6 +78,9 @@ export function menus() {
       { cmd: 'faceSnap', icon: '⧉', label: 'Face snap', key: 'S' },
       { cmd: 'axisSnap', icon: '⊙', label: 'Axis snap', key: 'A', detail: 'coaxial; X/Y/Z: origin axis' },
       { cmd: 'dropToBed', icon: '⤓', label: 'Drop to bed', key: 'B', detail: 'lowest point at Z = 0' },
+      { cmd: 'originCentre', icon: '⊕', label: 'Origin to the centre', detail: 'of a group: it turns in place' },
+      { cmd: 'originPoint', icon: '⊹', label: 'Origin at a point…', detail: 'click where it should turn' },
+      { cmd: 'makeFit', icon: '⇲', label: 'Add clearance (fit)', detail: 'holes: r + fit, size + 2·fit' },
       { cmd: 'toggleCenter', label: 'Face snap: centre too', check: () => p.snapCenter },
       { cmd: 'measure', icon: '⟷', label: 'Measure', key: 'M' },
       '-',
@@ -201,6 +205,11 @@ export const COMMANDS = {
   toggleBed: () => setPref('bed', { ...app.prefs.bed, show: !app.prefs.bed.show }),
   toggleCsg: () => { setPref('csgPreview', !app.prefs.csgPreview); app.refresh(); },
   dropToBed: () => dropToBed(),
+  originCentre: () => originToCentre(),
+  originPoint: () => originAtPoint(),
+  makeFit: () => makeFitting(),
+  openRecent: (item) => openRecent(item.path),
+  toggleReopen: () => setPref('reopenLast', !app.prefs.reopenLast),
   toggleGrid: () => { const on = !app.viewport.grid.visible; $('grid-btn').classList.toggle('on', on); app.viewport.setGrid(on); },
   gizmoMove: () => gizmoCommand('move'),
   gizmoRotate: () => gizmoCommand('rotate'),
@@ -267,6 +276,8 @@ export function bindUi() {
       return;
     }
     if (!ctrl && k === 'b') return run('dropToBed');
+    const nudge = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [1, 1], ArrowDown: [1, -1], PageUp: [2, 1], PageDown: [2, -1] }[e.key];
+    if (nudge && !ctrl && app.selection.length && !e.target.closest?.('#tree')) { e.preventDefault(); keyNudge(nudge[0], nudge[1], e.shiftKey); return; }
     if (!ctrl && k === 'm') { measure(); return; }
     if (!ctrl && k === 's') { faceSnap(); return; }
     if (!ctrl && k === 'a') { faceSnap('axis'); return; }
@@ -287,4 +298,15 @@ function gizmoCommand(mode) {
   if (app.viewport.measureState) stopMeasure();
   if (app.viewport.snapState) stopFaceSnap();
   setPref('gizmo', !tool && app.prefs.gizmo === mode ? 'off' : mode);
+}
+
+/** File → Open recent. */
+function recentItems() {
+  const list = app.prefs.recent || [];
+  if (!list.length) return [{ heading: 'No recent projects yet' }];
+  return [
+    ...list.map((path) => ({ cmd: 'openRecent', path, icon: '📄', label: path.split(/[\\/]/).pop().replace(/\.scad$/i, ''), detail: path.replace(/[\\/][^\\/]*$/, ''), hint: path })),
+    '-',
+    { cmd: 'toggleReopen', label: 'Open the last project at start-up', check: () => !!app.prefs.reopenLast },
+  ];
 }

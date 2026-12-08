@@ -7,6 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod openscad;
+mod fonts;
 
 use base64::Engine;
 use std::path::PathBuf;
@@ -162,6 +163,7 @@ fn main() {
             openscad::run_openscad,
             openscad::cancel_job,
             openscad::launch_openscad,
+            fonts::list_fonts,
         ])
         .run(tauri::generate_context!())
         .expect("error while running OpenSCAD GUI");

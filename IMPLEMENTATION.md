@@ -267,3 +267,15 @@ c) **Save as library shape**: `model.moduleNeeds` finds the parameters an object
    library shape whose arguments are the parameter names.
 d) **Browser libraries**: file contents loaded through a file input and kept in
    localStorage by file name; the include lines keep the paths typed by the user.
+
+## 15. Origin, clearance, keyboard, recent files, fonts — v001.10
+
+a) **Origin of a container**: for a new origin `c` (in its own axes) the children's
+   translations get `− c` and the container's `+ R·c` (R: its rotation), so the world
+   placement is unchanged; expressions keep their form (`dx − 96`).
+b) **Clearance**: a project parameter `fit`; primitives get `r + fit` / `size + 2 * fit`
+   (non-centred cubes also `translate − fit`), library shapes through their `like` map.
+c) **Fonts**: the Rust command `list_fonts` reads the name tables (family and style,
+   IDs 1 and 2, as fontconfig) of the font files in the system font folders
+   (ttf-parser); the browser uses `queryLocalFonts` when allowed, else a fixed list.
+d) **Recent files**: in the preferences (`recent`, `reopenLast`).

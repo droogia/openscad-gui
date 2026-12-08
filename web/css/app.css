@@ -374,7 +374,7 @@ details.libdoc pre { white-space: pre-wrap; font-size: .85em; color: var(--dim);
 #mb-openscad { margin-left: 14px; white-space: nowrap; border-color: var(--acid-dim, #2a8a1a); color: var(--acid, #39ff14); }
 #mb-openscad:disabled { opacity: .4; }
 textarea.libcode { grid-column: 1 / -1; width: 100%; font-family: var(--mono); font-size: .9em; }
-textarea.libcode { white-space: pre; overflow: auto; min-width: min(80vw, 64em); }
+textarea.libcode { white-space: pre; overflow: auto; }
 
 #view-tools .tgroup { display: inline-flex; gap: 3px; padding: 2px 4px; border: 1px solid var(--line); border-radius: 4px; margin-left: 4px; }
 #view-tools button.opt { font-size: .85em; }
@@ -386,3 +386,15 @@ textarea.libcode { white-space: pre; overflow: auto; min-width: min(80vw, 64em);
 #view-panel > .panel-head { flex-wrap: wrap; row-gap: 4px; justify-content: flex-start; }
 #view-tools { flex-basis: 100%; flex-wrap: wrap; justify-content: flex-start; gap: 6px; margin-left: 0; }
 #view-tools .tgroup { margin-left: 0; }
+.font-field { display: flex; gap: 6px; }
+.font-field input { flex: 1; min-width: 0; }
+.font-list { grid-column: 1 / -1; height: 22em; overflow: auto; border: 1px solid var(--line); }
+.modal:has(.font-list), .modal:has(textarea.libcode) { width: min(90vw, 60em); max-width: none; }
+.font-row .font-sample { max-width: 60%; }
+.font-row { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 4px 10px; cursor: pointer; }
+.font-row:hover { background: rgba(79, 209, 255, .08); }
+.font-row.on { background: rgba(57, 255, 20, .14); }
+.font-row .font-name { color: var(--dim); white-space: nowrap; font-size: .9em; }
+.font-row .font-sample { font-size: 1.35em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.font-preview { grid-column: 1 / -1; font-size: 2.4em; padding: 8px 4px; color: var(--text); white-space: nowrap; overflow: hidden; }
+.modal .form > input[placeholder="Search…"] { grid-column: 1 / -1; }
