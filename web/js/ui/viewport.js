@@ -545,7 +545,7 @@ export class Viewport {
     const rot = (a) => { const q = new THREE.Quaternion(); m4(a).decompose(new THREE.Vector3(), q, new THREE.Vector3()); return q; };
     const qParent = rot(target.parent);
     const [rx, ry, rz] = target.r;
-    this.tcMove.proxy.position.copy(origin);
+    this.tcMove.proxy.position.copy(target.pivot ? new THREE.Vector3(...target.pivot) : origin);
     this.tcMove.proxy.quaternion.copy(qParent);
     const frames = [
       G.multiply(target.parent, G.rotationXYZ([rx, ry, rz])),   // X ring: the object's own axes

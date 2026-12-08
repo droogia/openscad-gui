@@ -1,6 +1,7 @@
 // Application wiring: state refresh, selection, undo, source, start-up.
 
 import * as M from '../core/model.js';
+import * as G from '../core/geometry.js';
 import { generate } from '../core/codegen.js';
 import { computeCsg } from '../core/csg.js';
 import * as B from './backend.js';
@@ -237,16 +238,27 @@ function boxSelect({ x0, x1, y0, y1, crossing, additive }) {
   for (const n of app.project.root) {
     const info = app.scene.nodes.get(n.id);
     if (!info || !info.visible) continue;
-    const b = M.worldBounds(app.scene, n);
-    if (!b || !Number.isFinite(b.min[0])) continue;
+    // the object's own vertices on the screen (its box would stick out of a rotated or
+    // round shape); subtracted parts do not count
+    const ids = new Set([...M.walk([n])].map(({ node }) => node.id));
     const pts = [];
-    for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) pts.push(app.viewport.toScreen([x, y, z]));
-    if (pts.some((p) => p[2] > 1)) continue; // behind the camera
-    const sx = pts.map((p) => p[0]), sy = pts.map((p) => p[1]);
-    const [ax0, ax1, ay0, ay1] = [Math.min(...sx), Math.max(...sx), Math.min(...sy), Math.max(...sy)];
-    const inside = ax0 >= x0 && ax1 <= x1 && ay0 >= y0 && ay1 <= y1;
-    const touches = ax1 >= x0 && ax0 <= x1 && ay1 >= y0 && ay0 <= y1;
-    if (crossing ? touches : inside) found.push(n.id);
+    for (const inf of app.scene.instances) {
+      if (!inf.mesh || !inf.visible || inf.role === 'subtract' || inf.role === 'part') continue;
+      if (!ids.has(inf.node.id) && !(inf.chain || []).some((c) => ids.has(c))) continue;
+      const P = inf.mesh.positions;
+      const stride = Math.max(1, Math.floor(P.length / 3 / 1500)) * 3; // enough points for big meshes
+      for (let i = 0; i < P.length; i += stride) pts.push(app.viewport.toScreen(G.applyPoint(inf.world, [P[i], P[i + 1], P[i + 2]])));
+    }
+    if (!pts.length || pts.some((q) => q[2] > 1)) continue; // nothing drawn, or behind the camera
+    const inBox = (q) => q[0] >= x0 && q[0] <= x1 && q[1] >= y0 && q[1] <= y1;
+    let hit;
+    if (!crossing) hit = pts.every(inBox);
+    else {
+      const sx = pts.map((q) => q[0]), sy = pts.map((q) => q[1]);
+      const around = Math.min(...sx) <= x0 && Math.max(...sx) >= x1 && Math.min(...sy) <= y0 && Math.max(...sy) >= y1;
+      hit = pts.some(inBox) || around;
+    }
+    if (hit) found.push(n.id);
   }
   const ids = additive ? [...new Set([...app.selection, ...found])] : found;
   app.select(ids);

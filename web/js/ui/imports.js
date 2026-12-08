@@ -82,8 +82,12 @@ export function gizmoTarget() {
   const info = app.scene.nodes.get(app.selection[0]);
   if (!info || !info.visible || info.node.type === 'module') return null;
   if (M.lockedBy(app.project, info.node.id)) return null; // parts of a locked group do not move alone
+  // the move gizmo sits in the middle of the object (a group's origin can be far from it)
+  const b = M.worldBounds(app.scene, info.node);
+  const pivot = b && Number.isFinite(b.min[0]) ? b.min.map((v, k) => (v + b.max[k]) / 2) : null;
   return {
     id: info.node.id,
+    pivot,
     ids: [...M.walk([info.node])].map(({ node }) => node.id),
     t: info.t, r: info.r, numT: info.node.translate.map(isNum),
     world: info.world, parent: info.parent,
