@@ -19,7 +19,7 @@ import { renderSource } from './source-panel.js';
 import { renderDeps } from './depview.js';
 import { MenuBar } from './menu.js';
 
-export const APP_VERSION = 'v001.1';
+export const APP_VERSION = 'v001.2';
 
 const DEFAULT_PREFS = {
   openscadPath: '',
@@ -721,6 +721,69 @@ function addPrimitive(type) {
   let node;
   if (app.commit(`Add ${type}`, (p) => { node = M.insert(p, M.makeNode(p, type), app.primary); })) { app.select([node.id]); return node; }
   return null;
+}
+
+// ---- regular prism: a cylinder with as many facets as sides (OpenSCAD's own way)
+
+const POLY_NAMES = { 3: 'Triangular', 4: 'Square', 5: 'Pentagonal', 6: 'Hexagonal', 7: 'Heptagonal', 8: 'Octagonal', 10: 'Decagonal', 12: 'Dodecagonal' };
+let regularLast = { sides: '6', measure: 'flats', size: '10', h: '10', top: '' };
+
+/** Radius (to the corners) from the measure chosen, as an OpenSCAD expression text. */
+export function regularRadius(measure, size, sides) {
+  if (measure === 'corners') return size;
+  const sd = parse(sides);
+  const half = isNum(sd) && Number.isInteger(+(180 / sd.v).toFixed(6) * 1e4) ? String(+(180 / sd.v).toFixed(4)) : `180 / ${/^[\w.]+$/.test(sides) ? sides : `(${sides})`}`;
+  const sz = /^[\w.]+$/.test(size) ? size : `(${size})`;
+  return measure === 'flats' ? `${sz} / (2 * cos(${half}))` : `${sz} / (2 * sin(${half}))`;
+}
+
+async function regularPrismDialog() {
+  const r = await formDialog('Regular prism', (form) => {
+    const sides = h('input', { type: 'text', value: regularLast.sides, list: 'param-names' });
+    const measure = h('select', {},
+      h('option', { value: 'flats' }, 'Across flats (wrench size)'),
+      h('option', { value: 'corners' }, 'Corner radius'),
+      h('option', { value: 'side' }, 'Side length'));
+    measure.value = regularLast.measure;
+    const size = h('input', { type: 'text', value: regularLast.size, list: 'param-names' });
+    const height = h('input', { type: 'text', value: regularLast.h, list: 'param-names' });
+    const top = h('input', { type: 'text', value: regularLast.top, list: 'param-names', placeholder: 'same as the base' });
+    form.append(
+      h('label', { text: 'Sides' }), sides,
+      h('label', { text: 'Size' }), h('div', { class: 'xyz' }, measure, size),
+      h('label', { text: 'Height' }), height,
+      h('label', { text: 'Top size' }), top,
+      h('div', { class: 'hint', text: 'Numbers, parameter names or expressions. A top size makes a frustum (0 = pyramid), measured like the base. One corner points along +X (as in OpenSCAD); rotate by 180 / sides about Z for a flat side there.' }),
+    );
+    return () => {
+      const v = { sides: sides.value.trim() || '6', measure: measure.value, size: size.value.trim() || '10', h: height.value.trim() || '10', top: top.value.trim() };
+      try {
+        const sd = parse(v.sides);
+        if (isNum(sd) && (sd.v < 3 || !Number.isInteger(sd.v))) return { error: 'Sides: a whole number, 3 or more' };
+        [v.size, v.h, v.top].filter(Boolean).forEach((t) => parse(t));
+      } catch (e) { return { error: e.message }; }
+      return v;
+    };
+  }, 'Add');
+  if (!r) return;
+  regularLast = r;
+  const texts = [r.sides, regularRadius(r.measure, r.size, r.sides), r.h];
+  if (r.top) texts.push(Number(r.top) === 0 ? '0' : regularRadius(r.measure, r.top, r.sides));
+  let res;
+  try { res = await app.resolve(texts); } catch (e) { app.message('error', `Regular prism: ${e.message}`); return; }
+  if (!res) return;
+  if (app.prefs.gizmo !== 'off') setPref('gizmo', 'off');
+  let node;
+  if (app.commit('Add regular prism', (p) => {
+    for (const d of res.defs) M.addParam(p, d.name, d.expr);
+    node = M.makeNode(p, 'cylinder');
+    const [fn, rad, hh, rtop] = res.exprs;
+    Object.assign(node, { regular: true, fn, h: hh, r: rad, r1: rad, r2: rtop || rad, taper: !!rtop });
+    const k = isNum(fn) ? POLY_NAMES[fn.v] : null;
+    const kind = !r.top ? 'prism' : Number(r.top) === 0 ? 'pyramid' : 'frustum';
+    node.name = k ? `${k} ${kind}` : `Regular ${kind}`;
+    M.insert(p, node, app.primary);
+  })) app.select([node.id]);
 }
 
 /** Shape definitions themselves cannot be grouped, copied or moved. */
@@ -1550,7 +1613,7 @@ function cmdState() {
     undo: !locked && app.history.past.length > 0,
     redo: !locked && app.history.future.length > 0,
     addCube: !locked, addCylinder: !locked, addSphere: !locked,
-    addTorus: !locked, addPrism: !locked, addRevolve: !locked, addText: !locked, addImport: !locked,
+    addTorus: !locked, addPrism: !locked, addRegular: !locked, addRevolve: !locked, addText: !locked, addImport: !locked,
     wrapUnion: !locked && sel > 0, wrapDifference: !locked && sel > 1, wrapIntersection: !locked && sel > 1, wrapGroup: !locked && sel > 0,
     wrapFor: !locked && sel > 0, pattern: !locked && sel > 0,
     wrapHull: !locked && sel > 0, wrapMinkowski: !locked && sel > 1, wrapMirror: !locked && sel > 0, wrapScale: !locked && sel > 0,
@@ -1579,11 +1642,13 @@ function renderInfo() {
   const fmtv = (e) => { try { return String(+app.evFor(n)(e).toFixed(3)); } catch { return '?'; } };
   let n = null;
   if (app.selection.length === 1) n = M.find(app.project, app.selection[0])?.node;
-  if (app.selection.length > 1) info.replaceChildren(h('span', { class: 'mi-name', text: `${app.selection.length} objects selected` }));
+  info.classList.toggle('empty', !app.selection.length);
+  if (app.selection.length > 1) info.replaceChildren(h('span', { class: 'mi-cap', text: 'selected' }), h('span', { class: 'mi-name', text: `${app.selection.length} objects` }));
   else if (!n) info.replaceChildren(h('span', { class: 'mi-dim', text: 'nothing selected' }));
   else {
     const parts = [];
     if (n.type === 'cube') parts.push(n.size.map(fmtv).join(' × '));
+    if (n.regular) parts.push(`${fmtv(n.fn)} sides`);
     if (n.type === 'cylinder') parts.push(`h ${fmtv(n.h)}`, n.taper ? `${n.diameter ? 'd' : 'r'} ${fmtv(n.r1)}→${fmtv(n.r2)}` : `${n.diameter ? 'd' : 'r'} ${fmtv(n.r)}`);
     if (n.type === 'sphere') parts.push(`${n.diameter ? 'd' : 'r'} ${fmtv(n.r)}`);
     if (n.type === 'torus') parts.push(`R ${fmtv(n.r)}`, `r ${fmtv(n.r2)}`);
@@ -1593,9 +1658,10 @@ function renderInfo() {
     if (n.children && n.type !== 'for') parts.push(`${n.children.length} inside`);
     const t = n.translate && n.translate.some((e) => !(e.t === 'num' && e.v === 0)) ? `at [${n.translate.map(fmtv).join(', ')}]` : '';
     info.replaceChildren(...[
-      h('span', { class: 'mi-icon', text: ICONS[n.type] || '' }),
+      h('span', { class: 'mi-cap', text: 'selected' }),
+      h('span', { class: 'mi-icon', text: n.regular ? '⬢' : ICONS[n.type] || '' }),
       h('span', { class: 'mi-name', text: n.name }),
-      h('span', { class: 'mi-type', text: M.TYPE_LABEL[n.type] || n.type }),
+      h('span', { class: 'mi-type', text: n.regular ? 'Regular prism' : M.TYPE_LABEL[n.type] || n.type }),
       parts.length ? h('span', { class: 'mi-par', text: parts.join('  ') }) : null,
       t ? h('span', { class: 'mi-par', text: t }) : null,
     ].filter(Boolean));
@@ -1640,7 +1706,8 @@ function menus() {
       { cmd: 'addSphere', icon: '◯', label: 'Sphere' },
       { cmd: 'addTorus', icon: '◎', label: 'Torus' },
       '-',
-      { cmd: 'addPrism', icon: '⬠', label: 'Prism', detail: 'extruded polygon' },
+      { cmd: 'addRegular', icon: '⬢', label: 'Regular prism…', detail: 'n sides, or pyramid' },
+      { cmd: 'addPrism', icon: '⬠', label: 'Prism', detail: 'any outline' },
       { cmd: 'addRevolve', icon: '⏚', label: 'Revolved profile' },
       { cmd: 'addText', icon: 'T', label: 'Text' },
       '-',
@@ -1757,7 +1824,7 @@ const COMMANDS = {
   new: newProject, open, save: () => save(false), saveAs: () => save(true),
   undo, redo,
   addCube: () => addPrimitive('cube'), addCylinder: () => addPrimitive('cylinder'), addSphere: () => addPrimitive('sphere'),
-  addTorus: () => addPrimitive('torus'), addPrism: () => addPrimitive('prism'), addRevolve: () => addPrimitive('revolve'),
+  addTorus: () => addPrimitive('torus'), addPrism: () => addPrimitive('prism'), addRegular: () => regularPrismDialog(), addRevolve: () => addPrimitive('revolve'),
   addText: () => addPrimitive('text'),
   addImport: async () => { const n = addPrimitive('import'); if (n && !(await app.chooseImport(n))) app.message('info', 'Choose the STL file in the properties (Browse…).'); },
   wrapUnion: () => wrapSelection('union'), wrapDifference: () => wrapSelection('difference'),

@@ -3,7 +3,7 @@
 import { h } from './dom.js';
 import * as M from '../core/model.js';
 
-const ICON = { cube: '▣', cylinder: '⌭', sphere: '◯', torus: '◎', prism: '⬠', revolve: '⏚', text: 'T', import: '⇩', group: '⊞', union: '∪', difference: '∖', intersection: '∩', for: '∀', hull: '⬡', minkowski: '⊕', mirror: '⇋', scale: '⤢', module: '❖', instance: '⧈' };
+const ICON = { cube: '▣', cylinder: '⌭', sphere: '◯', torus: '◎', prism: '⬠', revolve: '⏚', text: 'T', import: '⇩', group: '⊞', union: '∪', difference: '∖', intersection: '∩', for: '∀', hull: '⬡', minkowski: '⊕', mirror: '⇋', scale: '⤢', module: '❖', instance: '⧈', libcall: '❏' };
 const collapsed = new Set();
 let dragIds = null;
 
@@ -80,7 +80,7 @@ export function renderTree(el, app) {
       class: `eye${n.visible ? '' : ' off'}`, text: n.visible ? '◉' : '○', title: n.visible ? 'Hide' : 'Show',
       onclick: (e) => { e.stopPropagation(); app.commit(n.visible ? 'Hide' : 'Show', () => { n.visible = !n.visible; }); },
     }),
-    h('span', { class: 'icon', text: ICON[n.type] }),
+    h('span', { class: 'icon', text: n.regular ? '⬢' : ICON[n.type] }),
     name, tag);
     return h('li', {}, row, n.children && !collapsed.has(n.id) ? build(n.children, n) : null);
   }));

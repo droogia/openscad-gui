@@ -12,7 +12,7 @@ The browser version can build, save and open projects. Launching OpenSCAD, rende
 checking and exporting need the desktop application (below), because a web page cannot
 start programs.
 
-Status: **v001.0 — all planned milestones** (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
+Status: **v001.2** — all planned milestones, plus menus, section view, libraries (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
 
 ## What the generated code looks like
 
@@ -48,7 +48,7 @@ Every object is rotated about its own origin first and translated afterwards
 
 | Area | What it does |
 |---|---|
-| **Menu bar** (top) | File, Edit, Add, Combine, Tools, View, OpenSCAD, Library, Help. Every command is there with its icon and shortcut; next to the menus, the selected object (icon, name, type and main sizes) and the file name. Commands that need the desktop application are shown greyed out in the browser. |
+| **Menu bar** (top) | File, Edit, Add, Combine, Tools, View, OpenSCAD, Library, Help. Every command is there with its icon and shortcut. The framed box next to the menus is not a menu: it shows the selected object (icon, name, type and main sizes); the file name is on the right. Commands that need the desktop application are shown greyed out in the browser. |
 | **Objects** (left, top) | The model tree. Click to select, Ctrl+click to add to the selection, Shift+click for a range, double-click to rename, ◉ to hide/show. Drag objects to reorder them or to move them into or out of groups and operations (drop on the middle of a group's row to put it inside). ▲ ▼ reorder, ⇥ In moves an object into the group or operation just above it, ⇤ Out moves it out. |
 | **Properties** (left, bottom) | Size, translation and rotation of the selected object. Every field takes a number, a parameter name or an expression (`base_height + 2`); a name that does not exist yet is offered for creation. The arrow buttons change the value by one step: − + for sizes, ← → ↙ ↗ ↓ ↑ to move along X, Y, Z, ↻ ↺ to rotate. Hold them to repeat (one undo step per hold); Shift gives ×10 for sizes and moves, 90° for rotations. Rotation angles from the arrows, the gizmo and typed numbers stay within ±360 (375 → 15). **P** turns the value into a named parameter. **Align** moves objects so that their min, center or max along X, Y or Z match the last one selected (or, with one object, the origin: Z ⤓ puts it on the print bed). The World readout shows where the object really is. |
 | **Viewport** (centre) | Orbit with the left mouse button, pan with the right one, zoom with the wheel. Click an object to select it: objects in a group, operation or loop are selected as a whole (the top-level one), so moving, rotating and duplicating act on the whole group. Double-click to go one level inside; once inside, clicks select at that level until you click elsewhere. The tree always selects exactly what you click. **✥ Move** (T) and **⟳ Rotate** (R) show a gizmo on the selected object: drag an arrow or a plane to move it, a ring to turn it. The rings are a gimbal of OpenSCAD's `rotate([x, y, z])`, so each one changes exactly one angle. A drag is one undo step and follows the same offset rules as the arrow buttons. **Snap** makes moves land on multiples of the translation step and turns go by the rotation step. **⧉ Face snap** (S): click a face of the selected object, then a face of another one; the object moves (without turning) so that the two faces lie on the same plane, resting against each other or flush. The face under the pointer is shown in green when it is parallel, red when it is not. **Center** also centres the first face on the second. Face snap and Align are **parametric** when they can be: for primitives turned by multiples of 90° (not inside loops or turned groups) they write an expression from the other object's parameters, e.g. a peg on a plate gets Z = `base_height / 2 + peg_h / 2`, so it follows when the plate changes; otherwise they write numbers (Preferences → Parametric snapping). The **view cube** in the corner turns with the view: click a face, an edge or a corner to look from there, drag it to turn the view. Fit (F), perspective/orthographic, grid. In a difference the subtracted objects are red ghosts, in an intersection the operands are translucent blue. |
@@ -63,7 +63,11 @@ Difference, Intersection or Group. For Difference the first object in the tree i
 base, the others are subtracted; ▲ ▼ change which one is first. Adding an object while
 a group or operation is selected puts it inside.
 
-**Shapes** (Add menu): Cube, Cylinder, Sphere and
+**Shapes** (Add menu): Cube, Cylinder, Sphere, *Regular prism…* (3 or more sides,
+sized across flats, by corner radius or by side length, optionally with a top size for
+a frustum or 0 for a pyramid; written as OpenSCAD's own `cylinder(…, $fn = 6)`, e.g.
+`r = nut_af / (2 * cos(30))`, and the properties show the resulting across-flats and
+side lengths) and
 *Torus* (ring and tube radius), *Prism* (a polygon extruded along Z: edit its corners in
 the point list, ✚ inserts a point half way to the next, ✕ removes one), *Revolved
 profile* (a polygon turned around Z by an angle: x = distance from the axis, y =
@@ -183,8 +187,9 @@ Any OpenSCAD from 2021.01 on works; the 2026 development snapshots are recommend
 ## Desktop application
 
 Download `openscad-gui.exe` (portable) or the installer from the
-[Releases](https://github.com/droogia/openscad-gui/releases) page, or from the latest
-*Build* run in the Actions tab. It needs Microsoft Edge WebView2, which Windows 10 and
+[Releases](https://github.com/droogia/openscad-gui/releases) page: every version tag
+(`v001.2`, …) builds them and publishes a release automatically. Builds started by hand
+are in the Actions tab (*Build* run → artifact `openscad-gui-windows`). It needs Microsoft Edge WebView2, which Windows 10 and
 11 already have.
 
 ### Building it yourself

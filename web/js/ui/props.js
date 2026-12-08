@@ -80,7 +80,7 @@ export function renderProps(el, app) {
     if (n.type === 'hull') box.append(h('div', { class: 'note', text: 'The convex envelope of the objects inside (shown as ghosts).' }));
     if (n.type === 'minkowski') box.append(h('div', { class: 'note', text: 'Each object is swept around the others: a cube with a small sphere gives rounded edges. The viewport shows the result for convex shapes; with concave ones OpenSCAD’s result is smaller.' }));
   } else {
-    box.append(row('Type', h('span', { text: M.TYPE_LABEL[n.type] })));
+    box.append(row('Type', h('span', { text: n.regular ? 'Regular prism (cylinder)' : M.TYPE_LABEL[n.type] })));
   }
   box.append(flags([
     check('Visible', n.visible, (v) => app.commit(v ? 'Show' : 'Hide', () => { n.visible = v; })),
@@ -93,7 +93,8 @@ export function renderProps(el, app) {
     box.append(flags([check('Centered', n.center, (v) => app.commit('Center', () => { n.center = v; }))]));
   }
   if (n.type === 'cylinder') {
-    box.append(h('h4', { text: 'Cylinder' }));
+    box.append(h('h4', {}, n.regular ? 'Regular prism ' : 'Cylinder', n.regular ? h('small', { text: '— a cylinder with one facet per side; radius to the corners' }) : null));
+    if (n.regular) box.append(exprRow(app, n, 'Sides', 'fn', () => n.fn, (e) => { n.fn = e; }, { title: 'Number of sides (3 or more)' }));
     box.append(exprRow(app, n, 'Height', 'h', () => n.h, (e) => { n.h = e; }, { arrows: 'size' }));
     const word = n.diameter ? 'Diameter' : 'Radius';
     if (n.taper) {
@@ -107,7 +108,8 @@ export function renderProps(el, app) {
       check('Different top/bottom', n.taper, (v) => app.commit('Taper', () => { if (v && !n.taper) { n.r1 = n.r; n.r2 = n.r; } if (!v && n.taper) n.r = n.r1; n.taper = v; })),
       check('Centered', n.center, (v) => app.commit('Center', () => { n.center = v; })),
     ]));
-    box.append(fnRow(app, n));
+    if (!n.regular) box.append(fnRow(app, n));
+    else regularReadout(box, app, n);
   }
   if (n.type === 'sphere') {
     box.append(h('h4', { text: 'Sphere' }));
@@ -411,4 +413,19 @@ function libSection(box, app, n) {
   }
   const st = app.libStatus ? app.libStatus(n) : '';
   if (st) box.append(h('div', { class: 'note', text: st }));
+}
+
+// across flats / side length of a regular prism, for reference
+function regularReadout(box, app, n) {
+  const info = app.scene.nodes.get(n.id);
+  if (!info || !info.mesh) return;
+  try {
+    const ev = app.evFor(n);
+    const sides = Math.round(ev(n.fn));
+    const k = n.diameter ? 0.5 : 1;
+    const rs = n.taper ? [ev(n.r1) * k, ev(n.r2) * k] : [ev(n.r) * k];
+    const a = Math.PI / sides;
+    const lines = rs.map((r, i) => `${rs.length > 1 ? (i ? 'top     ' : 'bottom  ') : ''}across flats ${fmt(2 * r * Math.cos(a))}  side ${fmt(2 * r * Math.sin(a))}`);
+    box.append(h('div', { class: 'readout', text: lines.join('\n') }));
+  } catch { /* errors are shown elsewhere */ }
 }

@@ -66,9 +66,12 @@ input[type=checkbox] { accent-color: var(--acid); width: 1.05em; height: 1.05em;
 .mb-sep { height: 1px; background: var(--line); margin: 4px 6px; }
 .mb-head { color: var(--acid); font-size: .78em; text-transform: uppercase; letter-spacing: 1px; padding: 4px 8px 2px; }
 #menu-info { display: flex; align-items: baseline; gap: 10px; min-width: 0; overflow: hidden; white-space: nowrap;
-  padding-left: 14px; border-left: 1px solid var(--line); }
+  margin-left: 18px; padding: 3px 14px 4px 10px; border: 1px solid rgba(79, 209, 255, .5); border-left: 4px solid var(--cyan);
+  border-radius: 4px; background: rgba(79, 209, 255, .09); cursor: default; }
+#menu-info.empty { background: none; border-color: var(--line); border-left-width: 1px; }
+#menu-info .mi-cap { color: var(--cyan); font-size: .7em; text-transform: uppercase; letter-spacing: 1.5px; opacity: .8; }
 #menu-info .mi-icon { color: var(--cyan); }
-#menu-info .mi-name { color: var(--text); }
+#menu-info .mi-name { color: var(--text); font-weight: bold; }
 #menu-info .mi-type { color: var(--dim); font-size: .85em; }
 #menu-info .mi-par { color: var(--acid); font-family: var(--mono); font-size: .88em; }
 #menu-info .mi-dim { color: var(--dim); font-style: italic; }

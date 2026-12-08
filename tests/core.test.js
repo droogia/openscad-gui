@@ -841,3 +841,16 @@ test('library shapes and constants: names, code, renaming', () => {
     setExternal(new Map());
   }
 });
+
+test('regular prism: a cylinder with $fn = sides', () => {
+  const p = M.newProject();
+  p.fn = null;
+  const c = M.insert(p, M.makeNode(p, 'cylinder'));
+  Object.assign(c, { regular: true, fn: num(6), r: parse('13 / (2 * cos(30))') });
+  const { text } = generate(p);
+  assert.ok(text.includes('cylinder(h = 10, r = 13 / (2 * cos(30)), center = true, $fn = 6);'), text);
+  const b = M.worldBounds(M.evaluateScene(p), c);
+  assert.ok(Math.abs((b.max[1] - b.min[1]) - 13) < 1e-6, `across flats ${b.max[1] - b.min[1]}`);
+  c.fn = num(2);
+  assert.match(M.evaluateScene(p).errors[0].msg, /3 sides/);
+});

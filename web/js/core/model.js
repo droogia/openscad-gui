@@ -702,6 +702,7 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
         const h = val(n, 'h', n.h, 1);
         const k = n.diameter ? 0.5 : 1;
         const fn = n.fn ? val(n, 'fn', n.fn) : globalFn;
+        if (n.regular && !(fn >= 3)) report(n.id, 'fn', 'a regular prism needs 3 sides or more');
         const [r1, r2] = n.taper ? [val(n, 'r1', n.r1, 1) * k, val(n, 'r2', n.r2, 1) * k] : [val(n, 'r', n.r, 1) * k, val(n, 'r', n.r, 1) * k];
         info.mesh = G.cylinderMesh(h, Math.max(r1, 0), Math.max(r2, 0), n.center, fn);
       } else if (n.type === 'sphere') {
