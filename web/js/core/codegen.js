@@ -116,6 +116,9 @@ export function generate(p, { title = 'untitled', version = '', importPath = (f)
 }
 
 function emit(n, indent, out, comment, extraT = null) {
+  // an operand of a difference / intersection: a group must stay one object there
+  const operand = CTX.operand;
+  CTX.operand = false;
   if (comment) out(`${indent}// ${n.name.replace(/\n/g, ' ')}${n.visible ? '' : ' (hidden)'}`, n.id);
   const hidden = n.visible ? '' : '*';
   const T = extraT ? n.translate.map((e, k) => sum(e, extraT[k])) : n.translate;
@@ -174,7 +177,7 @@ function emit(n, indent, out, comment, extraT = null) {
 
   if (n.children) {
     const kids = n.children;
-    if (n.type === 'group' && !heads.length && n.visible) {
+    if (n.type === 'group' && !heads.length && n.visible && !operand) {
       // a plain group without a transform needs no statement: write its children
       kids.forEach((ch, i) => { if (i) out(''); emit(ch, indent, out, true); });
       if (!kids.length) out(`${indent}// (empty group)`, n.id);
@@ -189,7 +192,8 @@ function emit(n, indent, out, comment, extraT = null) {
       return;
     }
     const ind = writeHeads(heads, indent, hidden, n.id, out, true);
-    kids.forEach((ch, i) => { if (i) out(''); emit(ch, ind, out, true); });
+    const csg = n.type === 'difference' || n.type === 'intersection';
+    kids.forEach((ch, i) => { if (i) out(''); CTX.operand = csg; emit(ch, ind, out, true); });
     out(`${ind.slice(IND.length)}}`, n.id);
     return;
   }

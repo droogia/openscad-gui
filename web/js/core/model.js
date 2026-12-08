@@ -877,6 +877,10 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
         else if (n.children.length) report(n.id, 'children', `the ${n.type} has no volume`);
         info.derived = true;
       } else if (n.children) {
+        if ((n.type === 'difference' || n.type === 'intersection') && n.children.filter((c) => c.visible).length === 1) {
+          const only = n.children.find((c) => c.visible);
+          report(n.id, 'children', `“${n.name}” has only one object${only.children ? ` (“${only.name}” counts as one: a group is a single object)` : ''}: nothing is ${n.type === 'difference' ? 'subtracted' : 'intersected'}`);
+        }
         n.children.forEach((ch, ci) => {
           let childRole = role;
           if (n.type === 'difference' && ci > 0) childRole = 'subtract';

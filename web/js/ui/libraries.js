@@ -7,7 +7,7 @@ import { statementOf, moduleSource } from '../core/codegen.js';
 import { formatNumber } from '../core/expr.js';
 import { hashText } from '../core/project.js';
 import * as B from './backend.js';
-import { formDialog, h, info } from './dom.js';
+import { formDialog, h, info, promptText } from './dom.js';
 import * as G from '../core/geometry.js';
 import { scanLibrary, signature } from '../core/library.js';
 import { libraryItems, libraryMenu } from './commands.js';
@@ -292,6 +292,32 @@ app.libStatus = function libStatus(n) {
 // The selected object (a group, usually) is written into one of the include files as a
 // module with @gui comments; its parameters become the module's arguments.
 
+const NEW_FILE = '\u0000new';
+
+/** A new, empty library file, added at the end of the include files. Returns its path. */
+async function newLibraryFile() {
+  let path;
+  if (B.isDesktop) {
+    const dir = (app.prefs.libraries || [])[0] ? String(app.prefs.libraries[0]).replace(/[\\/][^\\/]*$/, '') : '';
+    path = await B.saveDialog(dir ? `${dir}/myshapes.scad` : 'myshapes.scad', [{ name: 'OpenSCAD', extensions: ['scad'] }], 'New library file');
+    if (!path) return null;
+    if (!/\.scad$/i.test(path)) path += '.scad';
+    path = path.replace(/\\/g, '/');
+  } else {
+    const name = await promptText('New library file', 'File name (it will be kept in this browser; save it on your computer with the same name):', 'myshapes.scad');
+    if (!name) return null;
+    path = /\.scad$/i.test(name) ? name : `${name}.scad`;
+  }
+  let exists = false;
+  try { await readLib(path); exists = true; } catch { /* a new one */ }
+  if (!exists) await writeLib(path, `// ${baseFile(path)} — library shapes made with OpenSCAD GUI\n// (the "@gui" comment lines tell OpenSCAD GUI how to present each module)\n`);
+  if (!(app.prefs.libraries || []).includes(path)) {
+    app.prefs.libraries = [...(app.prefs.libraries || []), path];
+    try { await B.savePrefs(app.prefs); } catch { /* keep going */ }
+  }
+  return path;
+}
+
 const slug = (t) => (String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'shape').replace(/^(\d)/, 's_$1');
 
 export async function saveAsLibraryShape() {
@@ -311,8 +337,8 @@ export async function saveAsLibraryShape() {
     const label = h('input', { type: 'text', value: node.name });
     const icon = h('input', { type: 'text', value: '❏', maxlength: 2, style: 'width: 4em' });
     const help = h('textarea', { rows: 2, placeholder: 'What it is (optional): shown as its help' });
-    const file = h('select', {}, files.map((x) => h('option', { value: x }, x)));
-    file.value = files.includes(app.prefs.libShapeFile) ? app.prefs.libShapeFile : files[files.length - 1] || '';
+    const file = h('select', {}, [...files.map((x) => h('option', { value: x }, x)), h('option', { value: NEW_FILE }, '＋ a new library file…')]);
+    file.value = files.includes(app.prefs.libShapeFile) ? app.prefs.libShapeFile : files[files.length - 1] || NEW_FILE;
     const replace = h('input', { type: 'checkbox', checked: true });
     const rows = needs.params.map((pn) => {
       const q = app.project.params.find((x) => x.name === pn);
@@ -325,28 +351,26 @@ export async function saveAsLibraryShape() {
       h('label', { text: 'Menu label' }), label,
       h('label', { text: 'Icon' }), icon,
       h('label', { text: 'Help' }), help,
-      h('label', { text: 'Write into' }),
-      files.length ? file : h('div', { class: 'note', text: B.isDesktop ? 'No include files yet: Library → Include files…' : 'No include files: the code will be shown for you to copy.' }),
+      h('label', { text: 'Write into' }), file,
       B.isDesktop ? null : h('div', { class: 'hint', text: 'Browser: the module goes into this browser’s copy of the file, and the code is shown for you to paste into the real file on your computer.' }),
       h('div', { class: 'hint', text: rows.length
         ? 'Parameters it uses. Ticked: arguments of the module (default = current value, editable with − + and P where it is used). Unticked: fixed inside the module (written there with their expressions).'
         : 'It uses no parameters: the module will have no arguments.' }),
       ...rows.flatMap((x) => x.row),
-      files.length ? h('label', { text: 'Then' }) : null,
-      files.length ? h('label', {}, replace, ' replace the object with the new shape (same place, same parameters)') : null,
+      h('label', { text: 'Then' }),
+      h('label', {}, replace, ' replace the object with the new shape (same place, same parameters)'),
     ].filter(Boolean));
     return () => {
       const n = name.value.trim();
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(n)) return { error: 'Module name: letters, digits and _, not starting with a digit' };
       if (known.has(n)) return { error: `“${n}” already exists in the include files` };
-      if (B.isDesktop && !files.length) return { error: 'Add an include file first (Library → Include files…)' };
       return {
         name: n, label: label.value.trim(), icon: [...icon.value.trim()][0] || null, help: help.value, file: file.value, replace: replace.checked,
         args: rows.filter((x) => x.isArg.checked).map((x) => ({ name: x.pn, value: values.get(x.pn) ?? 0, help: x.desc.value.trim() })),
         locals: rows.filter((x) => !x.isArg.checked).map((x) => ({ name: x.pn, expr: x.q.expr })),
       };
     };
-  }, files.length ? 'Save' : 'Show the code');
+  }, 'Save');
   if (!r) return;
   const bad = r.args.find((a) => typeof a.value !== 'number' || !Number.isFinite(a.value));
   if (bad) { app.message('warning', `Save as library shape: “${bad.name}” has no number value.`); return; }
@@ -362,7 +386,10 @@ export async function saveAsLibraryShape() {
         h('button', { onclick: () => B.download(`${r.name}.scad`, text) }, 'Download')));
     return () => true;
   }, 'Close');
-  if (!files.length) { await showCode(); return; }
+  if (r.file === NEW_FILE) {
+    r.file = await newLibraryFile();
+    if (!r.file) return;
+  }
 
   let old = '';
   try { old = await readLib(r.file); } catch (e) { app.message('error', `Cannot read ${r.file}: ${e.message || e}`); return; }

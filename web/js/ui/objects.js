@@ -90,11 +90,23 @@ export function noShapes(ids, what) {
   return !bad.length;
 }
 
-export function wrapSelection(type) {
-  const ids = M.topmost(app.project, app.selection);
+export async function wrapSelection(type) {
+  let ids = M.topmost(app.project, app.selection);
   if (!ids.length) return app.message('warning', 'Select the objects to combine first.');
   if (!noShapes(ids, M.TYPE_LABEL[type])) return;
   if (!M.siblings(app.project, ids)) return app.message('warning', 'The selected objects are in different groups: move them into the same group first.');
+  // every object of a difference / intersection: grouping them would leave it one object
+  const f = M.find(app.project, ids[0]);
+  const op = f && f.parent;
+  if (op && (op.type === 'difference' || op.type === 'intersection') && op.children.every((ch) => ids.includes(ch.id))) {
+    const what = await ask(`${M.TYPE_LABEL[type]}`, `These are all the objects of “${op.name}”. Inside it, a ${M.TYPE_LABEL[type].toLowerCase()} counts as one object, so “${op.name}” would ${op.type === 'difference' ? 'subtract' : 'intersect'} nothing.\n\nPut “${op.name}” itself in the ${M.TYPE_LABEL[type].toLowerCase()} instead?`, [
+      { label: 'Cancel', value: null },
+      { label: 'Only its objects', value: 'parts' },
+      { label: `“${op.name}” itself`, value: 'op', primary: true },
+    ]);
+    if (!what) return;
+    if (what === 'op') ids = [op.id];
+  }
   let c;
   if (app.commit(M.TYPE_LABEL[type], (p) => { c = M.wrap(p, ids, type); })) app.select([c.id]);
 }
@@ -377,3 +389,13 @@ export function dropToBed() {
     if (ok) app.message('ok', `Drop to bed: ${changes.length === 1 ? `“${M.find(app.project, changes[0].id).node.name}” rests` : `${changes.length} objects rest`} on the bed (Z = 0).`);
   });
 }
+
+/** Move every selected object by the same world vector (several objects at once). */
+export function moveAll(vec) {
+  const ids = M.topmost(app.project, app.selection);
+  if (ids.some((id) => lockedMessage(id, 'Move'))) { app.refresh(); return Promise.resolve(false); }
+  const changes = ids.map((id) => ({ id, deltas: M.worldMoveDeltas(app.scene, id, vec) })).filter((c) => c.deltas.length);
+  if (!changes.length) { app.refresh(); return Promise.resolve(false); }
+  return app.applyChanges(ids.length > 1 ? `Move ${ids.length} objects` : 'Move', changes);
+}
+app.moveAll = moveAll;

@@ -1002,3 +1002,27 @@ test('a group becomes a library module with @gui comments', () => {
   assert.equal(lib.modules[0].gui.label, 'Square tube');
   assert.deepEqual(lib.modules[0].params.map((q) => q.name), ['w', 'wall']);
 });
+
+test('a group inside a difference stays one object (union) in the code too', () => {
+  const p = M.newProject();
+  p.fn = null;
+  const a = M.insert(p, M.makeNode(p, 'cube'));
+  const b = M.insert(p, M.makeNode(p, 'cylinder'));
+  const c = M.insert(p, M.makeNode(p, 'sphere'));
+  const g = M.wrap(p, [a.id, b.id], 'group');
+  M.wrap(p, [g.id, c.id], 'difference');
+  const { text } = generate(p);
+  assert.ok(/difference\(\) \{\n {4}\/\/ Group 1\n {4}union\(\) \{/.test(text), text);
+  // a plain group elsewhere is still written as its children
+  const p2 = M.newProject();
+  const x = M.insert(p2, M.makeNode(p2, 'cube'));
+  M.wrap(p2, [x.id], 'group');
+  assert.ok(!generate(p2).text.includes('union()'));
+  // one object only: reported
+  const p3 = M.newProject();
+  const y = M.insert(p3, M.makeNode(p3, 'cube'));
+  const z = M.insert(p3, M.makeNode(p3, 'cube'));
+  const gg = M.wrap(p3, [y.id, z.id], 'group');
+  M.wrap(p3, [gg.id], 'difference');
+  assert.match(M.evaluateScene(p3).errors[0].msg, /only one object/);
+});

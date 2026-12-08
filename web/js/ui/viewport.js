@@ -491,7 +491,7 @@ export class Viewport {
   setGizmoTarget(target) {
     if (this.drag) return;
     this.target = target;
-    const active = target ? (this.gizmoMode === 'move' ? [this.tcMove] : this.gizmoMode === 'rotate' ? this.tcRotate : []) : [];
+    const active = target ? (this.gizmoMode === 'move' ? [this.tcMove] : this.gizmoMode === 'rotate' && !target.multi ? this.tcRotate : []) : [];
     for (const tc of this.allGizmos()) {
       const on = active.includes(tc);
       tc.enabled = on;

@@ -21,6 +21,17 @@ export function renderProps(el, app) {
         ? 'Use the Combine menu (Union, Difference, Group, …) to combine them. For Difference, the first one in the tree is the base.'
         : 'They are in different groups: move them into the same group to combine them.' }),
     );
+    // move them all together (the move gizmo works on all of them too)
+    el.append(h('h4', {}, 'Move all ', h('small', { text: `— world axes, by the translation step (${app.prefs.translateStep}; Shift: ×10)` })));
+    ['X', 'Y', 'Z'].forEach((a, k) => {
+      const go = (sign) => (e) => { const v = [0, 0, 0]; v[k] = sign * app.prefs.translateStep * (e.shiftKey ? 10 : 1); app.moveAll(v); };
+      el.append(h('div', { class: 'prop' },
+        h('label', { class: `ax-${a.toLowerCase()}`, text: a }),
+        h('span', { class: 'tools' },
+          h('button', { class: `arrow ax-${a.toLowerCase()}`, title: `Move all −${a}`, onclick: go(-1) }, ['←', '↗', '↓'][k]),
+          h('button', { class: `arrow ax-${a.toLowerCase()}`, title: `Move all +${a}`, onclick: go(1) }, ['→', '↙', '↑'][k])),
+        h('span')));
+    });
     alignSection(el, app);
     return;
   }

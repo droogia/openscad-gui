@@ -12,7 +12,7 @@ The browser version can build, save and open projects. Launching OpenSCAD, rende
 checking and exporting need the desktop application (below), because a web page cannot
 start programs.
 
-Status: **v001.6** — all planned milestones, plus menus, section view, libraries (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
+Status: **v001.7** — all planned milestones, plus menus, section view, libraries (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
 
 ## What the generated code looks like
 
@@ -57,6 +57,16 @@ Every object is rotated about its own origin first and translated afterwards
 | **Parameters** (right, top) | Named values and expressions, how many times each is used (click to select the objects), renaming that follows every reference, and the global `$fn`. **⋯** sets a description and an OpenSCAD **Customizer** widget: a slider `[min : step : max]` or a drop-down list `[10, 20:Medium, 30]`. They are written as the comments the Customizer reads (`size = 20; // [10:0.5:25]`), and the panel shows the same slider or list. The blocks are Customizer groups: Parameters, Offsets, Quality. |
 | **Panels** | Drag the thin bars between the panels to resize them; double-click a bar to go back to the default size. Sizes are remembered. |
 | **SCAD source** (right, bottom) | The generated code; click a line to select its object. **Edit manually** switches to hand editing (the tree is locked until you discard the edits). |
+
+**Several objects** (Ctrl+click): the move gizmo and the **Move all** arrows in the
+properties move them together (world axes). They can also be aligned to the last one
+selected, or combined.
+
+**Groups inside a difference or an intersection** count as one object (the code writes
+them as `union()`), in the viewport and in OpenSCAD alike: to subtract several objects,
+put them directly in the difference. A difference with a single object is reported in
+Messages, and grouping all the objects of a difference offers to group the difference
+itself instead.
 
 **Locked groups.** A Group is **Locked** when it is made (tick box in its properties,
 🔒 in the tree; click it to unlock): its parts move and turn only together. The
@@ -144,7 +154,8 @@ d) **`@gui` comments** in a library tell this program how to present its modules
    ```
 
 e) **Save selection as library shape…** (Library menu) turns the selected object —
-   usually a group — into a module of one of your include files, with the `@gui` lines
+   usually a group — into a module of one of your include files (or of a new library
+   file, added to the include files), with the `@gui` lines
    written for you: name, menu label, icon, help, and which of the parameters it uses
    become arguments (default = their current value; the others are written inside the
    module). The file is saved first as `name.scad.bak`. The object can then be replaced
@@ -223,7 +234,7 @@ Any OpenSCAD from 2021.01 on works; the 2026 development snapshots are recommend
 
 Download `openscad-gui.exe` from the
 [Releases](https://github.com/droogia/openscad-gui/releases) page: every new version
-(`v001.6`, …) is built and published there automatically. It is a single portable
+(`v001.7`, …) is built and published there automatically. It is a single portable
 program, no installation: put it in the OpenSCAD folder, next to `openscad.exe`. It
 then finds OpenSCAD by itself and keeps its preferences next to it, in
 `openscad-gui-preferences.json` (if that folder cannot be written, they go to the

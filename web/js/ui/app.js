@@ -14,6 +14,7 @@ import { renderDeps } from './depview.js';
 import { MenuBar } from './menu.js';
 import { bindUi, menus } from './commands.js';
 import { confirmDiscard, scheduleAutoWrite } from './files.js';
+import { moveAll } from './objects.js';
 import { gizmoTarget, importMesh, loadImports } from './imports.js';
 import { applyPrefs, bindGutters, renderMessages, updateButtons, updateTitle } from './layout.js';
 import { libIncludes, libMesh } from './libraries.js';
@@ -197,7 +198,14 @@ export async function start() {
       if (id == null) { if (!additive) app.select([]); return; }
       app.select([pickTarget(id, drill, chain || [])], { toggle: additive });
     },
-    onGizmoEnd: (id, deltas) => app.applyChanges(deltas[0].key.startsWith('rotate') ? 'Rotate' : 'Move', [{ id, deltas }]),
+    onGizmoEnd: (id, deltas) => {
+      if (id == null) { // several objects: the move is in world axes
+        const v = [0, 0, 0];
+        for (const d of deltas) v['xyz'.indexOf(d.key.slice(-1))] = d.delta;
+        return moveAll(v);
+      }
+      return app.applyChanges(deltas[0].key.startsWith('rotate') ? 'Rotate' : 'Move', [{ id, deltas }]);
+    },
     onFaceSnap: (a, b) => finishFaceSnap(a, b),
     onAxisSnap: (a, b) => finishAxisSnap(a, b),
     onMeasure: (a, b) => showMeasure(a, b),

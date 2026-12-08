@@ -76,7 +76,9 @@ app.reloadImport = function reloadImport(n) {
 
 /** What the gizmo acts on: the single selected, visible object. */
 export function gizmoTarget() {
-  if (app.selection.length !== 1 || app.manual) return null;
+  if (app.manual) return null;
+  if (app.selection.length > 1) return multiTarget();
+  if (app.selection.length !== 1) return null;
   const info = app.scene.nodes.get(app.selection[0]);
   if (!info || !info.visible || info.node.type === 'module') return null;
   if (M.lockedBy(app.project, info.node.id)) return null; // parts of a locked group do not move alone
@@ -104,3 +106,20 @@ app.applyChanges = async function applyChanges(label, changes) {
   return app.commit(label, (p) => M.applyChanges(p, changes, policy));
 };
 
+
+/** Several objects selected: one move gizmo at the centre of them all (no rotation). */
+function multiTarget() {
+  const ids = M.topmost(app.project, app.selection);
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  const all = [];
+  for (const id of ids) {
+    const info = app.scene.nodes.get(id);
+    if (!info || !info.visible || info.node.type === 'module' || M.lockedBy(app.project, id)) return null;
+    const b = M.worldBounds(app.scene, info.node);
+    if (b) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], b.min[k]); hi[k] = Math.max(hi[k], b.max[k]); }
+    all.push(...[...M.walk([info.node])].map(({ node }) => node.id));
+  }
+  if (!Number.isFinite(lo[0])) return null;
+  const c = lo.map((v, k) => (v + hi[k]) / 2);
+  return { id: null, multi: ids, ids: all, t: c, r: [0, 0, 0], numT: [false, false, false], world: G.nodeMatrix(c, [0, 0, 0]), parent: G.identity() };
+}
