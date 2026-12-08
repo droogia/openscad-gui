@@ -16,14 +16,14 @@ import { validateName, evaluateParams, lookupIn } from './params.js';
 import * as G from './geometry.js';
 
 export const FORMAT = 1;
-export const PRIMITIVES = ['cube', 'cylinder', 'sphere', 'torus', 'prism', 'revolve', 'text', 'import'];
+export const PRIMITIVES = ['cube', 'cylinder', 'sphere', 'torus', 'prism', 'revolve', 'text', 'import', 'libcall'];
 export const CONTAINERS = ['group', 'union', 'difference', 'intersection', 'for', 'hull', 'minkowski', 'mirror', 'scale'];
 /** Containers whose type can be switched in the properties (they have no fields of their own). */
 export const SWITCHABLE = ['group', 'union', 'difference', 'intersection', 'hull', 'minkowski'];
 export const LOOP_LIMIT = 500; // iterations drawn per loop
 export const TYPE_LABEL = {
   cube: 'Cube', cylinder: 'Cylinder', sphere: 'Sphere', torus: 'Torus', prism: 'Prism', revolve: 'Revolved',
-  text: 'Text', import: 'Imported STL', group: 'Group',
+  text: 'Text', import: 'Imported STL', libcall: 'Library shape', group: 'Group',
   union: 'Union', difference: 'Difference', intersection: 'Intersection', for: 'For',
   hull: 'Hull', minkowski: 'Minkowski', mirror: 'Mirror', scale: 'Scale', module: 'Shape', instance: 'Linked copy',
 };
@@ -55,6 +55,10 @@ export function makeNode(p, type) {
     case 'text': Object.assign(n, { text: 'Text', size: num(10), h: num(2), font: 'Liberation Sans', halign: 'center', valign: 'center', center: true }); break;
     // import(file): a path relative to the .scad file, or absolute
     case 'import': Object.assign(n, { file: '' }); break;
+    // a module of an include file: module(name = value, …); args hold the OpenSCAD text
+    // of each argument given (any OpenSCAD value: numbers, vectors, strings…);
+    // extrude: height for a 2D module (linear_extrude), or null
+    case 'libcall': Object.assign(n, { module: '', file: '', args: {}, extrude: null, center: true }); break;
     // mirror([1, 0, 0]) across the plane through the origin; keep: also the original
     case 'mirror': Object.assign(n, { axis: 'x', keep: true, children: [] }); break;
     case 'scale': Object.assign(n, { factor: [num(1), num(1), num(1)], children: [] }); break;
@@ -120,6 +124,7 @@ export function slots(n) {
   if (n.type === 'prism') add('h', n, 'h');
   if (n.type === 'revolve') add('angle', n, 'angle');
   if (n.type === 'text') ['size', 'h'].forEach((k) => add(k, n, k));
+  if (n.type === 'libcall' && n.extrude) add('extrude', n, 'extrude');
   if (n.points) n.points.forEach((pt, i) => { add(`pt.${i}.x`, pt, 0); add(`pt.${i}.y`, pt, 1); });
   if (['cylinder', 'sphere', 'torus', 'revolve'].includes(n.type) && n.fn) add('fn', n, 'fn');
   if (n.type === 'for') ['start', 'end', 'step', 'value'].forEach((k) => add(k, n, k));
@@ -187,7 +192,33 @@ export function renameLoopVar(p, id, to) {
   if (err) throw new ExprError(err);
   f.node.variable = to;
   for (const s of slots(f.node)) if (/^(translate|rotate)\./.test(s.key)) s.set(rename(s.get(), from, to));
-  for (const ch of f.node.children) for (const { node } of walk([ch])) for (const s of slots(node)) s.set(rename(s.get(), from, to));
+  for (const ch of f.node.children) {
+    for (const { node } of walk([ch])) {
+      for (const s of slots(node)) s.set(rename(s.get(), from, to));
+      if (node.type === 'libcall') for (const k of Object.keys(node.args)) node.args[k] = renameRaw(node.args[k], from, to);
+    }
+  }
+}
+
+/** Names used in OpenSCAD text (outside strings): for library-shape arguments. */
+export function rawRefs(text) {
+  const out = new Set();
+  const noStrings = String(text).replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  for (const m of noStrings.matchAll(/[A-Za-z_$][A-Za-z0-9_]*/g)) out.add(m[0]);
+  return out;
+}
+
+/** Rename a name in OpenSCAD text, leaving strings alone. */
+export function renameRaw(text, from, to) {
+  return String(text).split(/("(?:[^"\\]|\\.)*")/).map((part, i) => (i % 2 ? part : part.replace(new RegExp(`(?<![\\w$])${from.replace(/[$]/g, '\\$')}(?![\\w])`, 'g'), to))).join('');
+}
+
+/** Every name a node uses: its expressions and, for library shapes, its arguments. */
+export function nodeRefs(n) {
+  const out = new Set();
+  for (const s of activeSlots(n)) for (const r of references(s.get())) out.add(r);
+  if (n.type === 'libcall') for (const v of Object.values(n.args)) for (const r of rawRefs(v)) out.add(r);
+  return out;
 }
 
 // ---------------------------------------------------------------- parameters
@@ -197,6 +228,7 @@ export function usages(p, name) {
   const nodes = [];
   for (const { node } of walk(trees(p))) {
     const keys = activeSlots(node).filter((s) => references(s.get()).has(name)).map((s) => s.key);
+    if (node.type === 'libcall') for (const [k, v] of Object.entries(node.args)) if (rawRefs(v).has(name)) keys.push(`arg.${k}`);
     if (keys.length) nodes.push({ node, keys });
   }
   const params = p.params.filter((q) => references(q.expr).has(name)).map((q) => q.name);
@@ -221,7 +253,10 @@ export function renameParam(p, from, to) {
     if (q.name === from) { q.name = to; q.kind = 'user'; }
   }
   if (p.fn) p.fn = rename(p.fn, from, to);
-  for (const { node } of walk(trees(p))) for (const s of slots(node)) s.set(rename(s.get(), from, to));
+  for (const { node } of walk(trees(p))) {
+    for (const s of slots(node)) s.set(rename(s.get(), from, to));
+    if (node.type === 'libcall') for (const k of Object.keys(node.args)) node.args[k] = renameRaw(node.args[k], from, to);
+  }
 }
 
 export function deleteParam(p, name) {
@@ -599,7 +634,7 @@ export function loopValues(n, ev) {
  * local mesh (primitives), role ('solid' | 'subtract' | 'intersect'), visibility and
  * the loop values in effect (`scope`).
  */
-export function evaluateScene(p, { importMesh = () => null } = {}) {
+export function evaluateScene(p, { importMesh = () => null, libMesh = () => null } = {}) {
   const evaluated = evaluateParams(p.params);
   const errors = [], seen = new Set();
   const out = new Map(), instances = [];
@@ -687,6 +722,14 @@ export function evaluateScene(p, { importMesh = () => null } = {}) {
       } else if (n.type === 'text') {
         info.mesh = G.textBox(n.text, Math.max(val(n, 'size', n.size, 10), 1e-6), Math.max(val(n, 'h', n.h, 1), 1e-6), n.halign, n.valign, n.center);
         info.approximate = true;
+      } else if (n.type === 'libcall') {
+        // the mesh comes from OpenSCAD (rendered in the background by the application)
+        const m = n.module ? libMesh(n, scope) : null;
+        if (m && m.error) report(n.id, 'module', m.error);
+        info.mesh = m && m.positions ? m : G.cubeMesh([10, 10, 10], true);
+        info.placeholder = !(m && m.positions);
+        info.pending = m === null && !!n.module;
+        if (n.extrude) val(n, 'extrude', n.extrude, 1);
       } else if (n.type === 'import') {
         const m = n.file ? importMesh(n) : null;
         if (m && m.error) report(n.id, 'file', m.error);

@@ -771,3 +771,73 @@ test('linked copies: OpenSCAD renders the same', { skip: !hasOpenscad() && 'Open
   const mine = M.worldBounds(M.evaluateScene(p), g);
   for (let k = 0; k < 3; k++) assert.ok(Math.abs(box.min[k] - mine.min[k]) < 1e-3 && Math.abs(box.max[k] - mine.max[k]) < 1e-3, `${box.min},${box.max} vs ${mine.min},${mine.max}`);
 });
+
+import { scanLibrary, signature } from '../web/js/core/library.js';
+import { setExternal } from '../web/js/core/params.js';
+
+const SAMPLE_LIB = `/*****************************/
+/***- units -***/
+mm = 1;
+cm = (10 * mm);    // [10]
+eps = 0.01; // small overlap for cuts
+AX = [1, 0, 0];
+_internal = 3;
+
+// --------------------------------
+//  plate()
+// --------------------------------
+//  A plate with a hole.
+module plate(size = [20, 10, 2], hole = 3, label = "a;b{c", center = false) {
+    difference() { cube(size, center = center); if (hole > 0) cylinder(h = 10, d = hole); }
+}
+
+module profile_t(w, h) {   // 2D
+    square([w, h]);
+}
+
+module _helper() { }
+
+function half(x) = x / 2;
+include <other.scad>
+`;
+
+test('library scanner: modules, functions, constants, help, values', () => {
+  const r = scanLibrary(SAMPLE_LIB);
+  assert.deepEqual(r.modules.map((m) => m.name), ['plate', 'profile_t']);
+  assert.equal(signature(r.modules[0]), 'size=[20, 10, 2], hole=3, label="a;b{c", center=false');
+  assert.equal(r.modules[0].doc, 'plate()\nA plate with a hole.');
+  assert.equal(r.modules[1].doc, '2D');
+  assert.deepEqual(r.functions.map((f) => f.name), ['half']);
+  assert.deepEqual(r.constants.map((c) => [c.name, c.value]), [['mm', 1], ['cm', 10], ['eps', 0.01], ['AX', null]]);
+  assert.equal(r.constants[1].doc, '');                  // a Customizer range is not help
+  assert.equal(r.constants[2].doc, 'small overlap for cuts');
+  assert.deepEqual(r.includes, [{ kind: 'include', path: 'other.scad' }]);
+});
+
+test('library shapes and constants: names, code, renaming', () => {
+  setExternal(new Map([['mm', 1], ['eps', 0.01], ['AX', null]]));
+  try {
+    const p = M.newProject();
+    p.fn = null;
+    assert.throws(() => M.addParam(p, 'eps', num(1)), /include file/);
+    M.addParam(p, 'w', parse('20 * mm'));
+    const s = M.insert(p, M.makeNode(p, 'libcall'));
+    s.module = 'plate';
+    s.args = { size: '[w, 10, 2]', label: '"w stays"', hole: 'w / 4' };
+    let { text } = generate(p, { includes: [{ path: 'C:\\libs\\plate.scad', names: ['plate()', 'mm'] }] });
+    assert.ok(text.includes('include <C:/libs/plate.scad> /* plate(), mm */'), text);
+    assert.ok(text.includes('plate(size = [w, 10, 2], label = "w stays", hole = w / 4);'), text);
+    assert.equal(M.evaluateScene(p).evaluated.values.get('w'), 20);
+    assert.equal(M.usages(p, 'w').count, 2);
+    M.renameParam(p, 'w', 'width');
+    assert.deepEqual(s.args, { size: '[width, 10, 2]', label: '"w stays"', hole: 'width / 4' });
+    s.extrude = num(5);
+    ({ text } = generate(p));
+    assert.ok(text.includes('linear_extrude(height = 5, center = true)\n    plate('), text);
+    // a vector constant is known but not a number
+    M.addParam(p, 'bad', parse('AX'));
+    assert.match(M.evaluateScene(p).evaluated.errors.get('bad'), /not a plain number/);
+  } finally {
+    setExternal(new Map());
+  }
+});

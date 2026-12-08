@@ -18,7 +18,7 @@ export function renderProps(el, app) {
     el.append(
       h('div', { class: 'note', text: `${selection.length} objects selected: ${names.join(', ')}` }),
       h('div', { class: 'note', text: M.siblings(project, selection)
-        ? 'Use Union, Difference, Intersection or Group in the toolbar to combine them. For Difference, the first one in the tree is the base.'
+        ? 'Use the Combine menu (Union, Difference, Group, …) to combine them. For Difference, the first one in the tree is the base.'
         : 'They are in different groups: move them into the same group to combine them.' }),
     );
     alignSection(el, app);
@@ -165,6 +165,7 @@ export function renderProps(el, app) {
     if (info && info.placeholder) box.append(h('div', { class: 'note', text: 'Not loaded: a 10 mm placeholder cube is shown.' }));
     else if (info && info.mesh) box.append(h('div', { class: 'readout', text: `${info.mesh.indices.length / 3} triangles` }));
   }
+  if (n.type === 'libcall') libSection(box, app, n);
   if (n.type === 'for') loopSection(box, app, n);
 
   // ---- placement
@@ -373,4 +374,41 @@ function pointsSection(box, app, n, title, hint) {
     );
   });
   box.append(grid);
+}
+
+// ---- a module of an include file: one field per argument, read from the file
+function libSection(box, app, n) {
+  const found = app.findModule ? app.findModule(n.module) : null;
+  const file = found ? found.lib.name : (n.file ? String(n.file).split(/[\\/]/).pop() : '?');
+  box.append(h('h4', {}, `${n.module}() `, h('small', { text: `— from ${file}` })));
+  if (found && found.module.doc) box.append(h('div', { class: 'note libdoc', text: found.module.doc }));
+  if (!found) box.append(h('div', { class: 'note', text: app.libs && app.libs.length ? `${n.module}() is not in the include files: Library → Include files…` : 'The include files are not loaded (desktop application only): the arguments can still be edited.' }));
+  const names = found ? found.module.params.map((q) => q.name) : [];
+  for (const k of Object.keys(n.args)) if (!names.includes(k)) names.push(k);
+  const defs = new Map(found ? found.module.params.map((q) => [q.name, q.def]) : []);
+  box.append(h('div', { class: 'note', text: 'Any OpenSCAD value: numbers, parameters, vectors [x, y, z], "strings", true/false. Empty = the default shown in grey.' }));
+  for (const k of names) {
+    const d = defs.get(k);
+    const inp = h('input', { type: 'text', value: n.args[k] ?? '', placeholder: d === null || d === undefined ? '(required)' : d, spellcheck: 'false' });
+    inp.addEventListener('change', () => {
+      const v = inp.value.trim();
+      if (v === (n.args[k] ?? '')) return;
+      app.commit(`${n.module}: ${k}`, () => { if (v) n.args[k] = v; else delete n.args[k]; });
+    });
+    box.append(row(k, inp));
+  }
+  const extra = h('input', { type: 'text', placeholder: 'name = value', spellcheck: 'false', title: 'An argument not listed above' });
+  extra.addEventListener('change', () => {
+    const m = /^\s*([A-Za-z_$][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$/.exec(extra.value);
+    if (!m) { app.message('error', 'Write the argument as name = value'); return; }
+    app.commit(`${n.module}: ${m[1]}`, () => { n.args[m[1]] = m[2]; });
+  });
+  box.append(row('+ argument', extra));
+  box.append(flags([check('2D shape: extrude', !!n.extrude, (v) => app.commit('Extrude', () => { n.extrude = v ? num(10) : null; }))]));
+  if (n.extrude) {
+    box.append(exprRow(app, n, 'Height', 'extrude', () => n.extrude, (e) => { n.extrude = e; }, { arrows: 'size', title: 'linear_extrude height' }));
+    box.append(flags([check('Centered', n.center, (v) => app.commit('Center', () => { n.center = v; }))]));
+  }
+  const st = app.libStatus ? app.libStatus(n) : '';
+  if (st) box.append(h('div', { class: 'note', text: st }));
 }

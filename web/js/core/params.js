@@ -6,10 +6,17 @@
 
 import { parse, evaluate, references, RESERVED, IDENT, ExprError } from './expr.js';
 
+// Values defined by the include files (library constants): name → number, or null when
+// the value is not a plain number (a vector, a string, …). Set by the application.
+let EXTERNAL = new Map();
+export function setExternal(map) { EXTERNAL = map; }
+export const external = () => EXTERNAL;
+
 export function validateName(name, params, exceptName = null) {
   if (!IDENT.test(name)) return 'a name must start with a letter or _ and contain only letters, digits and _';
   if (RESERVED.has(name)) return `'${name}' is an OpenSCAD keyword or built-in name`;
   if (params.some((p) => p.name === name && p.name !== exceptName)) return `'${name}' already exists`;
+  if (EXTERNAL.has(name)) return `'${name}' is defined by an include file`;
   return null;
 }
 
@@ -44,7 +51,7 @@ export function evaluateParams(params) {
     if (values.has(name)) return values.get(name);
     if (errors.has(name)) throw new ExprError(errors.get(name));
     const p = byName.get(name);
-    if (!p) throw new ExprError(`unknown parameter '${name}'`);
+    if (!p) return externalValue(name);
     if (visiting.has(name)) throw new ExprError(`circular reference through '${name}'`);
     visiting.add(name);
     try {
@@ -68,15 +75,24 @@ export function lookupIn(evaluated) {
   return (name) => {
     if (evaluated.values.has(name)) return evaluated.values.get(name);
     if (evaluated.errors.has(name)) throw new ExprError(`'${name}': ${evaluated.errors.get(name)}`);
-    throw new ExprError(`unknown parameter '${name}'`);
+    return externalValue(name);
   };
+}
+
+function externalValue(name) {
+  if (EXTERNAL.has(name)) {
+    const v = EXTERNAL.get(name);
+    if (typeof v === 'number') return v;
+    throw new ExprError(`'${name}' (from an include file) is not a plain number`);
+  }
+  throw new ExprError(`unknown parameter '${name}'`);
 }
 
 /** Parse text for a parameter value, checking that it only refers to known names. */
 export function parseChecked(text, params) {
   const e = parse(text);
   for (const n of references(e)) {
-    if (!params.some((p) => p.name === n)) throw new ExprError(`unknown parameter '${n}'`);
+    if (!params.some((p) => p.name === n) && !EXTERNAL.has(n)) throw new ExprError(`unknown parameter '${n}'`);
   }
   return e;
 }

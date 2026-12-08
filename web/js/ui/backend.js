@@ -32,7 +32,7 @@ export async function savePrefs(prefs) {
 
 // ---------------------------------------------------------------- files
 
-export const openDialog = (filters, title) => T.dialog.open({ multiple: false, directory: false, filters, title });
+export const openDialog = (filters, title, multiple = false) => T.dialog.open({ multiple, directory: false, filters, title });
 export const saveDialog = (defaultPath, filters, title) => T.dialog.save({ defaultPath, filters, title });
 
 export const readText = (path) => invoke('read_text', { path });

@@ -48,6 +48,7 @@ Every object is rotated about its own origin first and translated afterwards
 
 | Area | What it does |
 |---|---|
+| **Menu bar** (top) | File, Edit, Add, Combine, Tools, View, OpenSCAD, Library, Help. Every command is there with its icon and shortcut; next to the menus, the selected object (icon, name, type and main sizes) and the file name. Commands that need the desktop application are shown greyed out in the browser. |
 | **Objects** (left, top) | The model tree. Click to select, Ctrl+click to add to the selection, Shift+click for a range, double-click to rename, ◉ to hide/show. Drag objects to reorder them or to move them into or out of groups and operations (drop on the middle of a group's row to put it inside). ▲ ▼ reorder, ⇥ In moves an object into the group or operation just above it, ⇤ Out moves it out. |
 | **Properties** (left, bottom) | Size, translation and rotation of the selected object. Every field takes a number, a parameter name or an expression (`base_height + 2`); a name that does not exist yet is offered for creation. The arrow buttons change the value by one step: − + for sizes, ← → ↙ ↗ ↓ ↑ to move along X, Y, Z, ↻ ↺ to rotate. Hold them to repeat (one undo step per hold); Shift gives ×10 for sizes and moves, 90° for rotations. Rotation angles from the arrows, the gizmo and typed numbers stay within ±360 (375 → 15). **P** turns the value into a named parameter. **Align** moves objects so that their min, center or max along X, Y or Z match the last one selected (or, with one object, the origin: Z ⤓ puts it on the print bed). The World readout shows where the object really is. |
 | **Viewport** (centre) | Orbit with the left mouse button, pan with the right one, zoom with the wheel. Click an object to select it: objects in a group, operation or loop are selected as a whole (the top-level one), so moving, rotating and duplicating act on the whole group. Double-click to go one level inside; once inside, clicks select at that level until you click elsewhere. The tree always selects exactly what you click. **✥ Move** (T) and **⟳ Rotate** (R) show a gizmo on the selected object: drag an arrow or a plane to move it, a ring to turn it. The rings are a gimbal of OpenSCAD's `rotate([x, y, z])`, so each one changes exactly one angle. A drag is one undo step and follows the same offset rules as the arrow buttons. **Snap** makes moves land on multiples of the translation step and turns go by the rotation step. **⧉ Face snap** (S): click a face of the selected object, then a face of another one; the object moves (without turning) so that the two faces lie on the same plane, resting against each other or flush. The face under the pointer is shown in green when it is parallel, red when it is not. **Center** also centres the first face on the second. Face snap and Align are **parametric** when they can be: for primitives turned by multiples of 90° (not inside loops or turned groups) they write an expression from the other object's parameters, e.g. a peg on a plate gets Z = `base_height / 2 + peg_h / 2`, so it follows when the plate changes; otherwise they write numbers (Preferences → Parametric snapping). The **view cube** in the corner turns with the view: click a face, an edge or a corner to look from there, drag it to turn the view. Fit (F), perspective/orthographic, grid. In a difference the subtracted objects are red ghosts, in an intersection the operands are translucent blue. |
@@ -62,7 +63,7 @@ Difference, Intersection or Group. For Difference the first object in the tree i
 base, the others are subtracted; ▲ ▼ change which one is first. Adding an object while
 a group or operation is selected puts it inside.
 
-**Shapes.** Cube, Cylinder and Sphere are in the toolbar; **More ▾** adds:
+**Shapes** (Add menu): Cube, Cylinder, Sphere and
 *Torus* (ring and tube radius), *Prism* (a polygon extruded along Z: edit its corners in
 the point list, ✚ inserts a point half way to the next, ✕ removes one), *Revolved
 profile* (a polygon turned around Z by an angle: x = distance from the axis, y =
@@ -70,8 +71,7 @@ height), *Text* (text, size, height, font, alignment; the viewport shows a box o
 the right size, Render shows the letters) and *Import STL* (a file next to the `.scad`
 file, or any path; the viewport shows the real mesh, so it can be snapped to).
 
-**Operations.** Union, Difference, Intersection and Group are in the toolbar; **Ops ▾**
-adds *Hull* (the convex envelope of the objects inside: the viewport shows the real
+**Operations** (Combine menu): Union, Difference, Intersection, Group, and *Hull* (the convex envelope of the objects inside: the viewport shows the real
 result, the parts as ghosts), *Minkowski* (sweeps one shape around another, e.g. a cube
 and a small sphere for rounded edges; the viewport result is exact for convex shapes),
 *Mirror* (across the X, Y or Z plane through the group's origin, optionally keeping the
@@ -84,6 +84,36 @@ object tree, and each copy places it with its own translation and rotation. Chan
 objects inside the shape once and every copy follows; *Make independent* turns a copy
 back into ordinary objects. In the viewport a click selects the copy, a double-click goes
 into its shape.
+
+**Section view** (View → Cut along X / Y / Z): the viewport hides everything beyond a
+plane; the slider in the corner moves it, ⇄ shows the other side, ✕ ends the cut. It
+changes only the view, not the model.
+
+**Libraries (include files)** — desktop application. *Library → Include files…* lists
+the `.scad` files you include in your designs, by full path (e.g.
+`C:/Portable/openscad/constants.scad`); they are kept in the preferences and included in
+every project, in that order:
+
+```scad
+include <C:/Portable/openscad/constants.scad> /* mm, cm, inch, M3, M4, eps, … */
+include <C:/Portable/openscad/rounded.scad> /* rcube(), rcylinder(), fillet(), round_edge() */
+```
+
+Nothing about them is built into the program: everything is read from the files when
+the program starts (*Library → Read the files again* after editing them).
+a) **Values** defined in the files (`mm = 1;`, `M3 = 3;`, `eps = 0.01;`) can be used in
+   any field and expression, like parameters (`4 * mm`, `M3 + eps`); the Library menu
+   lists them with their value, a click copies the name.
+b) **Modules** become shapes: *Add → Library shape* or the file's submenu in the Library
+   menu. Their properties have one field per argument, read from the module's
+   definition, with the default shown in grey (empty = default; any OpenSCAD value:
+   numbers, parameters, vectors, strings). The comment above a module is shown as its
+   help. A module that makes a 2D shape gets *2D shape: extrude* (`linear_extrude`).
+   The viewport shows the real shape, drawn by OpenSCAD in the background (a grey box
+   while it is being drawn, and in the browser); it can be moved, rotated, snapped and
+   combined like any other object.
+c) **Functions** are listed for reference (they can be used in hand-written code).
+Names starting with `_` are treated as private and not listed.
 
 **Measure** (⟷, M): click two points (corners snap when the pointer is near one): the
 panel shows the distance and ΔX/ΔY/ΔZ, plus the gap between the two faces when they are
@@ -140,7 +170,7 @@ AMF through OpenSCAD.
 Ctrl+Y redo, Ctrl+D duplicate, Ctrl+Shift+D linked copy, Ctrl+G group, Del delete, Esc deselect (or cancel face
 snap), F fit, F5 render, T move gizmo, R rotate gizmo (press again to hide it), S face snap, M measure.
 
-**Preferences** (⚙): OpenSCAD location (found automatically in the usual places),
+**Preferences** (Edit → Preferences): OpenSCAD location (found automatically in the usual places),
 translation and rotation steps (arrow buttons and gizmo snap), grid spacing (drawn grid
 only, independent of the snap), face snap tolerance, UI text size, automatic check and save, binary STL.
 

@@ -10,67 +10,11 @@
 </script>
 </head>
 <body>
-<header id="toolbar">
+<header id="menubar">
   <div class="brand">&gt; OpenSCAD GUI_ <i id="app-version"></i></div>
-  <div class="tb-group">
-    <button data-cmd="new" title="New project (Ctrl+N)">New</button>
-    <button data-cmd="open" title="Open project (Ctrl+O)">Open</button>
-    <button data-cmd="save" title="Save (Ctrl+S)">Save</button>
-    <button data-cmd="saveAs" title="Save as (Ctrl+Shift+S)">Save As</button>
-  </div>
-  <div class="tb-group">
-    <button data-cmd="undo" title="Undo (Ctrl+Z)">↶ Undo</button>
-    <button data-cmd="redo" title="Redo (Ctrl+Y)">↷ Redo</button>
-  </div>
-  <div class="tb-group">
-    <span class="tb-label">Add</span>
-    <button data-cmd="addCube" title="Add a cube">▣ Cube</button>
-    <button data-cmd="addCylinder" title="Add a cylinder">⌭ Cylinder</button>
-    <button data-cmd="addSphere" title="Add a sphere">◯ Sphere</button>
-    <span class="menu-wrap">
-      <button data-menu="more-shapes" title="More shapes">More ▾</button>
-      <span class="menu" id="more-shapes" hidden>
-        <button data-cmd="addTorus">◎ Torus</button>
-        <button data-cmd="addPrism">⬠ Prism (extruded polygon)</button>
-        <button data-cmd="addRevolve">⏚ Revolved profile</button>
-        <button data-cmd="addText">T Text</button>
-        <button data-cmd="addImport">⇩ Import STL…</button>
-      </span>
-    </span>
-  </div>
-  <div class="tb-group">
-    <button data-cmd="wrapUnion" title="Union of the selected objects">∪ Union</button>
-    <button data-cmd="wrapDifference" title="Difference: the first selected object (in tree order) is the base">∖ Difference</button>
-    <button data-cmd="wrapIntersection" title="Intersection of the selected objects">∩ Intersection</button>
-    <span class="menu-wrap">
-      <button data-menu="more-ops" title="More operations on the selected objects">Ops ▾</button>
-      <span class="menu" id="more-ops" hidden>
-        <button data-cmd="wrapHull" title="hull(): the convex envelope of the selected objects">⬡ Hull</button>
-        <button data-cmd="wrapMinkowski" title="minkowski(): sweep one shape around another (e.g. a cube with a sphere for rounded edges)">⊕ Minkowski</button>
-        <button data-cmd="wrapMirror" title="mirror(): mirror image across a plane through the group origin, optionally keeping the original">⇋ Mirror</button>
-        <button data-cmd="wrapScale" title="scale(): stretch the selected objects">⤢ Scale</button>
-      </span>
-    </span>
-    <button data-cmd="wrapGroup" title="Group the selected objects (Ctrl+G)">⊞ Group</button>
-    <button data-cmd="wrapFor" title="Repeat the selected objects with a for loop">∀ Loop</button>
-    <button data-cmd="pattern" title="Repeat the selected objects: row, grid, circle or mirrored pair">⁙ Pattern…</button>
-    <button data-cmd="unwrap" title="Ungroup: replace the selected group or operation by its children">Ungroup</button>
-  </div>
-  <div class="tb-group">
-    <button data-cmd="duplicate" title="Duplicate (Ctrl+D)">Duplicate</button>
-    <button data-cmd="linkedCopy" title="Linked copy (Ctrl+Shift+D): copies that share one shape; change it once, all follow">⧈ Linked copy</button>
-    <button data-cmd="delete" title="Delete (Del)">Delete</button>
-  </div>
-  <div class="tb-group">
-    <span class="tb-label">OpenSCAD</span>
-    <button data-cmd="launch" title="Open the project in OpenSCAD">Open in OpenSCAD</button>
-    <button data-cmd="render" title="Render with OpenSCAD from the viewport camera (F5)">Render</button>
-    <button data-cmd="check" title="Check the source with OpenSCAD">Check</button>
-    <button data-cmd="export" title="Export STL, 3MF, … through OpenSCAD">Export…</button>
-  </div>
-  <div class="tb-group right">
-    <button data-cmd="prefs" title="Preferences">⚙ Preferences</button>
-  </div>
+  <nav id="menus"></nav>
+  <div id="menu-info"></div>
+  <div id="menu-file"></div>
 </header>
 
 <main id="main">
@@ -154,6 +98,7 @@
 <footer id="status">
   <span id="st-file"></span>
   <span id="st-job"></span>
+  <span id="st-lib"></span>
   <span id="st-openscad"></span>
 </footer>
 

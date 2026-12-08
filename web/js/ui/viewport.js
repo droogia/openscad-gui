@@ -38,6 +38,8 @@ export class Viewport {
     this.onFaceSnap = onFaceSnap;
     this.holders = new Map(); // node id → displayed group (primitives)
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer.localClippingEnabled = true;
+    this.section = null; // { axis, flip, pos, plane }
     this.renderer.setPixelRatio(window.devicePixelRatio || 1);
     this.renderer.setClearColor(0x161a18);
     el.appendChild(this.renderer.domElement);
@@ -153,13 +155,14 @@ export class Viewport {
         transparent, opacity: style.opacity, depthWrite: !transparent, side: THREE.DoubleSide,
         emissive: sel ? 0x0d3a08 : 0x000000,
         polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+        clippingPlanes: this.clipPlanes(),
       });
       const mesh = new THREE.Mesh(flat, mat);
       mesh.userData.id = id;
       mesh.renderOrder = transparent ? 2 : 0;
       const edges = new THREE.LineSegments(
         new THREE.EdgesGeometry(flat, 25),
-        new THREE.LineBasicMaterial({ color: sel ? SELECTED_EDGE : style.edge, transparent: transparent && !sel, opacity: sel ? 1 : 0.8 }),
+        new THREE.LineBasicMaterial({ color: sel ? SELECTED_EDGE : style.edge, transparent: transparent && !sel, opacity: sel ? 1 : 0.8, clippingPlanes: this.clipPlanes() }),
       );
       const holder = new THREE.Group();
       holder.matrixAutoUpdate = false;
@@ -274,6 +277,69 @@ export class Viewport {
   get isOrtho() { return this.camera === this.ortho; }
 
   setGrid(on) { this.grid.visible = on; this.render(); }
+
+  // ---------------------------------------------------------------- section view
+  //
+  // A display cut: everything on one side of a plane across X, Y or Z is hidden. The
+  // model is not changed. A slider in the corner moves the plane.
+
+  clipPlanes() { return this.section ? [this.section.plane] : []; }
+
+  setSection(axis, flip = false) {
+    if (axis === null || axis === undefined) {
+      this.section = null;
+    } else {
+      const box = this.bounds();
+      const lo = box.isEmpty() ? -50 : box.min.getComponent(axis) - 1;
+      const hi = box.isEmpty() ? 50 : box.max.getComponent(axis) + 1;
+      const keep = this.section && this.section.axis === axis;
+      const pos = keep ? this.section.pos : (lo + hi) / 2;
+      const f = keep ? (flip ? !this.section.flip : this.section.flip) : false;
+      const n = new THREE.Vector3(axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0).multiplyScalar(f ? 1 : -1);
+      // the plane keeps the points where n·p + c ≥ 0
+      this.section = { axis, flip: f, pos, lo: Math.min(lo, pos), hi: Math.max(hi, pos), plane: new THREE.Plane(n, f ? -pos : pos) };
+    }
+    this.updateSectionUi();
+    this.models.traverse((o) => { if (o.material) { o.material.clippingPlanes = this.clipPlanes(); o.material.needsUpdate = true; } });
+    this.render();
+  }
+
+  setSectionPos(pos) {
+    const s = this.section;
+    if (!s) return;
+    s.pos = pos;
+    s.plane.constant = s.flip ? -pos : pos;
+    this.render();
+  }
+
+  updateSectionUi() {
+    if (!this.sectionUi) {
+      this.sectionUi = document.createElement('div');
+      this.sectionUi.className = 'section-ui';
+      this.el.appendChild(this.sectionUi);
+    }
+    const s = this.section, ui = this.sectionUi;
+    ui.hidden = !s;
+    if (!s) return;
+    ui.replaceChildren();
+    const A = 'XYZ'[s.axis];
+    const label = document.createElement('span');
+    const range = document.createElement('input');
+    range.type = 'range';
+    range.min = s.lo; range.max = s.hi; range.step = (s.hi - s.lo) / 400; range.value = s.pos;
+    const show = () => { label.textContent = `Section ${A} = ${(+range.value).toFixed(2)}${s.flip ? '  (other side)' : ''}`; };
+    range.addEventListener('input', () => { this.setSectionPos(+range.value); show(); });
+    show();
+    const flipBtn = document.createElement('button');
+    flipBtn.textContent = '⇄';
+    flipBtn.title = 'Keep the other side';
+    flipBtn.onclick = () => this.setSection(s.axis, true);
+    const off = document.createElement('button');
+    off.textContent = '✕';
+    off.title = 'No section';
+    off.onclick = () => this.setSection(null);
+    ui.append(label, range, flipBtn, off);
+  }
 
   setGridSize(size) {
     if (!(size > 0) || size === this.gridSize) return;

@@ -24,7 +24,7 @@ export function renderTree(el, app) {
   const errIds = new Set(scene.errors.map((e) => e.id));
   el.replaceChildren();
   if (!project.root.length) {
-    el.append(h('div', { class: 'empty-hint', text: 'Empty project. Add a cube, cylinder or sphere from the toolbar.' }));
+    el.append(h('div', { class: 'empty-hint', text: 'Empty project. Add a cube, cylinder, sphere… from the Add menu.' }));
     return;
   }
 

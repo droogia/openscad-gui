@@ -2,8 +2,8 @@
 
 import * as M from '../core/model.js';
 import { variable, print, parse, references, ExprError, isNum, num } from '../core/expr.js';
-import { validateName } from '../core/params.js';
-import { generate } from '../core/codegen.js';
+import { validateName, setExternal, external, dependencyOrder } from '../core/params.js';
+import { generate, statementOf } from '../core/codegen.js';
 import { serialize, deserialize, hashText, baseName, dirName } from '../core/project.js';
 import { parseOutput, parseVersion } from '../core/messages.js';
 import * as B from './backend.js';
@@ -11,13 +11,15 @@ import { h, ask, info, promptText, formDialog } from './dom.js';
 import { Viewport } from './viewport.js';
 import * as G from '../core/geometry.js';
 import * as Par from '../core/parametric.js';
+import { scanLibrary, signature } from '../core/library.js';
 import { renderTree, displayOrder } from './tree.js';
 import { renderProps } from './props.js';
 import { renderParams } from './params-panel.js';
 import { renderSource } from './source-panel.js';
 import { renderDeps } from './depview.js';
+import { MenuBar } from './menu.js';
 
-export const APP_VERSION = 'v001.0';
+export const APP_VERSION = 'v001.1';
 
 const DEFAULT_PREFS = {
   openscadPath: '',
@@ -33,6 +35,7 @@ const DEFAULT_PREFS = {
   snapCenter: false,
   snapTolerance: 3,
   parametricSnap: true,
+  libraries: [],   // full paths of the include files (OpenSCAD libraries)
   layout: {},  // panel sizes in px: left, right (columns), tree, msg, params (heights)
 };
 
@@ -61,10 +64,10 @@ window.openscadGui = app; // handy for debugging from the WebView console
 
 app.refresh = function refresh() {
   const p = app.project;
-  app.scene = M.evaluateScene(p, { importMesh });
+  app.scene = M.evaluateScene(p, { importMesh, libMesh });
   loadImports();
   app.ev = M.evaluator(p, app.scene.evaluated);
-  app.gen = generate(p, { title: `${app.file.name}.scad`, version: APP_VERSION });
+  app.gen = generate(p, { title: `${app.file.name}.scad`, version: APP_VERSION, includes: libIncludes() });
   app.selection = app.selection.filter((id) => M.find(p, id));
   if (!app.selection.includes(app.primary)) app.primary = app.selection[app.selection.length - 1] ?? null;
 
@@ -123,6 +126,210 @@ function pickTarget(hitId, drill, chain = []) {
   }
   return ids[0];
 }
+
+// ---------------------------------------------------------------- libraries (include files)
+//
+// The include files are configured in the preferences (full paths) and included in every
+// project. What they offer — modules, functions, values — is read from the files.
+
+app.libs = []; // [{ path, name, scan, error }]
+
+const baseFile = (path) => String(path).split(/[\\/]/).pop();
+
+function libIncludes() {
+  return (app.prefs.libraries || []).map((path) => {
+    const lib = app.libs.find((l) => l.path === path);
+    const names = lib && lib.scan ? [...lib.scan.modules.map((m) => `${m.name}()`), ...lib.scan.functions.map((f) => `${f.name}()`), ...lib.scan.constants.map((c) => c.name)] : [];
+    return { path, names };
+  });
+}
+
+app.scanLibraries = async function scanLibraries(report = false) {
+  const paths = app.prefs.libraries || [];
+  if (!B.isDesktop) { app.libs = []; return; }
+  app.libs = await Promise.all(paths.map(async (path) => {
+    try {
+      const text = await B.readText(path);
+      return { path, name: baseFile(path), scan: scanLibrary(text) };
+    } catch (e) {
+      return { path, name: baseFile(path), error: String(e.message || e) };
+    }
+  }));
+  const values = new Map();
+  for (const l of app.libs) for (const c of l.scan ? l.scan.constants : []) values.set(c.name, c.value);
+  setExternal(values);
+  libCache.clear();
+  if (report) {
+    const ok = app.libs.filter((l) => l.scan);
+    app.message(ok.length === app.libs.length ? 'ok' : 'warning', `Libraries: ${ok.map((l) => `${l.name} (${l.scan.modules.length} shapes, ${l.scan.functions.length} functions, ${l.scan.constants.length} values)`).join('; ') || 'none'}${app.libs.filter((l) => l.error).map((l) => `; cannot read ${l.path}: ${l.error}`).join('')}`);
+  }
+  for (const l of app.libs) if (l.error && !report) app.message('warning', `Library ${l.path}: ${l.error}`);
+  app.refresh();
+};
+
+const short = (t, n) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
+
+app.libraryMenu = function libraryMenu() {
+  if (!B.isDesktop) return [{ heading: 'Libraries need the desktop application' }];
+  if (!app.libs.length) return [{ heading: 'No include files: Library → Include files…' }];
+  return app.libs.map((l) => ({
+    icon: '📄', label: l.name, detail: l.scan ? `${l.scan.modules.length} shapes · ${l.scan.constants.length} values` : 'cannot be read',
+    hint: l.path, desktop: true,
+    sub: () => {
+      if (!l.scan) return [{ heading: `Cannot read: ${l.error}` }];
+      const items = [];
+      if (l.scan.modules.length) items.push({ heading: 'Shapes (modules): click to add' }, ...l.scan.modules.map((m) => moduleItem(l, m)));
+      if (l.scan.constants.length) {
+        items.push({ heading: 'Values: click to copy the name' }, ...l.scan.constants.map((c) => ({
+          cmd: 'copyName', name: c.name, icon: '≡', label: c.name, detail: c.value !== null ? `= ${+c.value.toFixed(6)}` : short(c.raw, 24),
+          hint: `${c.name} = ${c.raw}${c.doc ? `\n\n${c.doc}` : ''}`,
+        })));
+      }
+      if (l.scan.functions.length) {
+        items.push({ heading: 'Functions (used in OpenSCAD only)' }, ...l.scan.functions.map((f) => ({
+          label: `${f.name}()`, detail: short(signature(f), 36), icon: 'ƒ', enabled: false, hint: f.doc || null,
+        })));
+      }
+      return items.length ? items : [{ heading: 'Nothing found in this file' }];
+    },
+  }));
+};
+
+function moduleItem(l, m) {
+  return { cmd: 'addLib', module: m.name, file: l.path, icon: '❏', label: m.name, detail: `(${short(signature(m), 40)})`, hint: m.doc || `${m.name}(${signature(m)})` };
+}
+
+app.libraryItems = function libraryItems() {
+  if (!app.libs.some((l) => l.scan && l.scan.modules.length)) return [{ heading: 'No shapes: Library → Include files…' }];
+  const out = [];
+  for (const l of app.libs) if (l.scan && l.scan.modules.length) out.push({ heading: l.name }, ...l.scan.modules.map((m) => moduleItem(l, m)));
+  return out;
+};
+
+app.findModule = function findModule(name) {
+  for (const l of app.libs) { const m = l.scan && l.scan.modules.find((x) => x.name === name); if (m) return { lib: l, module: m }; }
+  return null;
+};
+
+function addLibShape(item) {
+  if (app.prefs.gizmo !== 'off') setPref('gizmo', 'off');
+  let node;
+  if (app.commit(`Add ${item.module}`, (p) => {
+    node = M.makeNode(p, 'libcall');
+    node.module = item.module;
+    node.file = item.file;
+    node.name = item.module;
+    M.insert(p, node, app.primary);
+  })) app.select([node.id]);
+}
+
+app.librariesDialog = async function librariesDialog() {
+  const r = await formDialog('Include files', (form) => {
+    const ta = h('textarea', { class: 'libpaths', rows: 8, spellcheck: 'false' });
+    ta.value = (app.prefs.libraries || []).join('\n');
+    const browse = h('button', { onclick: async () => {
+      const files = await B.openDialog([{ name: 'OpenSCAD', extensions: ['scad'] }], 'Include files', true);
+      const list = Array.isArray(files) ? files : files ? [files] : [];
+      if (list.length) ta.value = [...ta.value.split('\n').map((x) => x.trim()).filter(Boolean), ...list].join('\n');
+    } }, 'Add files…');
+    form.append(
+      h('div', { class: 'hint', text: 'One full path per line. Every file is included in every project (include <…>), in this order; the Library menu shows what they define.' }),
+      ta, h('div', {}, browse),
+    );
+    return () => ta.value.split('\n').map((x) => x.trim()).filter(Boolean);
+  }, 'Save');
+  if (!r) return;
+  app.prefs.libraries = r;
+  try { await B.savePrefs(app.prefs); } catch { /* keep going */ }
+  await app.scanLibraries(true);
+};
+
+// ---- library shapes: geometry rendered by OpenSCAD in the background
+
+const libCache = new Map(); // text hash → 'pending' | { mesh } | { error } | { is2D }
+const libQueue = [];
+let libBusy = false, libRefreshTimer = null;
+
+/** The OpenSCAD text that renders one library shape alone (only what it needs). */
+function libScad(n, scope) {
+  const p = app.project;
+  const lines = libIncludes().map((i) => `include <${String(i.path).replace(/\\/g, '/')}>`);
+  // the parameters it uses, and the ones those use
+  const byName = new Map(p.params.map((q) => [q.name, q]));
+  const need = new Set();
+  const visit = (name) => {
+    if (need.has(name) || !byName.has(name)) return;
+    need.add(name);
+    for (const r of references(byName.get(name).expr)) visit(r);
+  };
+  for (const r of M.nodeRefs(n)) visit(r);
+  for (const q of dependencyOrder(p.params)) if (need.has(q.name)) lines.push(`${q.name} = ${print(q.expr)};`);
+  if (p.fn) lines.push(`$fn = ${print(p.fn)};`);
+  if (scope) for (const [k, v] of Object.entries(scope)) if (M.nodeRefs(n).has(k)) lines.push(`${k} = ${v};`);
+  lines.push(...statementOf(n));
+  return lines.join('\n') + '\n';
+}
+
+function libMesh(n, scope) {
+  if (!B.isDesktop) return {};                         // browser: a placeholder, no error
+  if (!app.openscad.exe) return { error: 'OpenSCAD was not found: the shape cannot be drawn' };
+  const text = libScad(n, scope);
+  const key = hashText(text);
+  const c = libCache.get(key);
+  if (!c) {
+    libCache.set(key, 'pending');
+    libQueue.push({ key, text });
+    pumpLibQueue();
+    return null;
+  }
+  if (c === 'pending') return null;
+  if (c.is2D) return { error: `${n.module}() makes a 2D shape: tick “2D shape: extrude”`, is2D: true };
+  return c.mesh || { error: c.error };
+}
+
+async function pumpLibQueue() {
+  if (libBusy || !libQueue.length) return;
+  libBusy = true;
+  renderLibStatus();
+  const { key, text } = libQueue.shift();
+  try {
+    const scad = await tempPath(`openscad-gui-lib-${key}.scad`);
+    const stl = await tempPath(`openscad-gui-lib-${key}.stl`);
+    await B.writeText(scad, text);
+    const out = await B.runOpenscad(app.openscad.exe, ['-o', stl, '--export-format', 'binstl', scad], `lib${key}`);
+    const msg = `${out.stderr}\n${out.stdout}`;
+    if (/not a 3D object|top level object is a 2D/i.test(msg)) libCache.set(key, { is2D: true });
+    else if (out.code !== 0) {
+      const err = (msg.split('\n').find((l) => /ERROR/.test(l)) || `OpenSCAD exit code ${out.code}`).replace(/^ERROR:\s*/, '');
+      libCache.set(key, { error: err });
+    } else {
+      const b64 = await B.readBase64(stl);
+      const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+      try { libCache.set(key, { mesh: G.parseSTL(bytes) }); } catch (e) { libCache.set(key, { error: `empty result (${e.message})` }); }
+    }
+  } catch (e) {
+    libCache.set(key, { error: String(e.message || e) });
+  }
+  libBusy = false;
+  renderLibStatus();
+  clearTimeout(libRefreshTimer);
+  libRefreshTimer = setTimeout(() => app.refresh(), 60);
+  pumpLibQueue();
+}
+
+function renderLibStatus() {
+  const el = $('st-lib');
+  if (el) el.textContent = libBusy || libQueue.length ? `Drawing library shapes… (${libQueue.length + (libBusy ? 1 : 0)})` : '';
+}
+
+app.libStatus = function libStatus(n) {
+  const info = app.scene.nodes.get(n.id);
+  if (!B.isDesktop) return 'Browser mode: a placeholder box is shown; the desktop app draws the real shape with OpenSCAD.';
+  if (!info) return '';
+  if (info.pending) return 'Drawing it with OpenSCAD…';
+  if (info.mesh && !info.placeholder) return `Drawn by OpenSCAD: ${info.mesh.indices.length / 3} triangles.`;
+  return '';
+};
 
 // ---------------------------------------------------------------- imported STL files
 
@@ -326,6 +533,12 @@ async function patternDialog() {
     }
   });
   if (ok) app.select([loopId]);
+}
+
+// ---------------------------------------------------------------- section view
+
+function setSection(axis, flip = false) {
+  app.viewport.setSection(axis, flip);
 }
 
 // ---------------------------------------------------------------- measuring
@@ -685,7 +898,7 @@ app.nudge = async function nudge(id, key, delta, fromPointer = false) {
  */
 app.resolve = async function resolve(texts, current = null, scope = []) {
   const exprs = texts.map((t) => parse(t));
-  const known = new Set([...app.project.params.map((q) => q.name), ...scope]);
+  const known = new Set([...app.project.params.map((q) => q.name), ...scope, ...external().keys()]);
   const unknown = [...new Set(exprs.flatMap((e) => [...references(e)]))].filter((n) => !known.has(n));
   if (!unknown.length) return { exprs, defs: [] };
   for (const n of unknown) {
@@ -1028,7 +1241,7 @@ async function writeTemp(name) {
   const path = await tempPath(name);
   // the temporary file lives elsewhere: imported files get absolute paths
   const text = app.manual ? app.manual.text : generate(app.project, {
-    title: `${app.file.name}.scad`, version: APP_VERSION, importPath: (f) => importAbs(f) || f,
+    title: `${app.file.name}.scad`, version: APP_VERSION, importPath: (f) => importAbs(f) || f, includes: libIncludes(),
   }).text;
   await B.writeText(path, text);
   return path;
@@ -1270,7 +1483,7 @@ async function preferences() {
       h('div', { class: 'hint', text: 'Empty: look in the usual places. On Windows choose openscad.exe; openscad.com next to it is used for command-line runs.' }),
       h('label', { text: 'Translation step' }), tStep,
       h('label', { text: 'Rotation step (°)' }), rStep,
-      h('div', { class: 'hint', text: 'Steps of the arrow buttons, and the snap of the gizmos when Snap is on (viewport toolbar). With Snap, a plain number lands on a multiple of the step.' }),
+      h('div', { class: 'hint', text: 'Steps of the arrow buttons, and the snap of the gizmos when Snap is on (Tools menu or the viewport bar). With Snap, a plain number lands on a multiple of the step.' }),
       h('label', { text: 'Grid spacing' }), grid,
       h('div', { class: 'hint', text: 'Only the drawn grid: independent of the snap. A stronger line every 10 cells.' }),
       h('label', { text: 'Face snap tolerance (°)' }), tol,
@@ -1327,11 +1540,13 @@ function updateTitle() {
   $('st-file').textContent = `${app.file.scadPath || `${app.file.name}.scad (not saved)`}${app.file.dirty ? ' • modified' : ''}`;
 }
 
-function updateButtons() {
+/** Which commands can run now: { cmd: bool }. */
+function cmdState() {
   const sel = app.selection.length;
   const f = app.primary != null ? M.find(app.project, app.primary) : null;
   const locked = !!app.manual;
-  const st = {
+  const scad = B.isDesktop && !!app.openscad.exe;
+  return {
     undo: !locked && app.history.past.length > 0,
     redo: !locked && app.history.future.length > 0,
     addCube: !locked, addCylinder: !locked, addSphere: !locked,
@@ -1343,12 +1558,189 @@ function updateButtons() {
     duplicate: !locked && sel > 0, linkedCopy: !locked && sel > 0, delete: !locked && sel > 0,
     moveUp: !locked && !!f, moveDown: !locked && !!f, moveOut: !locked && !!(f && f.parent),
     moveIn: !locked && !!(f && f.index > 0 && f.list[f.index - 1].children),
-    launch: B.isDesktop && !!app.openscad.exe, render: B.isDesktop && !!app.openscad.exe,
-    check: B.isDesktop && !!app.openscad.exe, export: B.isDesktop && !!app.openscad.exe,
+    launch: scad, render: scad, check: scad, export: scad,
+    faceSnap: !locked && sel === 1, measure: true,
   };
-  for (const [cmd, on] of Object.entries(st)) {
+}
+
+app.enabled = (cmd) => cmdState()[cmd] !== false;
+
+function updateButtons() {
+  for (const [cmd, on] of Object.entries(cmdState())) {
     for (const b of document.querySelectorAll(`[data-cmd="${cmd}"]`)) b.disabled = !on;
   }
+  renderInfo();
+}
+
+/** The menu line: the selected object at a glance, and the project file. */
+function renderInfo() {
+  const info = $('menu-info');
+  if (!info) return;
+  const fmtv = (e) => { try { return String(+app.evFor(n)(e).toFixed(3)); } catch { return '?'; } };
+  let n = null;
+  if (app.selection.length === 1) n = M.find(app.project, app.selection[0])?.node;
+  if (app.selection.length > 1) info.replaceChildren(h('span', { class: 'mi-name', text: `${app.selection.length} objects selected` }));
+  else if (!n) info.replaceChildren(h('span', { class: 'mi-dim', text: 'nothing selected' }));
+  else {
+    const parts = [];
+    if (n.type === 'cube') parts.push(n.size.map(fmtv).join(' × '));
+    if (n.type === 'cylinder') parts.push(`h ${fmtv(n.h)}`, n.taper ? `${n.diameter ? 'd' : 'r'} ${fmtv(n.r1)}→${fmtv(n.r2)}` : `${n.diameter ? 'd' : 'r'} ${fmtv(n.r)}`);
+    if (n.type === 'sphere') parts.push(`${n.diameter ? 'd' : 'r'} ${fmtv(n.r)}`);
+    if (n.type === 'torus') parts.push(`R ${fmtv(n.r)}`, `r ${fmtv(n.r2)}`);
+    if (n.type === 'for') parts.push(`${n.variable} = ${n.mode === 'pair' ? `±${fmtv(n.value)}` : `${fmtv(n.start)}…${fmtv(n.end)}`}`);
+    if (n.type === 'libcall') parts.push(`${n.module}()`);
+    if (n.type === 'instance') parts.push(`→ ${(app.project.modules || []).find((m) => m.id === n.module)?.name || '?'}`);
+    if (n.children && n.type !== 'for') parts.push(`${n.children.length} inside`);
+    const t = n.translate && n.translate.some((e) => !(e.t === 'num' && e.v === 0)) ? `at [${n.translate.map(fmtv).join(', ')}]` : '';
+    info.replaceChildren(...[
+      h('span', { class: 'mi-icon', text: ICONS[n.type] || '' }),
+      h('span', { class: 'mi-name', text: n.name }),
+      h('span', { class: 'mi-type', text: M.TYPE_LABEL[n.type] || n.type }),
+      parts.length ? h('span', { class: 'mi-par', text: parts.join('  ') }) : null,
+      t ? h('span', { class: 'mi-par', text: t }) : null,
+    ].filter(Boolean));
+  }
+  $('menu-file').textContent = `${app.file.name}${app.file.dirty ? ' •' : ''}`;
+}
+
+const ICONS = {
+  cube: '▣', cylinder: '⌭', sphere: '◯', torus: '◎', prism: '⬠', revolve: '⏚', text: 'T', import: '⇩', libcall: '❏',
+  group: '⊞', union: '∪', difference: '∖', intersection: '∩', for: '∀', hull: '⬡', minkowski: '⊕', mirror: '⇋', scale: '⤢', module: '❖', instance: '⧈',
+};
+
+// ---------------------------------------------------------------- menus
+
+function menus() {
+  const p = app.prefs;
+  return [
+    { title: 'File', items: [
+      { cmd: 'new', icon: '🗋', label: 'New', key: 'Ctrl+N' },
+      { cmd: 'open', icon: '📂', label: 'Open…', key: 'Ctrl+O', hint: 'A .scadgui.json project, or a .scad file' },
+      { cmd: 'save', icon: '💾', label: 'Save', key: 'Ctrl+S' },
+      { cmd: 'saveAs', label: 'Save As…', key: 'Ctrl+Shift+S' },
+      '-',
+      { cmd: 'export', icon: '⇪', label: 'Export STL / 3MF…', desktop: true },
+      '-',
+      { cmd: 'prefs', icon: '⚙', label: 'Preferences…' },
+    ] },
+    { title: 'Edit', items: [
+      { cmd: 'undo', icon: '↶', label: 'Undo', key: 'Ctrl+Z' },
+      { cmd: 'redo', icon: '↷', label: 'Redo', key: 'Ctrl+Y' },
+      '-',
+      { cmd: 'duplicate', icon: '⧉', label: 'Duplicate…', key: 'Ctrl+D' },
+      { cmd: 'linkedCopy', icon: '⧈', label: 'Linked copy…', key: 'Ctrl+Shift+D', hint: 'Copies that share one shape: change it once, all follow' },
+      { cmd: 'delete', icon: '✕', label: 'Delete', key: 'Del' },
+      '-',
+      { cmd: 'copySource', label: 'Copy the SCAD source' },
+      { cmd: 'toggleManual', label: app.manual ? 'Discard manual edits' : 'Edit the source manually…' },
+    ] },
+    { title: 'Add', items: [
+      { cmd: 'addCube', icon: '▣', label: 'Cube' },
+      { cmd: 'addCylinder', icon: '⌭', label: 'Cylinder', detail: 'or cone' },
+      { cmd: 'addSphere', icon: '◯', label: 'Sphere' },
+      { cmd: 'addTorus', icon: '◎', label: 'Torus' },
+      '-',
+      { cmd: 'addPrism', icon: '⬠', label: 'Prism', detail: 'extruded polygon' },
+      { cmd: 'addRevolve', icon: '⏚', label: 'Revolved profile' },
+      { cmd: 'addText', icon: 'T', label: 'Text' },
+      '-',
+      { cmd: 'addImport', icon: '⇩', label: 'Import STL…' },
+      { label: 'Library shape', icon: '❏', sub: () => libraryItems('modules'), desktop: true, hint: 'Modules of the configured include files' },
+    ] },
+    { title: 'Combine', items: [
+      { cmd: 'wrapUnion', icon: '∪', label: 'Union' },
+      { cmd: 'wrapDifference', icon: '∖', label: 'Difference', detail: 'first = base' },
+      { cmd: 'wrapIntersection', icon: '∩', label: 'Intersection' },
+      { cmd: 'wrapHull', icon: '⬡', label: 'Hull' },
+      { cmd: 'wrapMinkowski', icon: '⊕', label: 'Minkowski' },
+      '-',
+      { cmd: 'wrapGroup', icon: '⊞', label: 'Group', key: 'Ctrl+G' },
+      { cmd: 'unwrap', label: 'Ungroup' },
+      '-',
+      { cmd: 'wrapFor', icon: '∀', label: 'Loop' },
+      { cmd: 'pattern', icon: '⁙', label: 'Pattern…', detail: 'row, grid, circle, pair' },
+      { cmd: 'wrapMirror', icon: '⇋', label: 'Mirror' },
+      { cmd: 'wrapScale', icon: '⤢', label: 'Scale' },
+    ] },
+    { title: 'Tools', items: [
+      { cmd: 'gizmoMove', icon: '✥', label: 'Move gizmo', key: 'T', check: () => p.gizmo === 'move' },
+      { cmd: 'gizmoRotate', icon: '⟳', label: 'Rotate gizmo', key: 'R', check: () => p.gizmo === 'rotate' },
+      { cmd: 'toggleSnap', label: 'Snap to steps', check: () => p.snap },
+      '-',
+      { cmd: 'faceSnap', icon: '⧉', label: 'Face snap', key: 'S' },
+      { cmd: 'toggleCenter', label: 'Face snap: centre too', check: () => p.snapCenter },
+      { cmd: 'measure', icon: '⟷', label: 'Measure', key: 'M' },
+      '-',
+      { cmd: 'moveUp', icon: '▲', label: 'Move up in the tree' },
+      { cmd: 'moveDown', icon: '▼', label: 'Move down in the tree' },
+      { cmd: 'moveIn', icon: '⇥', label: 'Into the group above' },
+      { cmd: 'moveOut', icon: '⇤', label: 'Out of its group' },
+    ] },
+    { title: 'View', items: [
+      { cmd: 'fit', icon: '⤢', label: 'Fit all', key: 'F' },
+      { cmd: 'toggleProj', label: 'Orthographic', check: () => app.viewport.isOrtho },
+      { cmd: 'toggleGrid', label: 'Grid', check: () => app.viewport.grid.visible },
+      '-',
+      { heading: 'Section' },
+      { cmd: 'sectionOff', label: 'No section', check: () => !app.viewport.section },
+      { cmd: 'sectionX', label: 'Cut along X', check: () => app.viewport.section?.axis === 0 },
+      { cmd: 'sectionY', label: 'Cut along Y', check: () => app.viewport.section?.axis === 1 },
+      { cmd: 'sectionZ', label: 'Cut along Z', check: () => app.viewport.section?.axis === 2 },
+      { cmd: 'sectionFlip', label: 'Keep the other side', enabled: !!app.viewport.section },
+      '-',
+      { cmd: 'tabViewport', label: 'Viewport', check: () => activeTab() === 'viewport' },
+      { cmd: 'tabRender', label: 'OpenSCAD render', check: () => activeTab() === 'render' },
+      { cmd: 'tabDeps', label: 'Dependencies', check: () => activeTab() === 'deps' },
+    ] },
+    { title: 'OpenSCAD', items: [
+      { cmd: 'launch', icon: '↗', label: 'Open in OpenSCAD', desktop: true },
+      { cmd: 'render', icon: '▶', label: 'Render', key: 'F5', desktop: true, hint: 'OpenSCAD renders the model from the viewport camera' },
+      { cmd: 'check', icon: '✓', label: 'Check', desktop: true },
+      { cmd: 'export', icon: '⇪', label: 'Export STL / 3MF…', desktop: true },
+    ] },
+    { title: 'Library', items: [
+      { cmd: 'libraries', icon: '⚙', label: 'Include files…', desktop: true, hint: 'The .scad files included in every project' },
+      { cmd: 'rescanLibraries', icon: '⟲', label: 'Read the files again', desktop: true },
+      '-',
+      ...libraryMenu(),
+    ] },
+    { title: 'Help', items: [
+      { cmd: 'shortcuts', icon: '⌨', label: 'Keyboard shortcuts' },
+      { cmd: 'about', icon: 'ⓘ', label: 'About' },
+    ] },
+  ];
+}
+
+// filled in by the library section below
+function libraryMenu() { return app.libraryMenu ? app.libraryMenu() : [{ heading: B.isDesktop ? 'No include files configured' : 'Libraries need the desktop application' }]; }
+function libraryItems(kind) { return app.libraryItems ? app.libraryItems(kind) : [{ heading: 'No include files configured' }]; }
+
+function activeTab() { return document.querySelector('.tab.active')?.dataset.tab; }
+
+function shortcutsDialog() {
+  const rows = [
+    ['Ctrl+N / Ctrl+O / Ctrl+S', 'New, open, save (Ctrl+Shift+S: save as)'],
+    ['Ctrl+Z / Ctrl+Y', 'Undo, redo'],
+    ['Ctrl+D / Ctrl+Shift+D', 'Duplicate, linked copy'],
+    ['Ctrl+G', 'Group'],
+    ['Del', 'Delete'],
+    ['Esc', 'Deselect; stop face snap or measuring; close a menu'],
+    ['T / R', 'Move / rotate gizmo (again: hide it)'],
+    ['S', 'Face snap'],
+    ['M', 'Measure'],
+    ['F', 'Fit all'],
+    ['F5', 'Render with OpenSCAD'],
+    ['Double-click', 'In the viewport: go into a group; in the tree: rename'],
+    ['Shift + arrow button', 'Moves and sizes ×10, rotations 90°'],
+  ];
+  formDialog('Keyboard shortcuts', (form) => {
+    for (const [k, v] of rows) form.append(h('label', { text: k }), h('span', { text: v }));
+    return () => true;
+  }, 'Close');
+}
+
+function aboutDialog() {
+  info('About OpenSCAD GUI', `OpenSCAD GUI ${APP_VERSION}\n\nA visual construction tool that writes readable, parametric OpenSCAD code.\n\nhttps://github.com/droogia/openscad-gui\nLive: https://droogia.github.io/openscad-gui/\n\n${B.isDesktop ? `OpenSCAD: ${app.openscad.version || 'not found'}` : 'Browser mode: OpenSCAD features need the desktop application.'}`);
 }
 
 function showTab(name) {
@@ -1385,31 +1777,44 @@ const COMMANDS = {
     catch { app.message('error', 'The clipboard is not available.'); }
   },
   toggleManual,
+  fit: () => app.viewport.fit(),
+  toggleProj: () => { $('proj-btn').textContent = app.viewport.toggleProjection() === 'ortho' ? 'Ortho' : 'Persp'; },
+  toggleGrid: () => { const on = !app.viewport.grid.visible; $('grid-btn').classList.toggle('on', on); app.viewport.setGrid(on); },
+  gizmoMove: () => setPref('gizmo', app.prefs.gizmo === 'move' ? 'off' : 'move'),
+  gizmoRotate: () => setPref('gizmo', app.prefs.gizmo === 'rotate' ? 'off' : 'rotate'),
+  toggleSnap: () => setPref('snap', !app.prefs.snap),
+  faceSnap: () => faceSnap(),
+  toggleCenter: () => setPref('snapCenter', !app.prefs.snapCenter),
+  measure: () => measure(),
+  tabViewport: () => showTab('viewport'), tabRender: () => showTab('render'), tabDeps: () => showTab('deps'),
+  sectionOff: () => setSection(null), sectionX: () => setSection(0), sectionY: () => setSection(1), sectionZ: () => setSection(2),
+  sectionFlip: () => setSection(app.viewport.section?.axis ?? null, true),
+  shortcuts: shortcutsDialog, about: aboutDialog,
+  libraries: () => app.librariesDialog && app.librariesDialog(),
+  addLib: (item) => addLibShape(item),
+  copyName: async (item) => {
+    try { await navigator.clipboard.writeText(item.name); app.message('ok', `“${item.name}” copied: paste it in any value field.`); }
+    catch { app.message('info', `Library value: ${item.name}`); }
+  },
+  rescanLibraries: () => app.scanLibraries && app.scanLibraries(true),
+};
+
+/** Run a command (menus, buttons, keys) if it is available now. */
+app.run = function run(cmd, item) {
+  if (!COMMANDS[cmd] || !app.enabled(cmd)) return;
+  COMMANDS[cmd](item);
 };
 
 function bindUi() {
+  const VIEW_CMD = {
+    fit: 'fit', proj: 'toggleProj', grid: 'toggleGrid', 'gizmo-move': 'gizmoMove', 'gizmo-rotate': 'gizmoRotate',
+    snap: 'toggleSnap', facesnap: 'faceSnap', measure: 'measure', snapcenter: 'toggleCenter',
+  };
   document.addEventListener('click', (e) => {
-    const opener = e.target.closest('[data-menu]');
-    for (const m of document.querySelectorAll('.menu')) if (!opener || m.id !== opener.dataset.menu) m.hidden = true;
-    if (opener) { const m = $(opener.dataset.menu); m.hidden = !m.hidden; return; }
     const b = e.target.closest('[data-cmd]');
-    if (b && !b.disabled) COMMANDS[b.dataset.cmd]();
+    if (b && !b.disabled) app.run(b.dataset.cmd);
     const v = e.target.closest('[data-view]');
-    if (v) {
-      const name = v.dataset.view;
-      if (name === 'fit') app.viewport.fit();
-      else if (name === 'proj') $('proj-btn').textContent = app.viewport.toggleProjection() === 'ortho' ? 'Ortho' : 'Persp';
-      else if (name === 'grid') { const on = !v.classList.contains('on'); v.classList.toggle('on', on); app.viewport.setGrid(on); }
-      else if (name === 'gizmo-move' || name === 'gizmo-rotate') {
-        const mode = name.slice(6);
-        setPref('gizmo', app.prefs.gizmo === mode ? 'off' : mode);
-      }
-      else if (name === 'snap') setPref('snap', !app.prefs.snap);
-      else if (name === 'facesnap') faceSnap();
-      else if (name === 'measure') measure();
-      else if (name === 'snapcenter') setPref('snapCenter', !app.prefs.snapCenter);
-      else app.viewport.setView(name);
-    }
+    if (v && VIEW_CMD[v.dataset.view]) app.run(VIEW_CMD[v.dataset.view]);
     const t = e.target.closest('.tab');
     if (t) showTab(t.dataset.tab);
   });
@@ -1418,7 +1823,7 @@ function bindUi() {
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
-    const run = (cmd) => { e.preventDefault(); const b = document.querySelector(`[data-cmd="${cmd}"]`); if (!b || !b.disabled) COMMANDS[cmd](); };
+    const run = (cmd) => { e.preventDefault(); app.run(cmd); };
     if (e.key === 'F5' || (ctrl && k === 'r')) return run('render'); // never reload the page
     if (ctrl && k === 's') return run(e.shiftKey ? 'saveAs' : 'save');
     if (ctrl && k === 'o') return run('open');
@@ -1457,11 +1862,13 @@ async function start() {
   });
   bindUi();
   bindGutters();
+  app.menubar = new MenuBar($('menus'), menus, { run: (cmd, item) => app.run(cmd, item), enabled: (cmd) => app.enabled(cmd), desktop: B.isDesktop });
   B.onCloseRequested(async () => confirmDiscard());
   try { app.prefs = { ...DEFAULT_PREFS, ...(await B.loadPrefs()) }; } catch (e) { app.message('error', `Preferences: ${e.message || e}`); }
   applyPrefs();
   app.refresh();
   await detectOpenscad();
+  await app.scanLibraries(false);
   if (!B.isDesktop) app.message('info', 'Browser mode: you can build and save projects; launching OpenSCAD, rendering, checking and exporting need the desktop application.');
   else if (!app.openscad.exe) app.message('warning', 'OpenSCAD was not found. Set its location in Preferences (⚙).');
 }

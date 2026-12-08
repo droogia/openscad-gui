@@ -30,8 +30,7 @@ export function renderDeps(host, app) {
   const uses = new Map(p.params.map((q) => [q.name, [...references(q.expr)].filter((n) => names.has(n))]));
   const objects = [];
   for (const { node } of M.walk(M.trees(p))) {
-    const used = new Set();
-    for (const s of M.activeSlots(node)) for (const r of references(s.get())) if (names.has(r)) used.add(r);
+    const used = new Set([...M.nodeRefs(node)].filter((r) => names.has(r)));
     if (used.size) objects.push({ node, used: [...used] });
   }
   if (p.fn) for (const r of references(p.fn)) if (names.has(r)) { /* global $fn: shown as an object row */ }

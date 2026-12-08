@@ -187,3 +187,25 @@ scoped variables.
 
 **Not in the first step.** Loops over explicit lists of values or vectors,
 `intersection_for`, `let`, conditions.
+
+## 11. Menus, section view, libraries — v001.1
+
+a) **Menu bar** (`ui/menu.js`): hierarchical menus built from one description in
+   `app.js` (`menus()`); every item is a command of `COMMANDS`, run through `app.run`,
+   enabled by `cmdState()`. Items marked `desktop` are greyed out in the browser. The
+   info area on the menu line shows the selection (icon, type, main sizes).
+b) **Section view**: three.js local clipping planes on the viewport materials; display
+   only, nothing is written to the model or the code.
+c) **Libraries** (`core/library.js`): a small scanner of OpenSCAD source (comments,
+   strings and brackets aware) lists the top-level modules (with parameters and
+   defaults), functions and assignments of each configured include file; the comment
+   block right above a definition (or at the end of its line) is its help. Numeric
+   values are evaluated in file order and registered as external names
+   (`params.setExternal`), so expressions can use them and parameters cannot shadow
+   them. Nothing is hard-wired: the menus and property fields come from the scan.
+d) **Library shapes** (node type `libcall`): `module(name = value, …)` with arguments
+   kept as OpenSCAD text (vectors, strings…), renamed with the parameters they use;
+   optional `linear_extrude` for 2D modules. Their mesh comes from OpenSCAD: a temporary
+   file with the includes, the parameters the call needs, the loop values and the call,
+   exported as binary STL; results are cached by text hash and rendered one at a time.
+   OpenSCAD's "not a 3D object" message tells a 2D module.
