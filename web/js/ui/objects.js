@@ -588,9 +588,8 @@ export async function pasteClipboard() {
   if (!clip) { app.message('warning', 'Paste: nothing copied yet (select objects and press Ctrl+C).'); return; }
   let res;
   const ok = app.commit('Paste', (p) => {
-    const f = app.primary != null ? M.find(p, app.primary) : null;
-    const list = f ? f.list : p.root;
-    res = M.pasteClip(p, clip, list, f ? f.index + 1 : list.length);
+    const at = M.placeAfter(p, app.primary);
+    res = M.pasteClip(p, clip, at.list, at.index);
   });
   if (!ok || !res) return;
   app.select(res.ids);

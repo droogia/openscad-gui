@@ -447,18 +447,29 @@ function newOffsetName(p) {
 
 // ---------------------------------------------------------------- structure editing
 
+/**
+ * Where a new object goes, given the selected one: into a selected Group or Union, else
+ * right after the selection — but never into a difference, intersection, hull,
+ * minkowski, loop, mirror or scale, where it would be subtracted, repeated or changed:
+ * then after that operation, in the first plain list above it.
+ */
 export function insert(p, node, afterId = null) {
-  if (afterId != null) {
-    const f = find(p, afterId);
-    if (f) {
-      // inside a container that is selected: append as child; otherwise after it
-      if (f.node.children) f.node.children.push(node);
-      else f.list.splice(f.index + 1, 0, node);
-      return node;
-    }
+  const f = afterId != null ? find(p, afterId) : null;
+  if (f && (f.node.type === 'group' || f.node.type === 'union')) {
+    f.node.children.push(node);
+    return node;
   }
-  p.root.push(node);
+  const at = placeAfter(p, afterId);
+  at.list.splice(at.index, 0, node);
   return node;
+}
+
+/** The list and index right after `afterId`, out of differences, loops and the like. */
+export function placeAfter(p, afterId) {
+  let f = afterId != null ? find(p, afterId) : null;
+  while (f && f.parent && !['group', 'union', 'module'].includes(f.parent.type)) f = find(p, f.parent.id);
+  if (f && f.node.type !== 'module') return { list: f.list, index: f.index + 1 };
+  return { list: p.root, index: p.root.length };
 }
 
 export function remove(p, ids) {

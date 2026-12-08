@@ -1083,3 +1083,18 @@ test('imported STL: scale, uniform or per axis', () => {
   n.scale[2] = num(0);
   assert.match(scene().errors[0].msg, /greater than 0/);
 });
+
+test('new objects never land inside a difference (they would be subtracted)', () => {
+  const p = M.newProject();
+  const a = M.insert(p, M.makeNode(p, 'cube'));
+  const b = M.insert(p, M.makeNode(p, 'cylinder'));
+  const d = M.wrap(p, [a.id, b.id], 'difference');
+  const x = M.insert(p, M.makeNode(p, 'sphere'), d.id);      // the difference selected
+  assert.deepEqual(p.root.map((n) => n.id), [d.id, x.id]);
+  const y = M.insert(p, M.makeNode(p, 'sphere'), b.id);      // a part of it selected
+  assert.deepEqual(p.root.map((n) => n.id), [d.id, y.id, x.id]);
+  const g = M.wrap(p, [x.id], 'group');
+  const z = M.insert(p, M.makeNode(p, 'cube'), g.id);        // a group selected: inside
+  assert.equal(g.children[1].id, z.id);
+  assert.equal(d.children.length, 2);
+});
