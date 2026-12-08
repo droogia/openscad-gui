@@ -1,6 +1,8 @@
 // Object commands (add, combine, duplicate, …) and the arrow buttons.
 
 import * as M from '../core/model.js';
+import * as Par from '../core/parametric.js';
+import * as L from '../core/linear.js';
 import { parse, isNum, print, references, ExprError, variable } from '../core/expr.js';
 import { external, validateName } from '../core/params.js';
 import { formDialog, h, ask, promptText } from './dom.js';
@@ -352,3 +354,26 @@ export function moveSelection(dir) {
   app.commit('Reorder', (p) => M.move(p, app.primary, dir));
 }
 
+
+/** Drop to bed (B): each selected object moves along Z so that its lowest point is at Z = 0. */
+export function dropToBed() {
+  const ids = app.selection.filter((id) => !lockedMessage(id, 'Drop to bed'));
+  if (!ids.length) return;
+  const changes = [];
+  for (const id of ids) {
+    const f = M.find(app.project, id);
+    const b = M.worldBounds(app.scene, f.node);
+    if (!b || !Number.isFinite(b.min[2]) || Math.abs(b.min[2]) < 1e-9) continue;
+    // parametric when it can be: Z = Z − (lowest point), written from the expressions
+    const low = app.prefs.parametricSnap ? Par.feature(app.project, app.scene, id, 2, 'min') : null;
+    if (low && Math.abs(M.evaluator(app.project, app.scene.evaluated)(L.toExpr(low)) - b.min[2]) < 1e-6) {
+      changes.push({ id, sets: [{ key: 'translate.z', expr: L.toExpr(L.sub(L.linear(f.node.translate[2]), low)) }], deltas: [] });
+    } else {
+      changes.push({ id, deltas: M.worldMoveDeltas(app.scene, id, [0, 0, -b.min[2]]) });
+    }
+  }
+  if (!changes.length) { app.message('info', 'Drop to bed: already on the bed (lowest point at Z = 0).'); return; }
+  app.applyChanges('Drop to bed', changes).then((ok) => {
+    if (ok) app.message('ok', `Drop to bed: ${changes.length === 1 ? `“${M.find(app.project, changes[0].id).node.name}” rests` : `${changes.length} objects rest`} on the bed (Z = 0).`);
+  });
+}

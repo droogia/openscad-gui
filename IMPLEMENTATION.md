@@ -247,3 +247,23 @@ b) **Locked containers**: `node.locked` (default true for groups, false for oper
    `model.isLocked`, `model.lockedBy`). The UI refuses independent moves of parts
    (nudge, gizmo, align, snaps), makes their placement read-only and does not drill into
    a locked container in the viewport.
+
+## 14. Real booleans, printer bed, library shapes from the project — v001.6
+
+a) **Real booleans** (`core/csg.js`): every evaluated instance knows the instance it is
+   in (`up`). For each difference / intersection not inside another one, the parts are
+   converted to Manifold solids in world coordinates (faces reversed under mirroring),
+   combined, and the result is drawn as one solid. The solid parts inside stay in the
+   scene with an invisible material, so picking, face / axis snap and measuring work on
+   them; subtracted parts stay as ghosts. The WASM module is loaded once, in the
+   background; on failure the old ghost display is used for that object.
+b) **Printer bed**: an outline and a dashed box in the viewport (not part of the model),
+   red when the bounds of the drawn objects leave it. **Drop to bed** writes
+   `Z − (lowest point)` with the parametric `min` feature when it is exact.
+c) **Save as library shape**: `model.moduleNeeds` finds the parameters an object needs
+   (closure, dependency order) and what prevents it; `codegen.moduleSource` writes the
+   module (placement left to the call) with its `@gui` lines; the UI appends it to an
+   include file (after a `.bak` copy), reads the files again and replaces the object by a
+   library shape whose arguments are the parameter names.
+d) **Browser libraries**: file contents loaded through a file input and kept in
+   localStorage by file name; the include lines keep the paths typed by the user.

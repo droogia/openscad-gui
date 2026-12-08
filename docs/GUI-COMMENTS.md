@@ -112,13 +112,19 @@ Values are top-level assignments such as `M3 = 3 * mm;`. Numeric values can be u
 any field of the program, like parameters, and are listed in the Library menu with the
 help text above them. A Customizer range comment (`// [10:1:50]`) is not taken as help.
 
-## 6. Errors
+## 6. Modules written by OpenSCAD GUI
+
+*Library → Save selection as library shape…* writes a module in this format: a header
+block, `@gui label`, `@gui icon`, `@gui new` with the current values and one
+`@gui arg NAME number` line per argument. It can be edited by hand like any other.
+
+## 7. Errors
 
 Unknown directives, unknown argument types and unknown `like` shapes are reported in
 *Messages* when the files are read (at start-up and with *Library → Read the files
 again*). The rest of the file is still used.
 
-## 7. Example
+## 8. Example
 
 From `rounded.scad`:
 

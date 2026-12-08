@@ -308,3 +308,39 @@ export function parseListItems(text) {
 export function statementOf(n) {
   return call(n, '', '');
 }
+
+/**
+ * A library module made from one object of the project (usually a group): its
+ * parameters `args` become module arguments with their current values as defaults,
+ * the other parameters it needs (`locals`) become assignments inside the module. The
+ * object's own translate and rotate stay with the call. Includes the @gui comments.
+ *   opts: { name, label, icon, help, source, args: [{ name, value, help }], locals: [{ name, expr }] }
+ */
+export function moduleSource(p, node, opts) {
+  CTX.modules = new Map((p.modules || []).map((m) => [m.id, m.name]));
+  const taken = new Set([...opts.args.map((a) => a.name), ...opts.locals.map((l) => l.name)]);
+  const walkAll = (list) => list.forEach((x) => { if (x.variable) taken.add(x.variable); if (x.children) walkAll(x.children); });
+  walkAll([node]);
+  CTX.mirrorVar = 'mirrored';
+  for (let k = 2; taken.has(CTX.mirrorVar); k++) CTX.mirrorVar = `mirrored_${k}`;
+  const lines = [];
+  const out = (t) => lines.push(t);
+  const rule = `// ${'-'.repeat(69)}`;
+  out(rule);
+  out(`//  ${opts.name}()${opts.source ? `  —  made with OpenSCAD GUI from “${opts.source}”` : ''}`);
+  out(rule);
+  for (const l of String(opts.help || '').split('\n').filter((x) => x.trim())) out(`//  ${l.trim()}`);
+  for (const a of opts.args) out(`//  ${a.name}${a.help ? `: ${a.help}` : ''} (default ${formatNumber(a.value)})`);
+  const w = Math.max(0, ...opts.args.map((a) => a.name.length));
+  if (opts.label) out(`//  @gui label  ${opts.label}`);
+  if (opts.icon) out(`//  @gui icon   ${opts.icon}`);
+  if (opts.args.length) out(`//  @gui new    ${opts.args.map((a) => `${a.name} = ${formatNumber(a.value)}`).join(', ')}`);
+  for (const a of opts.args) out(`//  @gui arg    ${a.name.padEnd(w)}  number${a.help ? `  ${a.help}` : ''}`);
+  out(`module ${opts.name}(${opts.args.map((a) => `${a.name} = ${formatNumber(a.value)}`).join(', ')}) {`);
+  for (const l of opts.locals) out(`${IND}${l.name} = ${print(l.expr)};`);
+  if (opts.locals.length) out('');
+  const clone = { ...node, translate: [num(0), num(0), num(0)], rotate: [num(0), num(0), num(0)], visible: true };
+  emit(clone, IND, (t) => out(t), false);
+  out('}');
+  return lines.join('\n') + '\n';
+}

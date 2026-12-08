@@ -933,3 +933,72 @@ test('locked groups: parts move only together', () => {
   const d = M.wrap(p, [g.id], 'difference');
   assert.equal(M.isLocked(d), false); // operations start unlocked
 });
+
+import { computeCsg, csgRoots } from '../web/js/core/csg.js';
+
+test('real booleans with Manifold: plate minus a hole, mirrored parts, nesting', async () => {
+  const { default: Module } = await import('../web/vendor/manifold/manifold.js');
+  const wasm = await Module();
+  wasm.setup();
+  const p = M.newProject();
+  p.fn = parse('32');
+  const plate = M.insert(p, M.makeNode(p, 'cube'));
+  plate.size = [num(40), num(40), num(4)];
+  const hole = M.insert(p, M.makeNode(p, 'cylinder'));
+  Object.assign(hole, { r: num(5), h: num(10) });
+  const d = M.wrap(p, [plate.id, hole.id], 'difference');
+  const peg = M.insert(p, M.makeNode(p, 'cube'));
+  peg.translate = [num(50), num(0), num(0)];
+  const m = M.wrap(p, [peg.id], 'mirror'); // mirrored copy: inside-out winding is fixed
+  m.keep = true;
+  const scene = M.evaluateScene(p);
+  assert.equal(csgRoots(scene).length, 1);
+  const res = computeCsg(scene, wasm).get(csgRoots(scene)[0]);
+  assert.ok(!res.error, res.error);
+  // volume of the result: 40·40·4 − π·5²·4 (32-gon)
+  const { positions: P, indices: I } = res.mesh;
+  let vol = 0;
+  for (let i = 0; i < I.length; i += 3) {
+    const [a, b, c] = [I[i], I[i + 1], I[i + 2]].map((k) => [P[3 * k], P[3 * k + 1], P[3 * k + 2]]);
+    vol += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
+  }
+  const poly = 0.5 * 32 * 25 * Math.sin((2 * Math.PI) / 32) * 4;
+  assert.ok(Math.abs(vol - (6400 - poly)) < 1e-3, `volume ${vol}`);
+  assert.equal(res.members.size, 3);
+  // a difference inside a union inside a difference: one root
+  const cut = M.insert(p, M.makeNode(p, 'sphere'));
+  M.wrap(p, [d.id, cut.id], 'difference');
+  const s2 = M.evaluateScene(p);
+  assert.equal(csgRoots(s2).length, 1);
+  assert.ok(!computeCsg(s2, wasm).get(csgRoots(s2)[0]).error);
+});
+
+import { moduleSource } from '../web/js/core/codegen.js';
+
+test('a group becomes a library module with @gui comments', () => {
+  const p = M.newProject();
+  p.fn = null;
+  M.addParam(p, 'w', num(40));
+  M.addParam(p, 'wall', num(2));
+  M.addParam(p, 'inner', parse('w - 2 * wall'));
+  const outer = M.insert(p, M.makeNode(p, 'cube'));
+  outer.size = [parse('w'), parse('w'), num(10)];
+  const hole = M.insert(p, M.makeNode(p, 'cube'));
+  hole.size = [parse('inner'), parse('inner'), num(20)];
+  const d = M.wrap(p, [outer.id, hole.id], 'difference');
+  d.translate = [num(100), num(0), num(0)];
+  const needs = M.moduleNeeds(p, d);
+  assert.deepEqual(needs, { params: ['w', 'wall', 'inner'], blockers: [] });
+  const text = moduleSource(p, d, {
+    name: 'square_tube', label: 'Square tube', icon: '□', source: 'Difference 1',
+    args: [{ name: 'w', value: 40, help: 'Outside size' }, { name: 'wall', value: 2 }],
+    locals: [{ name: 'inner', expr: parse('w - 2 * wall') }],
+  });
+  assert.ok(text.includes('//  @gui new    w = 40, wall = 2'), text);
+  assert.ok(text.includes('//  @gui arg    w     number  Outside size'), text);
+  assert.ok(text.includes('module square_tube(w = 40, wall = 2) {\n    inner = w - 2 * wall;\n\n    difference() {'), text);
+  assert.ok(!text.includes('translate([100'), text); // the placement stays with the call
+  const lib = scanLibrary(text);
+  assert.equal(lib.modules[0].gui.label, 'Square tube');
+  assert.deepEqual(lib.modules[0].params.map((q) => q.name), ['w', 'wall']);
+});

@@ -5,7 +5,7 @@ import { num } from '../core/expr.js';
 import * as B from './backend.js';
 import { formDialog, h, info } from './dom.js';
 import { detectOpenscad } from './openscad.js';
-import { $, app } from './state.js';
+import { $, DEFAULT_PREFS, app } from './state.js';
 
 // ---------------------------------------------------------------- preferences
 
@@ -23,6 +23,8 @@ export function applyPrefs() {
   if (app.viewport) app.viewport.snapTolerance = p.snapTolerance;
   $('gz-move').classList.toggle('on', p.gizmo === 'move');
   $('gz-rotate').classList.toggle('on', p.gizmo === 'rotate');
+  const bedKey = JSON.stringify(p.bed);
+  if (app.viewport && app.viewport.bedKey !== bedKey) { app.viewport.bedKey = bedKey; app.viewport.setBed(p.bed); }
 }
 
 // ---------------------------------------------------------------- resizable panels
@@ -110,6 +112,8 @@ export async function preferences() {
     const tStep = num(p.translateStep, 0.1), rStep = num(p.rotateStep, 1), ui = num(p.uiSize, 1), grid = num(p.gridSize, 1), tol = num(p.snapTolerance, 0.5);
     const cb = (v) => h('input', { type: 'checkbox', checked: v });
     const autoCheck = cb(p.autoCheck), autoWrite = cb(p.autoWrite), bin = cb(p.binaryStl), param = cb(p.parametricSnap);
+    const bed = p.bed || DEFAULT_PREFS.bed;
+    const bx = num(bed.x, 1), by = num(bed.y, 1), bz = num(bed.z, 1), bshow = cb(bed.show), csg = cb(p.csgPreview);
     form.append(
       h('label', { text: 'OpenSCAD executable' }), pathRow,
       h('div', { class: 'hint', text: 'Empty: look next to this program first, then in the usual places. On Windows choose openscad.exe; openscad.com next to it is used for command-line runs.' }),
@@ -120,8 +124,11 @@ export async function preferences() {
       h('label', { text: 'Grid spacing' }), grid,
       h('div', { class: 'hint', text: 'Only the drawn grid: independent of the snap. A stronger line every 10 cells.' }),
       h('label', { text: 'Face snap tolerance (°)' }), tol,
-      h('label', { text: 'Parametric snapping' }), h('label', {}, param, ' Face snap and Align write expressions (base_height / 2 + 5) when they can'),
+      h('label', { text: 'Parametric snapping' }), h('label', {}, param, ' Face / axis snap, Align and Drop to bed write expressions (base_height / 2 + 5) when they can'),
       h('div', { class: 'hint', text: 'How far from parallel two faces may be for Face snap. Face snap is independent of Snap: it places faces exactly.' }),
+      h('label', { text: 'Printer bed (mm)' }), h('div', { class: 'xyz' }, bx, by, bz),
+      h('label', { text: '' }), h('label', {}, bshow, ' show it (X × Y, height Z; centred on the origin, red when the model does not fit)'),
+      h('label', { text: 'Real booleans' }), h('label', {}, csg, ' show differences and intersections as OpenSCAD makes them'),
       h('label', { text: 'UI text size (px)' }), ui,
       h('label', { text: 'Check with OpenSCAD' }), h('label', {}, autoCheck, ' after every change'),
       h('label', { text: 'Automatic save' }), h('label', {}, autoWrite, ' write the project files after every change (once saved)'),
@@ -135,6 +142,8 @@ export async function preferences() {
       gridSize: Math.max(Number(grid.value) || 5, 0.1),
       snapTolerance: Math.min(Math.max(Number(tol.value) || 3, 0.01), 45),
       autoCheck: autoCheck.checked, autoWrite: autoWrite.checked, binaryStl: bin.checked, parametricSnap: param.checked,
+      bed: { show: bshow.checked, x: Math.max(Number(bx.value) || 340, 1), y: Math.max(Number(by.value) || 320, 1), z: Math.max(Number(bz.value) || 340, 1) },
+      csgPreview: csg.checked,
     });
   }, 'Save');
   if (!r) return;
@@ -192,7 +201,7 @@ export function cmdState() {
     moveUp: !locked && !!f, moveDown: !locked && !!f, moveOut: !locked && !!(f && f.parent),
     moveIn: !locked && !!(f && f.index > 0 && f.list[f.index - 1].children),
     launch: scad, render: scad, check: scad, export: scad,
-    faceSnap: !locked && sel === 1, axisSnap: !locked && sel === 1, measure: true,
+    faceSnap: !locked && sel === 1, axisSnap: !locked && sel === 1, dropToBed: !locked && sel > 0, saveLibShape: !locked && sel === 1, measure: true,
   };
 }
 

@@ -12,7 +12,7 @@
 //              (difference: first child = base, the others are subtracted)
 
 import { num, variable, bin, isNum, references, rename, evaluate, ExprError, RESERVED, IDENT, parse, print } from './expr.js';
-import { validateName, evaluateParams, lookupIn } from './params.js';
+import { validateName, evaluateParams, lookupIn, dependencyOrder } from './params.js';
 import * as G from './geometry.js';
 
 export const FORMAT = 1;
@@ -737,7 +737,7 @@ export function loopValues(n, ev) {
  * `instances`; `nodes` maps each node id to its first instance, the template that the
  * properties, gizmos and alignment work with. Each instance has its world matrix,
  * local mesh (primitives), role ('solid' | 'subtract' | 'intersect'), visibility and
- * the loop values in effect (`scope`).
+ * the loop values in effect (`scope`); `up` is the instance it is inside (null at the top).
  */
 export function evaluateScene(p, { importMesh = () => null, libMesh = () => null } = {}) {
   const evaluated = evaluateParams(p.params);
@@ -750,7 +750,7 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
   let globalFn = 0;
   if (p.fn) { try { globalFn = evaluator(p, evaluated)(p.fn); } catch (e) { report(null, '$fn', e.message); } }
 
-  const rec = (list, parentM, role, shown, scope, chain = [], depth = 0) => {
+  const rec = (list, parentM, role, shown, scope, chain = [], depth = 0, up = null) => {
     const ev = evaluator(p, evaluated, scope);
     const val = (node, key, e, fallback = 0) => {
       try { return ev(e); } catch (err) { report(node.id, key, err.message); return fallback; }
@@ -766,7 +766,7 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
         }
         if (!values.length) {
           // still give the loop a place, for the gizmo and the properties
-          const info = { node: n, t: [0, 0, 0], r: [0, 0, 0], local: G.identity(), world: parentM, parent: parentM, role, visible, mesh: null, scope, chain };
+          const info = { node: n, t: [0, 0, 0], r: [0, 0, 0], local: G.identity(), world: parentM, parent: parentM, role, visible, mesh: null, scope, chain, up };
           if (!out.has(n.id)) out.set(n.id, info);
           return;
         }
@@ -778,10 +778,10 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
           const r = n.rotate.map((e, k) => vi(`rotate.${'xyz'[k]}`, e));
           const local = G.nodeMatrix(t, r);
           const world = G.multiply(parentM, local);
-          const info = { node: n, t, r, local, world, parent: parentM, role, visible, mesh: null, scope: inner, chain };
+          const info = { node: n, t, r, local, world, parent: parentM, role, visible, mesh: null, scope: inner, chain, up };
           if (!out.has(n.id)) out.set(n.id, info);
           instances.push(info);
-          rec(n.children, world, role, visible, inner, chain, depth);
+          rec(n.children, world, role, visible, inner, chain, depth, info);
         });
         return;
       }
@@ -789,7 +789,7 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
       const r = n.rotate.map((e, k) => val(n, `rotate.${'xyz'[k]}`, e));
       const local = G.nodeMatrix(t, r);
       const world = G.multiply(parentM, local);
-      const info = { node: n, t, r, local, world, parent: parentM, role, visible, mesh: null, scope, chain };
+      const info = { node: n, t, r, local, world, parent: parentM, role, visible, mesh: null, scope, chain, up };
       if (n.type === 'instance') {
         // a linked copy: the shape's objects, placed by this node (modules do not see
         // loop variables, so the scope starts empty)
@@ -798,7 +798,7 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
         const def = (p.modules || []).find((m) => m.id === n.module);
         if (!def) { report(n.id, 'module', 'the shape of this linked copy does not exist'); return; }
         if (depth > 12) { report(n.id, 'module', `“${def.name}” contains itself`); return; }
-        rec(def.children, world, role, visible, null, [...chain, n.id], depth + 1);
+        rec(def.children, world, role, visible, null, [...chain, n.id], depth + 1, info);
         return;
       }
       if (n.type === 'cube') {
@@ -861,13 +861,13 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
         const extra = n.type === 'mirror'
           ? (n.keep ? [G.identity()] : []).concat([G.mirroring('xyz'.indexOf(n.axis))])
           : [G.scaling(n.factor.map((e, k) => val(n, `scale.${'xyz'[k]}`, e, 1)))];
-        for (const m of extra) rec(n.children, G.multiply(world, m), role, visible, scope, chain, depth);
+        for (const m of extra) rec(n.children, G.multiply(world, m), role, visible, scope, chain, depth, info);
       } else if (n.type === 'hull' || n.type === 'minkowski') {
         // the children are drawn as ghosts; the node shows the result, computed here
         const inv = G.invert(world);
         const sets = n.children.map((ch) => {
           const from = instances.length;
-          rec([ch], world, 'part', visible, scope, chain, depth);
+          rec([ch], world, 'part', visible, scope, chain, depth, info);
           const pts = [];
           for (const x of instances.slice(from)) if (x.mesh) pts.push(...G.meshPoints(x.mesh, G.multiply(inv, x.world)));
           return pts;
@@ -881,7 +881,7 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
           let childRole = role;
           if (n.type === 'difference' && ci > 0) childRole = 'subtract';
           else if (n.type === 'intersection') childRole = role === 'subtract' ? 'subtract' : 'intersect';
-          rec([ch], world, childRole, visible, scope, chain, depth);
+          rec([ch], world, childRole, visible, scope, chain, depth, info);
         });
       }
     });
@@ -1017,4 +1017,26 @@ export class History {
     return JSON.parse(this.future.pop());
   }
   clear() { this.past = []; this.future = []; }
+}
+
+/**
+ * What an object needs to become a library module: the project parameters it uses
+ * (with the ones those use), in dependency order, and what prevents it (linked copies
+ * of project shapes, imported STL files with relative paths).
+ */
+export function moduleNeeds(p, node) {
+  const byName = new Map(p.params.map((q) => [q.name, q]));
+  const need = new Set(), blockers = [];
+  const visit = (name) => {
+    if (need.has(name) || !byName.has(name)) return;
+    need.add(name);
+    for (const r of references(byName.get(name).expr)) visit(r);
+  };
+  for (const { node: n } of walk([node])) {
+    for (const r of nodeRefs(n)) visit(r);
+    if (n.type === 'instance') blockers.push(`“${n.name}” is a linked copy of a project shape: make it independent first`);
+    if (n.type === 'import') blockers.push(`“${n.name}” imports an STL file: libraries cannot carry it`);
+  }
+  const order = dependencyOrder(p.params).map((q) => q.name).filter((n) => need.has(n));
+  return { params: order, blockers };
 }

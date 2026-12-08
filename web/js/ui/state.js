@@ -2,7 +2,7 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v001.5';
+export const APP_VERSION = 'v001.6';
 export const DEFAULT_PREFS = {
   openscadPath: '',
   translateStep: 1,
@@ -17,6 +17,8 @@ export const DEFAULT_PREFS = {
   snapCenter: false,
   snapTolerance: 3,
   parametricSnap: true,
+  csgPreview: true,       // real booleans in the viewport (Manifold)
+  bed: { show: true, x: 340, y: 320, z: 340 }, // printer build volume, centred on the origin
   libraries: [],   // full paths of the include files (OpenSCAD libraries)
   layout: {},  // panel sizes in px: left, right (columns), tree, msg, params (heights)
 };

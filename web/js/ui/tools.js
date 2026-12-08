@@ -113,7 +113,7 @@ export function finishAxisSnap(a, b) {
   app.applyChanges('Axis snap', changes).then((ok) => {
     if (!ok) return;
     const how = parametric ? ` (parametric: ${changes[0].sets.map((x) => `${x.key.slice(-1).toUpperCase()} = ${print(x.expr)}`).join(', ')})` : '';
-    app.message('ok', `Axis snap: “${name}” is now on the same axis${how}.`);
+    app.message('ok', `Axis snap: “${name}” is now on ${b.origin ? `the ${b.origin} axis` : 'the same axis'}${how}.`);
   });
 }
 

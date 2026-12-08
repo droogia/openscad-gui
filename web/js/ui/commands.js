@@ -7,8 +7,8 @@ import { renderDeps } from './depview.js';
 import { currentText, redo, toggleManual, undo } from './app.js';
 import { newProject, open, save } from './files.js';
 import { preferences, renderMessages, setPref } from './layout.js';
-import { addLibShape } from './libraries.js';
-import { addPrimitive, deleteSelection, duplicateSelection, moveSelection, regularPrismDialog, unwrapSelection, wrapSelection } from './objects.js';
+import { addLibShape, saveAsLibraryShape } from './libraries.js';
+import { addPrimitive, deleteSelection, dropToBed, duplicateSelection, moveSelection, regularPrismDialog, unwrapSelection, wrapSelection } from './objects.js';
 import { check, exportModel, launch, render, renderedText } from './openscad.js';
 import { patternDialog } from './patterns.js';
 import { $, APP_VERSION, app } from './state.js';
@@ -52,7 +52,7 @@ export function menus() {
       { cmd: 'addText', icon: 'T', label: 'Text' },
       '-',
       { cmd: 'addImport', icon: '⇩', label: 'Import STL…' },
-      { label: 'Library shape', icon: '❏', sub: () => libraryItems('modules'), desktop: true, hint: 'Modules of the configured include files' },
+      { label: 'Library shape', icon: '❏', sub: () => libraryItems('modules'), hint: 'Modules of the configured include files' },
     ] },
     { title: 'Combine', items: [
       { cmd: 'wrapUnion', icon: '∪', label: 'Union' },
@@ -75,7 +75,8 @@ export function menus() {
       { cmd: 'toggleSnap', label: 'Snap to steps', check: () => p.snap },
       '-',
       { cmd: 'faceSnap', icon: '⧉', label: 'Face snap', key: 'S' },
-      { cmd: 'axisSnap', icon: '⊙', label: 'Axis snap', key: 'A', detail: 'coaxial' },
+      { cmd: 'axisSnap', icon: '⊙', label: 'Axis snap', key: 'A', detail: 'coaxial; X/Y/Z: origin axis' },
+      { cmd: 'dropToBed', icon: '⤓', label: 'Drop to bed', key: 'B', detail: 'lowest point at Z = 0' },
       { cmd: 'toggleCenter', label: 'Face snap: centre too', check: () => p.snapCenter },
       { cmd: 'measure', icon: '⟷', label: 'Measure', key: 'M' },
       '-',
@@ -88,6 +89,8 @@ export function menus() {
       { cmd: 'fit', icon: '⤢', label: 'Fit all', key: 'F' },
       { cmd: 'toggleProj', label: 'Orthographic', check: () => app.viewport.isOrtho },
       { cmd: 'toggleGrid', label: 'Grid', check: () => app.viewport.grid.visible },
+      { cmd: 'toggleBed', label: 'Printer bed', detail: `${app.prefs.bed.x} × ${app.prefs.bed.y} × ${app.prefs.bed.z} mm`, check: () => app.prefs.bed.show },
+      { cmd: 'toggleCsg', label: 'Real booleans', detail: 'differences as OpenSCAD makes them', check: () => app.prefs.csgPreview },
       '-',
       { heading: 'Section' },
       { cmd: 'sectionOff', label: 'No section', check: () => !app.viewport.section },
@@ -107,8 +110,9 @@ export function menus() {
       { cmd: 'export', icon: '⇪', label: 'Export STL / 3MF…', desktop: true },
     ] },
     { title: 'Library', items: [
-      { cmd: 'libraries', icon: '⚙', label: 'Include files…', desktop: true, hint: 'The .scad files included in every project' },
-      { cmd: 'rescanLibraries', icon: '⟲', label: 'Read the files again', desktop: true },
+      { cmd: 'libraries', icon: '⚙', label: 'Include files…', hint: 'The .scad files included in every project' },
+      { cmd: 'rescanLibraries', icon: '⟲', label: 'Read the files again' },
+      { cmd: 'saveLibShape', icon: '⇪', label: 'Save selection as library shape…', detail: 'group → module with @gui' },
       '-',
       ...libraryMenu(),
     ] },
@@ -120,7 +124,7 @@ export function menus() {
 }
 
 // filled in by the library section below
-export function libraryMenu() { return app.libraryMenu ? app.libraryMenu() : [{ heading: B.isDesktop ? 'No include files configured' : 'Libraries need the desktop application' }]; }
+export function libraryMenu() { return app.libraryMenu ? app.libraryMenu() : [{ heading: 'No include files configured' }]; }
 export function libraryItems(kind) { return app.libraryItems ? app.libraryItems(kind) : [{ heading: 'No include files configured' }]; }
 
 export function activeTab() { return document.querySelector('.tab.active')?.dataset.tab; }
@@ -194,6 +198,9 @@ export const COMMANDS = {
   toggleManual,
   fit: () => app.viewport.fit(),
   toggleProj: () => { $('proj-btn').textContent = app.viewport.toggleProjection() === 'ortho' ? 'Ortho' : 'Persp'; },
+  toggleBed: () => setPref('bed', { ...app.prefs.bed, show: !app.prefs.bed.show }),
+  toggleCsg: () => { setPref('csgPreview', !app.prefs.csgPreview); app.refresh(); },
+  dropToBed: () => dropToBed(),
   toggleGrid: () => { const on = !app.viewport.grid.visible; $('grid-btn').classList.toggle('on', on); app.viewport.setGrid(on); },
   gizmoMove: () => setPref('gizmo', app.prefs.gizmo === 'move' ? 'off' : 'move'),
   gizmoRotate: () => setPref('gizmo', app.prefs.gizmo === 'rotate' ? 'off' : 'rotate'),
@@ -213,6 +220,7 @@ export const COMMANDS = {
     catch { app.message('info', `Library value: ${item.name}`); }
   },
   rescanLibraries: () => app.scanLibraries && app.scanLibraries(true),
+  saveLibShape: () => saveAsLibraryShape(),
 };
 
 /** Run a command (menus, buttons, keys) if it is available now. */
@@ -254,6 +262,11 @@ export function bindUi() {
     if (ctrl && k === 'g') return run('wrapGroup');
     if (e.key === 'Delete') return run('delete');
     if (e.key === 'Escape') { if (app.viewport.measureState) stopMeasure(); else if (app.viewport.snapState) stopFaceSnap(); else app.select([]); return; }
+    if (!ctrl && 'xyz'.includes(k) && k.length === 1 && app.viewport.snapState?.mode === 'axis') {
+      if (!app.viewport.axisSnapToOrigin('xyz'.indexOf(k))) app.message('info', 'Axis snap: first click the selected object, then press X, Y or Z.');
+      return;
+    }
+    if (!ctrl && k === 'b') return run('dropToBed');
     if (!ctrl && k === 'm') { measure(); return; }
     if (!ctrl && k === 's') { faceSnap(); return; }
     if (!ctrl && k === 'a') { faceSnap('axis'); return; }

@@ -138,12 +138,22 @@ export class Viewport {
         while (stack.length) { const n = stack.pop(); selected.add(n.id); if (n.children) stack.push(...n.children); }
       }
     }
+    // real booleans: the result of each difference / intersection is drawn as one solid;
+    // the solid parts inside stay (invisible) for picking, snapping and measuring
+    const covered = new Set();
+    for (const [root, res] of evaluated.csg || []) {
+      if (res.error || !res.mesh) continue;
+      for (const m of res.members) if (m.role !== 'subtract') covered.add(m);
+      const sel = selected.has(root.node.id) || (root.chain || []).some((c) => selected.has(c));
+      this.models.add(this.resultHolder(root, res.mesh, sel));
+    }
     // every instance (loops repeat their children); holders keeps the first one of each
     // object, the template that gizmos preview
     for (const info of evaluated.instances) {
       if (!info.mesh || !info.visible) continue;
       const id = info.node.id;
-      const style = info.placeholder ? STYLE.placeholder : STYLE[info.role] || STYLE.solid;
+      const hidden = covered.has(info);
+      const style = info.placeholder ? STYLE.placeholder : hidden ? STYLE.solid : STYLE[info.role] || STYLE.solid;
       const sel = selected.has(id) || (info.chain || []).some((c) => selected.has(c));
       const geom = new THREE.BufferGeometry();
       geom.setAttribute('position', new THREE.Float32BufferAttribute(info.mesh.positions, 3));
@@ -159,6 +169,7 @@ export class Viewport {
         polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
         clippingPlanes: this.clipPlanes(),
       });
+      if (hidden) { mat.colorWrite = false; mat.depthWrite = false; } // drawn by the boolean result
       const mesh = new THREE.Mesh(flat, mat);
       mesh.userData.id = id;
       mesh.renderOrder = transparent ? 2 : 0;
@@ -177,7 +188,8 @@ export class Viewport {
       }
       holder.matrixAutoUpdate = false;
       holder.matrix.fromArray(info.world);
-      holder.add(mesh, edges);
+      holder.add(mesh);
+      if (!hidden || sel) holder.add(edges); // a selected part inside a boolean shows its outline
       if (info.node.type === 'text') holder.add(textLabel(info));
       holder.userData.world = info.world;
       holder.userData.mesh = info.mesh;
@@ -188,7 +200,32 @@ export class Viewport {
       this.models.add(holder);
     }
     this.setGizmoTarget(this.snapState || this.measureState ? null : gizmo);
+    this.checkBed();
     this.render();
+  }
+
+  /** The solid result of a boolean (world coordinates); not pickable itself. */
+  resultHolder(root, m, sel) {
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.Float32BufferAttribute(m.positions, 3));
+    geom.setIndex(m.indices);
+    const flat = geom.toNonIndexed();
+    flat.computeVertexNormals();
+    geom.dispose();
+    const mat = new THREE.MeshStandardMaterial({
+      color: STYLE.solid.color, roughness: 0.75, metalness: 0.05, flatShading: true, side: THREE.DoubleSide,
+      emissive: sel ? 0x2f8a1c : 0x000000, emissiveIntensity: sel ? 0.55 : 1,
+      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, clippingPlanes: this.clipPlanes(),
+    });
+    const mesh = new THREE.Mesh(flat, mat);
+    mesh.raycast = () => {}; // clicks reach the parts inside
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(flat, 25),
+      new THREE.LineBasicMaterial({ color: sel ? SELECTED_EDGE : STYLE.solid.edge, clippingPlanes: this.clipPlanes() }));
+    edges.raycast = () => {};
+    const holder = new THREE.Group();
+    holder.add(mesh, edges);
+    holder.userData.result = root.node.id;
+    return holder;
   }
 
   pick(e, drill = false) {
@@ -794,7 +831,7 @@ export class Viewport {
       st.first = f;
       this.clearFaces();
       this.drawAxis(f.axis, 0xffa040, true);
-      this.showReadout('Axis snap: now click the object whose axis it should share (green: parallel)');
+      this.showReadout('Axis snap: now click the object whose axis it should share (green: parallel), or press X, Y or Z for the axis through the origin');
       this.render();
       return;
     }
@@ -811,6 +848,52 @@ export class Viewport {
     this.stopFaceSnap();
     if (mode === 'axis') this.onAxisSnap(first, f);
     else this.onFaceSnap(first, f);
+  }
+
+  /** Axis snap onto the X, Y or Z axis through the origin (k = 0, 1, 2). */
+  axisSnapToOrigin(k) {
+    const st = this.snapState;
+    if (!st || st.mode !== 'axis' || !st.first) return false;
+    const first = st.first;
+    const dir = [0, 0, 0];
+    dir[k] = 1;
+    this.stopFaceSnap();
+    this.onAxisSnap(first, { id: null, origin: 'XYZ'[k], axis: { point: [0, 0, 0], dir, half: first.axis.half } });
+    return true;
+  }
+
+  /** The printer's build volume: outline on the bed (centred on the origin) and its box. */
+  setBed(bed) {
+    if (this.bed) { this.scene.remove(this.bed); this.bed.traverse((x) => { if (x.geometry) x.geometry.dispose(); if (x.material) x.material.dispose(); }); this.bed = null; }
+    if (!bed || !bed.show) { this.render(); return; }
+    const [x, y, z] = [bed.x / 2, bed.y / 2, bed.z];
+    const g = new THREE.Group();
+    const line = (pts, mat) => {
+      const geom = new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(...p)));
+      const l = new THREE.LineSegments(geom, mat);
+      if (mat.isLineDashedMaterial) l.computeLineDistances();
+      return l;
+    };
+    this.bedMat = new THREE.LineBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.9 });
+    const top = new THREE.LineDashedMaterial({ color: 0xffb347, dashSize: 6, gapSize: 6, transparent: true, opacity: 0.35 });
+    g.add(line([[-x, -y, 0], [x, -y, 0], [x, -y, 0], [x, y, 0], [x, y, 0], [-x, y, 0], [-x, y, 0], [-x, -y, 0]], this.bedMat));
+    g.add(line([[-x, -y, 0], [-x, -y, z], [x, -y, 0], [x, -y, z], [x, y, 0], [x, y, z], [-x, y, 0], [-x, y, z],
+      [-x, -y, z], [x, -y, z], [x, -y, z], [x, y, z], [x, y, z], [-x, y, z], [-x, y, z], [-x, -y, z]], top));
+    g.userData.size = [bed.x, bed.y, bed.z];
+    this.bed = g;
+    this.scene.add(g);
+    this.checkBed();
+    this.render();
+  }
+
+  /** Red bed outline when the model does not fit. */
+  checkBed() {
+    if (!this.bed) return;
+    const [sx, sy, sz] = this.bed.userData.size;
+    const b = this.bounds();
+    const fits = b.isEmpty() || (b.min.x >= -sx / 2 - 1e-6 && b.max.x <= sx / 2 + 1e-6 && b.min.y >= -sy / 2 - 1e-6 && b.max.y <= sy / 2 + 1e-6 && b.min.z >= -1e-6 && b.max.z <= sz + 1e-6);
+    this.bedMat.color.set(fits ? 0xffb347 : 0xff4040);
+    this.bedFits = fits;
   }
 
   /** An axis as a line through the part, a little longer than it. */

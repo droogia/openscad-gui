@@ -161,7 +161,8 @@ export function axisSnapChanges(p, scene, moveId, a, b, numericDelta) {
   const ev = (f) => { try { return M.evaluator(p, scene.evaluated)(L.toExpr(f)); } catch { return NaN; } };
   const sets = [], deltas = [];
   for (const j of [0, 1, 2].filter((x) => x !== k)) {
-    const fa = feature(p, scene, a.id, j, 'center'), fb = feature(p, scene, b.id, j, 'center');
+    const fa = feature(p, scene, a.id, j, 'center');
+    const fb = b.id == null ? L.constant(b.axis.point[j]) : feature(p, scene, b.id, j, 'center'); // origin axis
     const ok = fa && fb && Math.abs(ev(fa) - a.axis.point[j]) < 1e-6 && Math.abs(ev(fb) - b.axis.point[j]) < 1e-6
       && M.pathTo(p, a.id).some((n) => n.id === moveId);
     if (ok) sets.push({ key: `translate.${'xyz'[j]}`, expr: L.toExpr(L.add(L.sub(fb, fa), L.linear(mv.node.translate[j]))) });

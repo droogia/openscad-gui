@@ -2,6 +2,7 @@
 
 import * as M from '../core/model.js';
 import { generate } from '../core/codegen.js';
+import { computeCsg } from '../core/csg.js';
 import * as B from './backend.js';
 import { h, info, ask } from './dom.js';
 import { Viewport } from './viewport.js';
@@ -21,11 +22,47 @@ import { $, APP_VERSION, DEFAULT_PREFS, app } from './state.js';
 import { changed, finishAxisSnap, finishFaceSnap, showMeasure } from './tools.js';
 
 
+// ---------------------------------------------------------------- real booleans (Manifold)
+
+let manifold = null;          // the WASM module, once loaded
+const csgReported = new Set();
+
+async function loadManifold() {
+  try {
+    const { default: Module } = await import('../../vendor/manifold/manifold.js');
+    const w = await Module();
+    w.setup();
+    manifold = w;
+    app.refresh();
+  } catch (e) {
+    app.message('warning', `Real-boolean preview not available (${e.message || e}): differences are shown with ghost parts.`);
+  }
+}
+
+function computeBooleans() {
+  app.scene.csg = null;
+  if (!manifold || !app.prefs.csgPreview) return;
+  try {
+    app.scene.csg = computeCsg(app.scene, manifold);
+  } catch (e) {
+    app.scene.csg = null;
+    return;
+  }
+  for (const [root, res] of app.scene.csg) {
+    if (!res.error) continue;
+    const k = `${root.node.id}|${res.error}`;
+    if (csgReported.has(k)) continue;
+    csgReported.add(k);
+    app.message('warning', `“${root.node.name}”: the viewport shows its parts, not the result (${res.error}). OpenSCAD is not affected.`);
+  }
+}
+
 // ---------------------------------------------------------------- core loop
 
 app.refresh = function refresh() {
   const p = app.project;
   app.scene = M.evaluateScene(p, { importMesh, libMesh });
+  computeBooleans();
   loadImports();
   app.ev = M.evaluator(p, app.scene.evaluated);
   app.gen = generate(p, { title: `${app.file.name}.scad`, version: APP_VERSION, includes: libIncludes() });
@@ -172,6 +209,7 @@ export async function start() {
   try { app.prefs = { ...DEFAULT_PREFS, ...(await B.loadPrefs()) }; } catch (e) { app.message('error', `Preferences: ${e.message || e}`); }
   applyPrefs();
   app.refresh();
+  loadManifold();
   await detectOpenscad();
   await app.scanLibraries(false);
   if (!B.isDesktop) app.message('info', 'Browser mode: you can build and save projects; launching OpenSCAD, rendering, checking and exporting need the desktop application.');
