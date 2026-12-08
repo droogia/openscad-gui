@@ -187,8 +187,8 @@ Any OpenSCAD from 2021.01 on works; the 2026 development snapshots are recommend
 ## Desktop application
 
 Download `openscad-gui.exe` (portable) or the installer from the
-[Releases](https://github.com/droogia/openscad-gui/releases) page: every version tag
-(`v001.2`, …) builds them and publishes a release automatically. Builds started by hand
+[Releases](https://github.com/droogia/openscad-gui/releases) page: every new version
+(`v001.2`, …) is built and published there automatically. Builds started by hand
 are in the Actions tab (*Build* run → artifact `openscad-gui-windows`). It needs Microsoft Edge WebView2, which Windows 10 and
 11 already have.
 

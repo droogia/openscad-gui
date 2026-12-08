@@ -1,7 +1,9 @@
 name: Build
 
-# Tests run on every push. The Windows executable is built when a version tag
-# (v0.1.0, ...) is pushed, or by hand from the Actions tab (Run workflow).
+# Tests run on every push. The Windows executable is built and published as a GitHub
+# release when the version in web/js/ui/app.js (APP_VERSION, e.g. v001.2) has no
+# release yet, i.e. on the first push after a version bump. It can also be built by
+# hand from the Actions tab (Run workflow): then it is only an artifact.
 
 on:
   push:
@@ -24,9 +26,27 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y openscad
       - run: npm test
 
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          tag=$(grep -oP "APP_VERSION = '\K[^']+" web/js/ui/app.js)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.ref }}" = "refs/heads/main" ] && [ -z "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version $tag"
+
   windows:
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-    needs: test
+    if: needs.version.outputs.release == 'true' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: [test, version]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,10 +70,12 @@ jobs:
         with:
           name: openscad-gui-windows
           path: dist/*
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish the release
+        if: needs.version.outputs.release == 'true' || startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          name: OpenSCAD GUI ${{ github.ref_name }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || needs.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: OpenSCAD GUI ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || needs.version.outputs.tag }}
           generate_release_notes: true
           files: dist/*
