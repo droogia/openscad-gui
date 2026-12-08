@@ -30,13 +30,14 @@ const m4 = (a) => new THREE.Matrix4().fromArray(a);
 const DEG = Math.PI / 180;
 
 export class Viewport {
-  constructor(el, { onPick, onGizmoEnd, onFaceSnap, onAxisSnap, onMeasure }) {
+  constructor(el, { onPick, onGizmoEnd, onFaceSnap, onAxisSnap, onMeasure, onBoxSelect }) {
     this.onMeasure = onMeasure;
     this.el = el;
     this.onPick = onPick;
     this.onGizmoEnd = onGizmoEnd;
     this.onFaceSnap = onFaceSnap;
     this.onAxisSnap = onAxisSnap;
+    this.onBoxSelect = onBoxSelect || (() => {});
     this.holders = new Map(); // node id → displayed group (primitives)
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.localClippingEnabled = true;
@@ -82,6 +83,40 @@ export class Viewport {
       down = null;
       if (moved < 4) { if (this.measureState) this.measureClick(); else if (this.snapState) this.faceSnapClick(e); else this.pick(e); }
     });
+
+    // Shift + drag: box selection (left to right: objects inside; right to left: objects touched)
+    el.addEventListener('pointerdown', (e) => {
+      if (!e.shiftKey || e.button !== 0 || e.target !== dom || this.snapState || this.measureState || this.overGizmo()) return;
+      e.stopPropagation(); // not a pan
+      e.preventDefault();
+      down = null;
+      const r = dom.getBoundingClientRect();
+      const box = document.createElement('div');
+      box.className = 'box-select';
+      el.appendChild(box);
+      const start = [e.clientX - r.left, e.clientY - r.top];
+      let end = start;
+      const draw = () => {
+        const [x0, x1] = [Math.min(start[0], end[0]), Math.max(start[0], end[0])];
+        const [y0, y1] = [Math.min(start[1], end[1]), Math.max(start[1], end[1])];
+        Object.assign(box.style, { left: `${x0 + dom.offsetLeft}px`, top: `${y0 + dom.offsetTop}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px` });
+        box.classList.toggle('crossing', end[0] < start[0]);
+      };
+      const move = (ev) => { end = [ev.clientX - r.left, ev.clientY - r.top]; draw(); };
+      const up = (ev) => {
+        window.removeEventListener('pointermove', move, true);
+        window.removeEventListener('pointerup', up, true);
+        box.remove();
+        if (Math.hypot(end[0] - start[0], end[1] - start[1]) < 4) { this.pick(ev); return; } // a Shift+click
+        this.onBoxSelect({
+          x0: Math.min(start[0], end[0]), x1: Math.max(start[0], end[0]), y0: Math.min(start[1], end[1]), y1: Math.max(start[1], end[1]),
+          crossing: end[0] < start[0], additive: ev.ctrlKey || ev.metaKey,
+        });
+      };
+      window.addEventListener('pointermove', move, true);
+      window.addEventListener('pointerup', up, true);
+      draw();
+    }, true);
 
     this.readout = document.createElement('div');
     this.readout.className = 'gizmo-readout';
@@ -238,6 +273,13 @@ export class Viewport {
     // prefer solid objects over translucent ghosts in front of them
     const hit = hits.find((h) => !h.object.material.transparent) || hits[0];
     this.onPick(hit ? hit.object.userData.id : null, e.ctrlKey || e.shiftKey || e.metaKey, drill, hit ? hit.object.parent.userData.chain : []);
+  }
+
+  /** A world point in canvas pixels. */
+  toScreen(p) {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const v = new THREE.Vector3(...p).project(this.camera);
+    return [(v.x + 1) / 2 * r.width, (1 - v.y) / 2 * r.height, v.z];
   }
 
   bounds() {
@@ -734,15 +776,69 @@ export class Viewport {
   }
 
   /** Start: `ids` = the subtree of the object that will move; mode 'face' or 'axis'. */
-  startFaceSnap(ids, mode = 'face') {
+  /**
+   * Start: `ids` = the subtree of the object that will move; mode 'face' or 'axis'.
+   * For axis snap, `box` = { id, min, max } of the selected object: its three centre lines
+   * are offered as axes too.
+   */
+  startFaceSnap(ids, mode = 'face', box = null) {
     this.stopMeasure();
-    this.snapState = { ids: new Set(ids), first: null, mode };
+    this.snapState = { ids: new Set(ids), first: null, mode, medians: null };
     this.setGizmoTarget(null);
     this.renderer.domElement.style.cursor = 'crosshair';
+    if (mode === 'axis' && box) {
+      const point = box.min.map((v, k) => (v + box.max[k]) / 2);
+      const size = box.max.map((v, k) => v - box.min[k]);
+      this.snapState.medians = [0, 1, 2].map((k) => {
+        const dir = [0, 0, 0];
+        dir[k] = 1;
+        return { id: box.id, median: 'XYZ'[k], axis: { point, dir, half: Math.max(size[k] / 2, 2), own: false } };
+      });
+      this.drawMedians();
+    }
     this.showReadout(mode === 'axis'
-      ? 'Axis snap: click the selected object (a round part gives its own axis, a flat face the axis through the part’s centre) — Esc to cancel'
+      ? 'Axis snap: click one of the dashed centre lines of the selected object, or a round part of it (its own axis), or a face (the axis through that part’s centre) — Esc to cancel'
       : 'Face snap: click a face of the selected object (Esc to cancel)');
     this.render();
+  }
+
+  /** The centre lines of the selected object, faint, in the axis colours. */
+  drawMedians(hot = null) {
+    const st = this.snapState;
+    for (const o of [...this.faceHighlight.children]) if (o.userData.median) { this.faceHighlight.remove(o); o.geometry?.dispose(); }
+    if (!st || !st.medians || st.first) return;
+    st.medians.forEach((m, k) => {
+      const color = [0xff5555, 0x55dd55, 0x5599ff][k];
+      const a = m.axis.point.map((v, j) => v - m.axis.dir[j] * m.axis.half * 1.25);
+      const b = m.axis.point.map((v, j) => v + m.axis.dir[j] * m.axis.half * 1.25);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute([...a, ...b], 3));
+      const line = new THREE.Line(g, new THREE.LineDashedMaterial({ color, dashSize: 1.5, gapSize: 1, depthTest: false, transparent: true, opacity: hot === k ? 1 : 0.55 }));
+      line.computeLineDistances();
+      line.renderOrder = 12;
+      line.userData = { median: true, first: true };
+      this.faceHighlight.add(line);
+    });
+  }
+
+  /** The centre line (0, 1, 2) within 14 px of the pointer, or null. */
+  medianUnderPointer() {
+    const st = this.snapState;
+    if (!st || !st.medians || st.first) return null;
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const px = (p) => { const v = new THREE.Vector3(...p).project(this.camera); return [(v.x + 1) / 2 * r.width, (1 - v.y) / 2 * r.height]; };
+    const q = [(this.pointerNdc.x + 1) / 2 * r.width, (1 - this.pointerNdc.y) / 2 * r.height];
+    let best = null, bestD = 14;
+    st.medians.forEach((m, k) => {
+      const a = px(m.axis.point.map((v, j) => v - m.axis.dir[j] * m.axis.half * 1.25));
+      const b = px(m.axis.point.map((v, j) => v + m.axis.dir[j] * m.axis.half * 1.25));
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const len2 = dx * dx + dy * dy;
+      const t = len2 ? Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / len2)) : 0;
+      const d = Math.hypot(q[0] - (a[0] + t * dx), q[1] - (a[1] + t * dy));
+      if (d < bestD) { bestD = d; best = k; }
+    });
+    return best;
   }
 
   stopFaceSnap() {
@@ -804,6 +900,13 @@ export class Viewport {
   faceSnapHover() {
     const st = this.snapState;
     this.clearFaces(true);
+    const med = st.mode === 'axis' ? this.medianUnderPointer() : null;
+    if (st.mode === 'axis' && !st.first) this.drawMedians(med);
+    if (med !== null) {
+      this.drawAxis(st.medians[med].axis, 0x39ff14);
+      this.render();
+      return;
+    }
     const f = this.faceUnderPointer();
     if (st.mode === 'axis') {
       if (f) {
@@ -825,7 +928,8 @@ export class Viewport {
 
   faceSnapClick() {
     const st = this.snapState;
-    const f = this.faceUnderPointer();
+    const med = st.mode === 'axis' ? this.medianUnderPointer() : null;
+    const f = med !== null ? st.medians[med] : this.faceUnderPointer();
     if (!f) return;
     if (!st.first && st.mode === 'axis') {
       st.first = f;

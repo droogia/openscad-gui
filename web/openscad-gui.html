@@ -47,18 +47,22 @@
         <button class="tab" data-tab="render">OpenSCAD render</button>
         <button class="tab" data-tab="deps">Dependencies</button>
         <span class="head-tools" id="view-tools">
-          <button data-view="gizmo-move" id="gz-move" class="on" title="Move gizmo (T)">✥ Move</button>
-          <button data-view="gizmo-rotate" id="gz-rotate" title="Rotate gizmo (R)">⟳ Rotate</button>
-          <button data-view="snap" id="snap-btn" class="on" title="Snap gizmo moves to the translation / rotation steps (Preferences)">Snap</button>
-          <span class="tb-sep"></span>
-          <button data-view="facesnap" id="facesnap-btn" title="Face snap (S): click a face of the selected object, then a face of another object">⧉ Face</button>
-          <button data-view="axissnap" id="axissnap-btn" title="Axis snap (A): click the selected object, then another one: the first moves so that both share the same axis (round parts: their own axis; flat faces: the axis through the part's centre)">⊙ Axis</button>
-          <button data-view="snapcenter" id="snapcenter-btn" title="Face snap also centres the face on the other one">Center</button>
-          <button data-view="measure" id="measure-btn" title="Measure (M): click two points; corners snap">⟷ Measure</button>
-          <span class="tb-sep"></span>
-          <button data-view="fit" title="Fit all (F)">Fit</button>
-          <button data-view="proj" id="proj-btn" title="Perspective / orthographic">Persp</button>
-          <button data-view="grid" id="grid-btn" class="on" title="Show grid">Grid</button>
+          <span class="tgroup" title="Gizmo">
+            <button data-view="gizmo-move" id="gz-move" class="on" title="Move gizmo (T)">✥ Move</button>
+            <button data-view="gizmo-rotate" id="gz-rotate" title="Rotate gizmo (R)">⟳ Rotate</button>
+            <button data-view="snap" id="snap-btn" class="on opt" title="Snap gizmo moves to the translation / rotation steps (Preferences)">Snap</button>
+          </span>
+          <span class="tgroup" title="Click tools: one at a time; the gizmo comes back when they end">
+            <button data-view="facesnap" id="facesnap-btn" title="Face snap (S): click a face of the selected object, then a face of another object">⧉ Face</button>
+            <button data-view="snapcenter" id="snapcenter-btn" class="opt" title="Face snap also centres the face on the other one">Center</button>
+            <button data-view="axissnap" id="axissnap-btn" title="Axis snap (A): click the selected object (near one of its centre lines, or a round part), then another one, or press X / Y / Z for an axis through the origin">⊙ Axis</button>
+            <button data-view="measure" id="measure-btn" title="Measure (M): click two points; corners snap">⟷ Measure</button>
+          </span>
+          <span class="tgroup" title="View">
+            <button data-view="fit" title="Fit all (F)">Fit</button>
+            <button data-view="proj" id="proj-btn" title="Perspective / orthographic">Persp</button>
+            <button data-view="grid" id="grid-btn" class="on" title="Show grid">Grid</button>
+          </span>
         </span>
       </div>
       <div class="panel-body view-body">

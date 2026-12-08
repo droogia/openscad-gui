@@ -209,6 +209,7 @@ export async function start() {
     onFaceSnap: (a, b) => finishFaceSnap(a, b),
     onAxisSnap: (a, b) => finishAxisSnap(a, b),
     onMeasure: (a, b) => showMeasure(a, b),
+    onBoxSelect: (rect) => boxSelect(rect),
   });
   bindUi();
   bindGutters();
@@ -226,3 +227,28 @@ export async function start() {
 
 start();
 
+
+/**
+ * Box selection: the top-level objects whose box is inside the rectangle (dragged left
+ * to right) or touches it (right to left); Ctrl adds them to the selection.
+ */
+function boxSelect({ x0, x1, y0, y1, crossing, additive }) {
+  const found = [];
+  for (const n of app.project.root) {
+    const info = app.scene.nodes.get(n.id);
+    if (!info || !info.visible) continue;
+    const b = M.worldBounds(app.scene, n);
+    if (!b || !Number.isFinite(b.min[0])) continue;
+    const pts = [];
+    for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) pts.push(app.viewport.toScreen([x, y, z]));
+    if (pts.some((p) => p[2] > 1)) continue; // behind the camera
+    const sx = pts.map((p) => p[0]), sy = pts.map((p) => p[1]);
+    const [ax0, ax1, ay0, ay1] = [Math.min(...sx), Math.max(...sx), Math.min(...sy), Math.max(...sy)];
+    const inside = ax0 >= x0 && ax1 <= x1 && ay0 >= y0 && ay1 <= y1;
+    const touches = ax1 >= x0 && ax0 <= x1 && ay1 >= y0 && ay0 <= y1;
+    if (crossing ? touches : inside) found.push(n.id);
+  }
+  const ids = additive ? [...new Set([...app.selection, ...found])] : found;
+  app.select(ids);
+  if (!found.length) app.message('info', crossing ? 'Box selection: no object touches the box.' : 'Box selection: no object is entirely inside the box (drag right to left to take the ones it touches).');
+}

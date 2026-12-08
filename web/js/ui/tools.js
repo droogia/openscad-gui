@@ -12,6 +12,7 @@ import { scheduleAutoWrite } from './files.js';
 import { renderMessages } from './layout.js';
 import { scheduleCheck } from './openscad.js';
 import { $, app } from './state.js';
+import { syncToolButtons } from './layout.js';
 
 // ---------------------------------------------------------------- section view
 
@@ -25,12 +26,12 @@ export function measure() {
   if (app.viewport.measureState) { stopMeasure(); return; }
   if (app.viewport.snapState) stopFaceSnap();
   app.viewport.startMeasure();
-  $('measure-btn').classList.add('on');
+  syncToolButtons();
 }
 
 export function stopMeasure() {
   app.viewport.stopMeasure();
-  $('measure-btn').classList.remove('on');
+  syncToolButtons();
   $('measure-panel').hidden = true;
   app.refresh();
 }
@@ -81,19 +82,19 @@ export function faceSnap(mode = 'face') {
   if (!info || !info.visible) { app.message('warning', `${what}: the selected object is hidden.`); return; }
   if (lockedMessage(info.node.id, what)) return;
   snapId = info.node.id;
-  app.viewport.startFaceSnap([...M.walk([info.node])].map(({ node }) => node.id), mode);
-  $(mode === 'axis' ? 'axissnap-btn' : 'facesnap-btn').classList.add('on');
+  const b = mode === 'axis' ? M.worldBounds(app.scene, info.node) : null;
+  app.viewport.startFaceSnap([...M.walk([info.node])].map(({ node }) => node.id), mode, b ? { id: info.node.id, min: b.min, max: b.max } : null);
+  syncToolButtons();
 }
 
 export function stopFaceSnap() {
   app.viewport.stopFaceSnap();
-  $('facesnap-btn').classList.remove('on');
-  $('axissnap-btn').classList.remove('on');
+  syncToolButtons();
   app.refresh();
 }
 
 export function finishAxisSnap(a, b) {
-  $('axissnap-btn').classList.remove('on');
+  syncToolButtons();
   let delta;
   try {
     delta = G.axisSnapDelta(a.axis, b.axis, app.prefs.snapTolerance);
@@ -118,7 +119,7 @@ export function finishAxisSnap(a, b) {
 }
 
 export function finishFaceSnap(a, b) {
-  $('facesnap-btn').classList.remove('on');
+  syncToolButtons();
   let r;
   try {
     r = G.faceSnapDelta(a.face, b.face, { center: app.prefs.snapCenter, tolDeg: app.prefs.snapTolerance });

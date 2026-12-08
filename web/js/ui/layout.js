@@ -18,11 +18,9 @@ export function applyPrefs() {
     app.viewport.setGizmoMode(p.gizmo);
   }
   applyLayout();
-  $('snap-btn').classList.toggle('on', p.snap);
-  $('snapcenter-btn').classList.toggle('on', p.snapCenter);
+
   if (app.viewport) app.viewport.snapTolerance = p.snapTolerance;
-  $('gz-move').classList.toggle('on', p.gizmo === 'move');
-  $('gz-rotate').classList.toggle('on', p.gizmo === 'rotate');
+  syncToolButtons();
   const bedKey = JSON.stringify(p.bed);
   if (app.viewport && app.viewport.bedKey !== bedKey) { app.viewport.bedKey = bedKey; app.viewport.setBed(p.bed); }
 }
@@ -207,7 +205,29 @@ export function cmdState() {
 
 app.enabled = (cmd) => cmdState()[cmd] !== false;
 
+/**
+ * The viewport bar: one tool at a time. Move and Rotate are the gizmo; Face, Axis and
+ * Measure are click tools, which hide the gizmo while they run (it comes back after).
+ * Snap only matters for the gizmo and Center only for Face snap: dimmed otherwise.
+ */
+export function syncToolButtons() {
+  const vp = app.viewport;
+  const tool = vp ? (vp.measureState ? 'measure' : vp.snapState ? vp.snapState.mode : null) : null;
+  const gz = tool ? 'off' : app.prefs.gizmo;
+  $('gz-move').classList.toggle('on', gz === 'move');
+  $('gz-rotate').classList.toggle('on', gz === 'rotate');
+  $('facesnap-btn').classList.toggle('on', tool === 'face');
+  $('axissnap-btn').classList.toggle('on', tool === 'axis');
+  $('measure-btn').classList.toggle('on', tool === 'measure');
+  $('snap-btn').classList.toggle('on', app.prefs.snap);
+  $('snap-btn').classList.toggle('dim', gz === 'off');
+  $('snapcenter-btn').classList.toggle('on', app.prefs.snapCenter);
+  $('snapcenter-btn').classList.toggle('dim', tool !== 'face');
+}
+app.syncToolButtons = syncToolButtons;
+
 export function updateButtons() {
+  syncToolButtons();
   for (const [cmd, on] of Object.entries(cmdState())) {
     for (const b of document.querySelectorAll(`[data-cmd="${cmd}"]`)) b.disabled = !on;
   }

@@ -202,8 +202,8 @@ export const COMMANDS = {
   toggleCsg: () => { setPref('csgPreview', !app.prefs.csgPreview); app.refresh(); },
   dropToBed: () => dropToBed(),
   toggleGrid: () => { const on = !app.viewport.grid.visible; $('grid-btn').classList.toggle('on', on); app.viewport.setGrid(on); },
-  gizmoMove: () => setPref('gizmo', app.prefs.gizmo === 'move' ? 'off' : 'move'),
-  gizmoRotate: () => setPref('gizmo', app.prefs.gizmo === 'rotate' ? 'off' : 'rotate'),
+  gizmoMove: () => gizmoCommand('move'),
+  gizmoRotate: () => gizmoCommand('rotate'),
   toggleSnap: () => setPref('snap', !app.prefs.snap),
   faceSnap: () => faceSnap(),
   axisSnap: () => faceSnap('axis'),
@@ -271,8 +271,8 @@ export function bindUi() {
     if (!ctrl && k === 's') { faceSnap(); return; }
     if (!ctrl && k === 'a') { faceSnap('axis'); return; }
     if (!ctrl && k === 'f') { app.viewport.fit(); }
-    if (!ctrl && k === 't') setPref('gizmo', app.prefs.gizmo === 'move' ? 'off' : 'move');
-    if (!ctrl && k === 'r') setPref('gizmo', app.prefs.gizmo === 'rotate' ? 'off' : 'rotate');
+    if (!ctrl && k === 't') gizmoCommand('move');
+    if (!ctrl && k === 'r') gizmoCommand('rotate');
   });
 
   window.addEventListener('beforeunload', (e) => {
@@ -280,3 +280,11 @@ export function bindUi() {
   });
 }
 
+
+/** Move / Rotate: ends a click tool (face, axis snap, measure) if one is running. */
+function gizmoCommand(mode) {
+  const tool = app.viewport.measureState || app.viewport.snapState;
+  if (app.viewport.measureState) stopMeasure();
+  if (app.viewport.snapState) stopFaceSnap();
+  setPref('gizmo', !tool && app.prefs.gizmo === mode ? 'off' : mode);
+}
