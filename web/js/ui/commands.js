@@ -1,0 +1,269 @@
+// Menus, commands and keyboard shortcuts.
+
+import * as M from '../core/model.js';
+import * as B from './backend.js';
+import { formDialog, h, info } from './dom.js';
+import { renderDeps } from './depview.js';
+import { currentText, redo, toggleManual, undo } from './app.js';
+import { newProject, open, save } from './files.js';
+import { preferences, renderMessages, setPref } from './layout.js';
+import { addLibShape } from './libraries.js';
+import { addPrimitive, deleteSelection, duplicateSelection, moveSelection, regularPrismDialog, unwrapSelection, wrapSelection } from './objects.js';
+import { check, exportModel, launch, render, renderedText } from './openscad.js';
+import { patternDialog } from './patterns.js';
+import { $, APP_VERSION, app } from './state.js';
+import { faceSnap, measure, setSection, stopFaceSnap, stopMeasure } from './tools.js';
+
+// ---------------------------------------------------------------- menus
+
+export function menus() {
+  const p = app.prefs;
+  return [
+    { title: 'File', items: [
+      { cmd: 'new', icon: '🗋', label: 'New', key: 'Ctrl+N' },
+      { cmd: 'open', icon: '📂', label: 'Open…', key: 'Ctrl+O', hint: 'A .scadgui.json project, or a .scad file' },
+      { cmd: 'save', icon: '💾', label: 'Save', key: 'Ctrl+S' },
+      { cmd: 'saveAs', label: 'Save As…', key: 'Ctrl+Shift+S' },
+      '-',
+      { cmd: 'export', icon: '⇪', label: 'Export STL / 3MF…', desktop: true },
+      '-',
+      { cmd: 'prefs', icon: '⚙', label: 'Preferences…' },
+    ] },
+    { title: 'Edit', items: [
+      { cmd: 'undo', icon: '↶', label: 'Undo', key: 'Ctrl+Z' },
+      { cmd: 'redo', icon: '↷', label: 'Redo', key: 'Ctrl+Y' },
+      '-',
+      { cmd: 'duplicate', icon: '⧉', label: 'Duplicate…', key: 'Ctrl+D' },
+      { cmd: 'linkedCopy', icon: '⧈', label: 'Linked copy…', key: 'Ctrl+Shift+D', hint: 'Copies that share one shape: change it once, all follow' },
+      { cmd: 'delete', icon: '✕', label: 'Delete', key: 'Del' },
+      '-',
+      { cmd: 'copySource', label: 'Copy the SCAD source' },
+      { cmd: 'toggleManual', label: app.manual ? 'Discard manual edits' : 'Edit the source manually…' },
+    ] },
+    { title: 'Add', items: [
+      { cmd: 'addCube', icon: '▣', label: 'Cube' },
+      { cmd: 'addCylinder', icon: '⌭', label: 'Cylinder', detail: 'or cone' },
+      { cmd: 'addSphere', icon: '◯', label: 'Sphere' },
+      { cmd: 'addTorus', icon: '◎', label: 'Torus' },
+      '-',
+      { cmd: 'addRegular', icon: '⬢', label: 'Regular prism…', detail: 'n sides, or pyramid' },
+      { cmd: 'addPrism', icon: '⬠', label: 'Prism', detail: 'any outline' },
+      { cmd: 'addRevolve', icon: '⏚', label: 'Revolved profile' },
+      { cmd: 'addText', icon: 'T', label: 'Text' },
+      '-',
+      { cmd: 'addImport', icon: '⇩', label: 'Import STL…' },
+      { label: 'Library shape', icon: '❏', sub: () => libraryItems('modules'), desktop: true, hint: 'Modules of the configured include files' },
+    ] },
+    { title: 'Combine', items: [
+      { cmd: 'wrapUnion', icon: '∪', label: 'Union' },
+      { cmd: 'wrapDifference', icon: '∖', label: 'Difference', detail: 'first = base' },
+      { cmd: 'wrapIntersection', icon: '∩', label: 'Intersection' },
+      { cmd: 'wrapHull', icon: '⬡', label: 'Hull' },
+      { cmd: 'wrapMinkowski', icon: '⊕', label: 'Minkowski' },
+      '-',
+      { cmd: 'wrapGroup', icon: '⊞', label: 'Group', key: 'Ctrl+G' },
+      { cmd: 'unwrap', label: 'Ungroup' },
+      '-',
+      { cmd: 'wrapFor', icon: '∀', label: 'Loop' },
+      { cmd: 'pattern', icon: '⁙', label: 'Pattern…', detail: 'row, grid, circle, pair' },
+      { cmd: 'wrapMirror', icon: '⇋', label: 'Mirror' },
+      { cmd: 'wrapScale', icon: '⤢', label: 'Scale' },
+    ] },
+    { title: 'Tools', items: [
+      { cmd: 'gizmoMove', icon: '✥', label: 'Move gizmo', key: 'T', check: () => p.gizmo === 'move' },
+      { cmd: 'gizmoRotate', icon: '⟳', label: 'Rotate gizmo', key: 'R', check: () => p.gizmo === 'rotate' },
+      { cmd: 'toggleSnap', label: 'Snap to steps', check: () => p.snap },
+      '-',
+      { cmd: 'faceSnap', icon: '⧉', label: 'Face snap', key: 'S' },
+      { cmd: 'axisSnap', icon: '⊙', label: 'Axis snap', key: 'A', detail: 'coaxial' },
+      { cmd: 'toggleCenter', label: 'Face snap: centre too', check: () => p.snapCenter },
+      { cmd: 'measure', icon: '⟷', label: 'Measure', key: 'M' },
+      '-',
+      { cmd: 'moveUp', icon: '▲', label: 'Move up in the tree' },
+      { cmd: 'moveDown', icon: '▼', label: 'Move down in the tree' },
+      { cmd: 'moveIn', icon: '⇥', label: 'Into the group above' },
+      { cmd: 'moveOut', icon: '⇤', label: 'Out of its group' },
+    ] },
+    { title: 'View', items: [
+      { cmd: 'fit', icon: '⤢', label: 'Fit all', key: 'F' },
+      { cmd: 'toggleProj', label: 'Orthographic', check: () => app.viewport.isOrtho },
+      { cmd: 'toggleGrid', label: 'Grid', check: () => app.viewport.grid.visible },
+      '-',
+      { heading: 'Section' },
+      { cmd: 'sectionOff', label: 'No section', check: () => !app.viewport.section },
+      { cmd: 'sectionX', label: 'Cut along X', check: () => app.viewport.section?.axis === 0 },
+      { cmd: 'sectionY', label: 'Cut along Y', check: () => app.viewport.section?.axis === 1 },
+      { cmd: 'sectionZ', label: 'Cut along Z', check: () => app.viewport.section?.axis === 2 },
+      { cmd: 'sectionFlip', label: 'Keep the other side', enabled: !!app.viewport.section },
+      '-',
+      { cmd: 'tabViewport', label: 'Viewport', check: () => activeTab() === 'viewport' },
+      { cmd: 'tabRender', label: 'OpenSCAD render', check: () => activeTab() === 'render' },
+      { cmd: 'tabDeps', label: 'Dependencies', check: () => activeTab() === 'deps' },
+    ] },
+    { title: 'OpenSCAD', items: [
+      { cmd: 'launch', icon: '↗', label: 'Open in OpenSCAD', key: 'F6', desktop: true },
+      { cmd: 'render', icon: '▶', label: 'Render', key: 'F5', desktop: true, hint: 'OpenSCAD renders the model from the viewport camera' },
+      { cmd: 'check', icon: '✓', label: 'Check', desktop: true },
+      { cmd: 'export', icon: '⇪', label: 'Export STL / 3MF…', desktop: true },
+    ] },
+    { title: 'Library', items: [
+      { cmd: 'libraries', icon: '⚙', label: 'Include files…', desktop: true, hint: 'The .scad files included in every project' },
+      { cmd: 'rescanLibraries', icon: '⟲', label: 'Read the files again', desktop: true },
+      '-',
+      ...libraryMenu(),
+    ] },
+    { title: 'Help', items: [
+      { cmd: 'shortcuts', icon: '⌨', label: 'Keyboard shortcuts' },
+      { cmd: 'about', icon: 'ⓘ', label: 'About' },
+    ] },
+  ];
+}
+
+// filled in by the library section below
+export function libraryMenu() { return app.libraryMenu ? app.libraryMenu() : [{ heading: B.isDesktop ? 'No include files configured' : 'Libraries need the desktop application' }]; }
+export function libraryItems(kind) { return app.libraryItems ? app.libraryItems(kind) : [{ heading: 'No include files configured' }]; }
+
+export function activeTab() { return document.querySelector('.tab.active')?.dataset.tab; }
+
+export function shortcutsDialog() {
+  const rows = [
+    ['Ctrl+N / Ctrl+O / Ctrl+S', 'New, open, save (Ctrl+Shift+S: save as)'],
+    ['Ctrl+Z / Ctrl+Y', 'Undo, redo'],
+    ['Ctrl+D / Ctrl+Shift+D', 'Duplicate, linked copy'],
+    ['Ctrl+G', 'Group'],
+    ['Del', 'Delete'],
+    ['Esc', 'Deselect; stop face / axis snap or measuring; close a menu'],
+    ['T / R', 'Move / rotate gizmo (again: hide it)'],
+    ['S', 'Face snap'],
+    ['A', 'Axis snap'],
+    ['M', 'Measure'],
+    ['F', 'Fit all'],
+    ['F5', 'Render with OpenSCAD'],
+    ['F6', 'Open in OpenSCAD'],
+    ['Double-click', 'In the viewport: go into a group (not a locked one); in the tree: rename'],
+    ['Shift + arrow button', 'Moves and sizes ×10, rotations 90°'],
+  ];
+  formDialog('Keyboard shortcuts', (form) => {
+    for (const [k, v] of rows) form.append(h('label', { text: k }), h('span', { text: v }));
+    return () => true;
+  }, 'Close');
+}
+
+export function aboutDialog() {
+  info('About OpenSCAD GUI', `OpenSCAD GUI ${APP_VERSION}\n\nA visual construction tool that writes readable, parametric OpenSCAD code.\n\nhttps://github.com/droogia/openscad-gui\nLive: https://droogia.github.io/openscad-gui/\n\n${B.isDesktop ? `OpenSCAD: ${app.openscad.version || 'not found'}` : 'Browser mode: OpenSCAD features need the desktop application.'}`);
+}
+
+export function showTab(name, autoRender = true) {
+  // coming to the render tab after a change renders again (desktop)
+  if (name === 'render' && autoRender && B.isDesktop && app.openscad.exe && !app.jobRunning?.()) {
+    const source = app.manual ? app.manual.text : app.gen && app.gen.text;
+    if (source && source !== renderedText) setTimeout(() => render(), 0);
+  }
+  for (const t of document.querySelectorAll('.tab')) t.classList.toggle('active', t.dataset.tab === name);
+  for (const p of document.querySelectorAll('.tab-page')) p.classList.toggle('active', p.dataset.page === name);
+  $('view-tools').style.visibility = name === 'viewport' ? 'visible' : 'hidden';
+  if (name === 'viewport') app.viewport.resize();
+  if (name === 'deps') renderDeps($('deps-page'), app);
+}
+
+// ---------------------------------------------------------------- commands and keys
+
+export const COMMANDS = {
+  new: newProject, open, save: () => save(false), saveAs: () => save(true),
+  undo, redo,
+  addCube: () => addPrimitive('cube'), addCylinder: () => addPrimitive('cylinder'), addSphere: () => addPrimitive('sphere'),
+  addTorus: () => addPrimitive('torus'), addPrism: () => addPrimitive('prism'), addRegular: () => regularPrismDialog(), addRevolve: () => addPrimitive('revolve'),
+  addText: () => addPrimitive('text'),
+  addImport: async () => { const n = addPrimitive('import'); if (n && !(await app.chooseImport(n))) app.message('info', 'Choose the STL file in the properties (Browse…).'); },
+  wrapUnion: () => wrapSelection('union'), wrapDifference: () => wrapSelection('difference'),
+  wrapIntersection: () => wrapSelection('intersection'), wrapGroup: () => wrapSelection('group'),
+  wrapHull: () => wrapSelection('hull'), wrapMinkowski: () => wrapSelection('minkowski'),
+  wrapMirror: () => wrapSelection('mirror'), wrapScale: () => wrapSelection('scale'),
+  wrapFor: () => { wrapSelection('for'); app.message('info', 'Loop created: use its variable in the loop\'s translation or rotation (e.g. X = i * 20), or try Pattern….'); },
+  pattern: () => patternDialog(),
+  unwrap: unwrapSelection, duplicate: () => duplicateSelection(false), linkedCopy: () => duplicateSelection(true), delete: deleteSelection,
+  moveUp: () => moveSelection(-1), moveDown: () => moveSelection(1),
+  moveOut: () => app.primary != null && app.commit('Move out', (p) => M.moveOut(p, app.primary)),
+  moveIn: () => app.primary != null && app.moveTo(M.topmost(app.project, app.selection), null, 'into-previous'),
+  launch, render, check: () => check(false), export: exportModel, prefs: preferences,
+  clearMessages: () => { app.log = []; app.messages = []; renderMessages(); },
+  copySource: async () => {
+    try { await navigator.clipboard.writeText(currentText()); app.message('ok', 'Source copied to the clipboard.'); }
+    catch { app.message('error', 'The clipboard is not available.'); }
+  },
+  toggleManual,
+  fit: () => app.viewport.fit(),
+  toggleProj: () => { $('proj-btn').textContent = app.viewport.toggleProjection() === 'ortho' ? 'Ortho' : 'Persp'; },
+  toggleGrid: () => { const on = !app.viewport.grid.visible; $('grid-btn').classList.toggle('on', on); app.viewport.setGrid(on); },
+  gizmoMove: () => setPref('gizmo', app.prefs.gizmo === 'move' ? 'off' : 'move'),
+  gizmoRotate: () => setPref('gizmo', app.prefs.gizmo === 'rotate' ? 'off' : 'rotate'),
+  toggleSnap: () => setPref('snap', !app.prefs.snap),
+  faceSnap: () => faceSnap(),
+  axisSnap: () => faceSnap('axis'),
+  toggleCenter: () => setPref('snapCenter', !app.prefs.snapCenter),
+  measure: () => measure(),
+  tabViewport: () => showTab('viewport'), tabRender: () => showTab('render'), tabDeps: () => showTab('deps'),
+  sectionOff: () => setSection(null), sectionX: () => setSection(0), sectionY: () => setSection(1), sectionZ: () => setSection(2),
+  sectionFlip: () => setSection(app.viewport.section?.axis ?? null, true),
+  shortcuts: shortcutsDialog, about: aboutDialog,
+  libraries: () => app.librariesDialog && app.librariesDialog(),
+  addLib: (item) => addLibShape(item),
+  copyName: async (item) => {
+    try { await navigator.clipboard.writeText(item.name); app.message('ok', `“${item.name}” copied: paste it in any value field.`); }
+    catch { app.message('info', `Library value: ${item.name}`); }
+  },
+  rescanLibraries: () => app.scanLibraries && app.scanLibraries(true),
+};
+
+/** Run a command (menus, buttons, keys) if it is available now. */
+app.run = function run(cmd, item) {
+  if (!COMMANDS[cmd] || !app.enabled(cmd)) return;
+  COMMANDS[cmd](item);
+};
+
+export function bindUi() {
+  $('mb-openscad').addEventListener('click', () => app.run('launch'));
+  $('render-btn').addEventListener('click', () => render());
+  const VIEW_CMD = {
+    fit: 'fit', proj: 'toggleProj', grid: 'toggleGrid', 'gizmo-move': 'gizmoMove', 'gizmo-rotate': 'gizmoRotate',
+    snap: 'toggleSnap', facesnap: 'faceSnap', axissnap: 'axisSnap', measure: 'measure', snapcenter: 'toggleCenter',
+  };
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cmd]');
+    if (b && !b.disabled) app.run(b.dataset.cmd);
+    const v = e.target.closest('[data-view]');
+    if (v && VIEW_CMD[v.dataset.view]) app.run(VIEW_CMD[v.dataset.view]);
+    const t = e.target.closest('.tab');
+    if (t) showTab(t.dataset.tab);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+    const ctrl = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    const run = (cmd) => { e.preventDefault(); app.run(cmd); };
+    if (e.key === 'F5' || (ctrl && k === 'r')) return run('render'); // never reload the page
+    if (e.key === 'F6') return run('launch');
+    if (ctrl && k === 's') return run(e.shiftKey ? 'saveAs' : 'save');
+    if (ctrl && k === 'o') return run('open');
+    if (ctrl && k === 'n') return run('new');
+    if (typing || document.querySelector('.modal-bg')) return;
+    if (ctrl && k === 'z') return run(e.shiftKey ? 'redo' : 'undo');
+    if (ctrl && k === 'y') return run('redo');
+    if (ctrl && k === 'd') return run(e.shiftKey ? 'linkedCopy' : 'duplicate');
+    if (ctrl && k === 'g') return run('wrapGroup');
+    if (e.key === 'Delete') return run('delete');
+    if (e.key === 'Escape') { if (app.viewport.measureState) stopMeasure(); else if (app.viewport.snapState) stopFaceSnap(); else app.select([]); return; }
+    if (!ctrl && k === 'm') { measure(); return; }
+    if (!ctrl && k === 's') { faceSnap(); return; }
+    if (!ctrl && k === 'a') { faceSnap('axis'); return; }
+    if (!ctrl && k === 'f') { app.viewport.fit(); }
+    if (!ctrl && k === 't') setPref('gizmo', app.prefs.gizmo === 'move' ? 'off' : 'move');
+    if (!ctrl && k === 'r') setPref('gizmo', app.prefs.gizmo === 'rotate' ? 'off' : 'rotate');
+  });
+
+  window.addEventListener('beforeunload', (e) => {
+    if (app.file.dirty && !B.isDesktop) { e.preventDefault(); e.returnValue = ''; }
+  });
+}
+

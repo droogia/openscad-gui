@@ -38,10 +38,23 @@ web/
     codegen.js           deterministic .scad generator + line → node source map
     project.js           .scadgui.json (de)serialisation and source hash
     messages.js          parser for OpenSCAD warnings and errors
+    linear.js            linear forms of expressions (parametric snapping)
+    parametric.js        expressions for Align / Face snap / Axis snap
+    library.js           scanner of include files, @gui comments
   js/ui/                 DOM and three.js
-    app.js               wiring, commands, toolbar, keyboard
+    state.js             the shared `app` object, preferences defaults, version
+    app.js               refresh, selection, undo, source, start-up
+    commands.js          menus, commands, keyboard
+    objects.js           add / combine / duplicate …, arrow buttons
+    tools.js             section view, measure, face and axis snap
+    files.js             new, open, save, import
+    openscad.js          OpenSCAD detection, check, render, export, launch
+    libraries.js         include files, Library menu, library shapes
+    imports.js           imported STL files
+    patterns.js          loops with presets
+    layout.js            preferences, panels, view settings
     viewport.js          three.js scene built from the model
-    tree.js, props.js, params-panel.js, source-panel.js, prefs.js
+    tree.js, props.js, params-panel.js, source-panel.js, depview.js, menu.js
     backend.js           Tauri commands, or browser fallbacks
 src-tauri/               Rust: OpenSCAD process manager, file I/O, preferences
 tests/                   node --test
@@ -191,7 +204,7 @@ scoped variables.
 ## 11. Menus, section view, libraries — v001.1
 
 a) **Menu bar** (`ui/menu.js`): hierarchical menus built from one description in
-   `app.js` (`menus()`); every item is a command of `COMMANDS`, run through `app.run`,
+   `commands.js` (`menus()`); every item is a command of `COMMANDS`, run through `app.run`,
    enabled by `cmdState()`. Items marked `desktop` are greyed out in the browser. The
    info area on the menu line shows the selection (icon, type, main sizes).
 b) **Section view**: three.js local clipping planes on the viewport materials; display

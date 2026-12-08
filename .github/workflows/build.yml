@@ -1,7 +1,7 @@
 name: Build
 
 # Tests run on every push. The Windows executable is built and published as a GitHub
-# release when the version in web/js/ui/app.js (APP_VERSION, e.g. v001.2) has no
+# release when the version in web/js/ui/state.js (APP_VERSION, e.g. v001.2) has no
 # release yet, i.e. on the first push after a version bump. It can also be built by
 # hand from the Actions tab (Run workflow): then it is only an artifact.
 
@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@v4
       - id: v
         run: |
-          tag=$(grep -oP "APP_VERSION = '\K[^']+" web/js/ui/app.js)
+          tag=$(grep -oP "APP_VERSION = '\K[^']+" web/js/ui/state.js)
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           if [ "${{ github.ref }}" = "refs/heads/main" ] && [ -z "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
             echo "release=true" >> "$GITHUB_OUTPUT"

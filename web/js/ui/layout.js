@@ -1,0 +1,261 @@
+// Preferences, resizable panels and view settings.
+
+import * as M from '../core/model.js';
+import { num } from '../core/expr.js';
+import * as B from './backend.js';
+import { formDialog, h, info } from './dom.js';
+import { detectOpenscad } from './openscad.js';
+import { $, app } from './state.js';
+
+// ---------------------------------------------------------------- preferences
+
+export function applyPrefs() {
+  const p = app.prefs;
+  document.documentElement.style.setProperty('--ui', `${p.uiSize}px`);
+  if (app.viewport) {
+    app.viewport.setGridSize(p.gridSize);
+    app.viewport.setSnap({ on: p.snap, move: p.translateStep, rotate: p.rotateStep });
+    app.viewport.setGizmoMode(p.gizmo);
+  }
+  applyLayout();
+  $('snap-btn').classList.toggle('on', p.snap);
+  $('snapcenter-btn').classList.toggle('on', p.snapCenter);
+  if (app.viewport) app.viewport.snapTolerance = p.snapTolerance;
+  $('gz-move').classList.toggle('on', p.gizmo === 'move');
+  $('gz-rotate').classList.toggle('on', p.gizmo === 'rotate');
+}
+
+// ---------------------------------------------------------------- resizable panels
+
+export const SPLITS = {
+  // column widths
+  left: { css: '--col-left', axis: 'x', min: 280, max: 0.45, from: 'left' },
+  right: { css: '--col-right', axis: 'x', min: 320, max: 0.5, from: 'right' },
+  // panel heights (the panel above or below the gutter gets a fixed height)
+  tree: { panel: 'tree-panel', axis: 'y', min: 90 },
+  msg: { panel: 'msg-panel', axis: 'y', min: 60, below: true },
+  params: { panel: 'params-panel', axis: 'y', min: 90 },
+};
+
+export function applyLayout() {
+  const L = app.prefs.layout || {};
+  const main = $('main');
+  for (const [k, sp] of Object.entries(SPLITS)) {
+    if (sp.css) {
+      if (L[k]) main.style.setProperty(sp.css, `${L[k]}px`); else main.style.removeProperty(sp.css);
+    } else {
+      const el = $(sp.panel);
+      if (L[k]) { el.style.flex = 'none'; el.style.height = `${L[k]}px`; } else { el.style.flex = ''; el.style.height = ''; }
+    }
+  }
+}
+
+export function bindGutters() {
+  for (const g of document.querySelectorAll('.gutter')) {
+    const key = g.dataset.split, sp = SPLITS[key];
+    g.addEventListener('dblclick', () => {
+      const L = { ...(app.prefs.layout || {}) };
+      delete L[key];
+      setPref('layout', L);
+    });
+    g.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      g.setPointerCapture(e.pointerId);
+      g.classList.add('dragging');
+      document.body.classList.add('resizing');
+      const main = $('main').getBoundingClientRect();
+      const panel = sp.panel ? $(sp.panel) : null;
+      const col = panel ? panel.parentElement.getBoundingClientRect() : null;
+      const move = (ev) => {
+        let v;
+        if (sp.axis === 'x') {
+          v = sp.from === 'left' ? ev.clientX - main.left - 6 : main.right - ev.clientX - 6;
+          v = Math.max(sp.min, Math.min(v, main.width * sp.max));
+        } else {
+          v = sp.below ? col.bottom - ev.clientY - 3 : ev.clientY - panel.getBoundingClientRect().top - 3;
+          v = Math.max(sp.min, Math.min(v, col.height - 140));
+        }
+        app.prefs.layout = { ...(app.prefs.layout || {}), [key]: Math.round(v) };
+        applyLayout();
+      };
+      const up = () => {
+        g.removeEventListener('pointermove', move);
+        g.removeEventListener('pointerup', up);
+        g.classList.remove('dragging');
+        document.body.classList.remove('resizing');
+        B.savePrefs(app.prefs).catch(() => {});
+      };
+      g.addEventListener('pointermove', move);
+      g.addEventListener('pointerup', up);
+    });
+  }
+}
+
+export function setPref(key, value) {
+  app.prefs[key] = value;
+  applyPrefs();
+  B.savePrefs(app.prefs).catch(() => {});
+}
+
+export async function preferences() {
+  const p = app.prefs;
+  let where = '';
+  if (B.isDesktop) { try { where = await B.prefsLocation(); } catch { /* not important */ } }
+  const r = await formDialog('Preferences', (form) => {
+    const path = h('input', { type: 'text', value: p.openscadPath, placeholder: 'automatic' });
+    const pathRow = h('div', { class: 'wide' }, path,
+      B.isDesktop ? h('button', { onclick: async () => { const f = await B.openDialog([], 'OpenSCAD executable'); if (f) path.value = f; } }, 'Browse…') : null);
+    const num = (v, step) => h('input', { type: 'number', value: v, step, min: 0 });
+    const tStep = num(p.translateStep, 0.1), rStep = num(p.rotateStep, 1), ui = num(p.uiSize, 1), grid = num(p.gridSize, 1), tol = num(p.snapTolerance, 0.5);
+    const cb = (v) => h('input', { type: 'checkbox', checked: v });
+    const autoCheck = cb(p.autoCheck), autoWrite = cb(p.autoWrite), bin = cb(p.binaryStl), param = cb(p.parametricSnap);
+    form.append(
+      h('label', { text: 'OpenSCAD executable' }), pathRow,
+      h('div', { class: 'hint', text: 'Empty: look next to this program first, then in the usual places. On Windows choose openscad.exe; openscad.com next to it is used for command-line runs.' }),
+      h('div', { class: 'hint', text: where ? `These preferences are saved in ${where}` : '' }),
+      h('label', { text: 'Translation step' }), tStep,
+      h('label', { text: 'Rotation step (°)' }), rStep,
+      h('div', { class: 'hint', text: 'Steps of the arrow buttons, and the snap of the gizmos when Snap is on (Tools menu or the viewport bar). With Snap, a plain number lands on a multiple of the step.' }),
+      h('label', { text: 'Grid spacing' }), grid,
+      h('div', { class: 'hint', text: 'Only the drawn grid: independent of the snap. A stronger line every 10 cells.' }),
+      h('label', { text: 'Face snap tolerance (°)' }), tol,
+      h('label', { text: 'Parametric snapping' }), h('label', {}, param, ' Face snap and Align write expressions (base_height / 2 + 5) when they can'),
+      h('div', { class: 'hint', text: 'How far from parallel two faces may be for Face snap. Face snap is independent of Snap: it places faces exactly.' }),
+      h('label', { text: 'UI text size (px)' }), ui,
+      h('label', { text: 'Check with OpenSCAD' }), h('label', {}, autoCheck, ' after every change'),
+      h('label', { text: 'Automatic save' }), h('label', {}, autoWrite, ' write the project files after every change (once saved)'),
+      h('label', { text: 'STL export' }), h('label', {}, bin, ' binary STL (smaller files)'),
+    );
+    return () => ({
+      openscadPath: path.value.trim(),
+      translateStep: Math.max(Number(tStep.value) || 1, 0.001),
+      rotateStep: Math.max(Number(rStep.value) || 15, 0.001),
+      uiSize: Math.min(Math.max(Number(ui.value) || 16, 10), 32),
+      gridSize: Math.max(Number(grid.value) || 5, 0.1),
+      snapTolerance: Math.min(Math.max(Number(tol.value) || 3, 0.01), 45),
+      autoCheck: autoCheck.checked, autoWrite: autoWrite.checked, binaryStl: bin.checked, parametricSnap: param.checked,
+    });
+  }, 'Save');
+  if (!r) return;
+  app.prefs = { ...app.prefs, ...r };
+  applyPrefs();
+  try { await B.savePrefs(app.prefs); } catch (e) { app.message('error', `Preferences: ${e.message || e}`); }
+  await detectOpenscad();
+  app.refresh();
+}
+
+// ---------------------------------------------------------------- view
+
+export function renderMessages() {
+  const el = $('messages');
+  if (!el || !app.scene) return;
+  const items = [];
+  for (const e of app.scene.errors) {
+    const n = e.id != null ? M.find(app.project, e.id)?.node : null;
+    items.push({ level: 'error', text: `${n ? n.name : 'Global'} · ${e.key}: ${e.msg}`, id: e.id });
+  }
+  for (const [name, msg] of app.scene.evaluated.errors) items.push({ level: 'error', text: `Parameter ${name}: ${msg}` });
+  for (const m of app.messages) items.push({ ...m, text: `OpenSCAD: ${m.text}${m.line ? ` (line ${m.line})` : ''}` });
+  for (const m of app.log) items.push(m);
+  el.replaceChildren(...items.map((m) => {
+    const target = m.id ?? (m.line && !app.manual ? app.gen.lineToNode[m.line] : null);
+    return h('div', {
+      class: `msg ${m.level}${target != null ? ' link' : ''}`,
+      onclick: target != null ? () => app.select([target]) : null,
+    }, m.text);
+  }));
+  el.scrollTop = el.scrollHeight;
+}
+
+export function updateTitle() {
+  document.title = `${app.file.name}${app.file.dirty ? ' •' : ''} — OpenSCAD GUI`;
+  $('st-file').textContent = `${app.file.scadPath || `${app.file.name}.scad (not saved)`}${app.file.dirty ? ' • modified' : ''}`;
+}
+
+/** Which commands can run now: { cmd: bool }. */
+export function cmdState() {
+  const sel = app.selection.length;
+  const f = app.primary != null ? M.find(app.project, app.primary) : null;
+  const locked = !!app.manual;
+  const scad = B.isDesktop && !!app.openscad.exe;
+  return {
+    undo: !locked && app.history.past.length > 0,
+    redo: !locked && app.history.future.length > 0,
+    addCube: !locked, addCylinder: !locked, addSphere: !locked,
+    addTorus: !locked, addPrism: !locked, addRegular: !locked, addRevolve: !locked, addText: !locked, addImport: !locked,
+    wrapUnion: !locked && sel > 0, wrapDifference: !locked && sel > 1, wrapIntersection: !locked && sel > 1, wrapGroup: !locked && sel > 0,
+    wrapFor: !locked && sel > 0, pattern: !locked && sel > 0,
+    wrapHull: !locked && sel > 0, wrapMinkowski: !locked && sel > 1, wrapMirror: !locked && sel > 0, wrapScale: !locked && sel > 0,
+    unwrap: !locked && !!(f && f.node.children),
+    duplicate: !locked && sel > 0, linkedCopy: !locked && sel > 0, delete: !locked && sel > 0,
+    moveUp: !locked && !!f, moveDown: !locked && !!f, moveOut: !locked && !!(f && f.parent),
+    moveIn: !locked && !!(f && f.index > 0 && f.list[f.index - 1].children),
+    launch: scad, render: scad, check: scad, export: scad,
+    faceSnap: !locked && sel === 1, axisSnap: !locked && sel === 1, measure: true,
+  };
+}
+
+app.enabled = (cmd) => cmdState()[cmd] !== false;
+
+export function updateButtons() {
+  for (const [cmd, on] of Object.entries(cmdState())) {
+    for (const b of document.querySelectorAll(`[data-cmd="${cmd}"]`)) b.disabled = !on;
+  }
+  renderInfo();
+}
+
+/** The menu line: the selected object at a glance, and the project file. */
+export function renderOpenscadButton() {
+  const b = $('mb-openscad');
+  if (!b) return;
+  const ok = B.isDesktop && app.enabled('launch');
+  b.disabled = !ok;
+  b.title = !B.isDesktop ? 'Available in the desktop application' : !app.openscad?.exe ? 'OpenSCAD was not found (Edit → Preferences)' : 'Open the project in OpenSCAD (F6); it follows every change when Design → Automatic Reload and Preview is on';
+}
+
+export function renderInfo() {
+  renderOpenscadButton();
+  const info = $('menu-info');
+  if (!info) return;
+  const fmtv = (e) => { try { return String(+app.evFor(n)(e).toFixed(3)); } catch { return '?'; } };
+  let n = null;
+  if (app.selection.length === 1) n = M.find(app.project, app.selection[0])?.node;
+  info.classList.toggle('empty', !app.selection.length);
+  if (app.selection.length > 1) info.replaceChildren(h('span', { class: 'mi-cap', text: 'selected' }), h('span', { class: 'mi-name', text: `${app.selection.length} objects` }));
+  else if (!n) info.replaceChildren(h('span', { class: 'mi-dim', text: 'nothing selected' }));
+  else {
+    const parts = [];
+    if (n.type === 'cube') parts.push(n.size.map(fmtv).join(' × '));
+    if (n.regular) parts.push(`${fmtv(n.fn)} sides`);
+    if (n.type === 'cylinder') parts.push(`h ${fmtv(n.h)}`, n.taper ? `${n.diameter ? 'd' : 'r'} ${fmtv(n.r1)}→${fmtv(n.r2)}` : `${n.diameter ? 'd' : 'r'} ${fmtv(n.r)}`);
+    if (n.type === 'sphere') parts.push(`${n.diameter ? 'd' : 'r'} ${fmtv(n.r)}`);
+    if (n.type === 'torus') parts.push(`R ${fmtv(n.r)}`, `r ${fmtv(n.r2)}`);
+    if (n.type === 'for') parts.push(`${n.variable} = ${n.mode === 'pair' ? `±${fmtv(n.value)}` : `${fmtv(n.start)}…${fmtv(n.end)}`}`);
+    if (n.type === 'libcall') {
+      parts.push(`${n.module}()`);
+      const like = M.likeNode(n);
+      if (like && like.type === 'cube') parts.push(like.size.map(fmtv).join(' × '));
+      if (like && like.type === 'cylinder') parts.push(`h ${fmtv(like.h)}`, like.taper ? `r ${fmtv(like.r1)}→${fmtv(like.r2)}` : `r ${fmtv(like.r1)}`);
+      if (like && like.type === 'sphere') parts.push(`r ${fmtv(like.r)}`);
+    }
+    if (n.type === 'instance') parts.push(`→ ${(app.project.modules || []).find((m) => m.id === n.module)?.name || '?'}`);
+    if (n.children && n.type !== 'for') parts.push(`${n.children.length} inside`);
+    const t = n.translate && n.translate.some((e) => !(e.t === 'num' && e.v === 0)) ? `at [${n.translate.map(fmtv).join(', ')}]` : '';
+    info.replaceChildren(...[
+      h('span', { class: 'mi-cap', text: 'selected' }),
+      h('span', { class: 'mi-icon', text: n.regular ? '⬢' : ICONS[n.type] || '' }),
+      h('span', { class: 'mi-name', text: n.name }),
+      h('span', { class: 'mi-type', text: n.regular ? 'Regular prism' : M.TYPE_LABEL[n.type] || n.type }),
+      parts.length ? h('span', { class: 'mi-par', text: parts.join('  ') }) : null,
+      t ? h('span', { class: 'mi-par', text: t }) : null,
+    ].filter(Boolean));
+  }
+  $('menu-file').textContent = `${app.file.name}${app.file.dirty ? ' •' : ''}`;
+}
+
+export const ICONS = {
+  cube: '▣', cylinder: '⌭', sphere: '◯', torus: '◎', prism: '⬠', revolve: '⏚', text: 'T', import: '⇩', libcall: '❏',
+  group: '⊞', union: '∪', difference: '∖', intersection: '∩', for: '∀', hull: '⬡', minkowski: '⊕', mirror: '⇋', scale: '⤢', module: '❖', instance: '⧈',
+};
+

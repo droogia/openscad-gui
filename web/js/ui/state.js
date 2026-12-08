@@ -1,0 +1,41 @@
+// Shared state of the application.
+
+import * as M from '../core/model.js';
+
+export const APP_VERSION = 'v001.5';
+export const DEFAULT_PREFS = {
+  openscadPath: '',
+  translateStep: 1,
+  rotateStep: 15,
+  uiSize: 16,
+  autoCheck: true,
+  autoWrite: true,
+  binaryStl: true,
+  gridSize: 5,
+  snap: true,
+  gizmo: 'move',
+  snapCenter: false,
+  snapTolerance: 3,
+  parametricSnap: true,
+  libraries: [],   // full paths of the include files (OpenSCAD libraries)
+  layout: {},  // panel sizes in px: left, right (columns), tree, msg, params (heights)
+};
+export const $ = (id) => document.getElementById(id);
+export const app = {
+  project: M.newProject(),
+  history: new M.History(),
+  selection: [],
+  primary: null,
+  manual: null,              // { text, noModel } while the source is edited by hand
+  file: { name: 'untitled', scadPath: null, jsonPath: null, dirty: false },
+  prefs: { ...DEFAULT_PREFS },
+  messages: [],              // last OpenSCAD check
+  log: [],                   // application messages
+  openscad: { exe: null, version: null },
+  job: null,
+  scene: null,
+  gen: null,
+  ev: null,
+  keepSourceScroll: false,
+};
+window.openscadGui = app; // handy for debugging from the WebView console

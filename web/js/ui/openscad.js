@@ -1,0 +1,217 @@
+// OpenSCAD: detection, check, render, export, launch.
+
+import { generate } from '../core/codegen.js';
+import { parseOutput, parseVersion } from '../core/messages.js';
+import * as B from './backend.js';
+import { h, info } from './dom.js';
+import { renderSource } from './source-panel.js';
+import { showTab } from './commands.js';
+import { save, writeFiles } from './files.js';
+import { importAbs } from './imports.js';
+import { renderMessages, updateButtons } from './layout.js';
+import { libIncludes } from './libraries.js';
+import { $, APP_VERSION, app } from './state.js';
+
+// ---------------------------------------------------------------- OpenSCAD
+
+export let jobCounter = 0;
+export let tmp = null;
+
+export async function tempPath(name) {
+  if (!tmp) tmp = await B.tempDir();
+  return `${tmp}${/[\\/]$/.test(tmp) ? '' : (tmp.includes('\\') ? '\\' : '/')}${name}`;
+}
+
+export function needOpenscad() {
+  if (!B.isDesktop) { app.message('warning', 'Browser mode: OpenSCAD commands need the desktop application.'); return false; }
+  if (!app.openscad.exe) { app.message('error', 'OpenSCAD was not found. Set its location in Preferences.'); return false; }
+  return true;
+}
+
+export async function runJob(label, args, { quiet = false } = {}) {
+  if (app.job && !quiet) await cancelJob();
+  const id = `job${++jobCounter}`;
+  const job = { id, label, quiet };
+  if (!quiet) { app.job = job; renderJob(); }
+  try {
+    return await B.runOpenscad(app.openscad.exe, args, id);
+  } finally {
+    if (app.job === job) { app.job = null; renderJob(); }
+  }
+}
+
+export async function cancelJob() {
+  if (!app.job) return;
+  const j = app.job;
+  app.job = null;
+  renderJob();
+  try { await B.cancelJob(j.id); } catch { /* finished meanwhile */ }
+  app.message('info', `${j.label}: cancelled.`);
+}
+
+export function renderJob() {
+  const el = $('st-job');
+  el.replaceChildren();
+  if (app.job) el.append(`${app.job.label}…`, h('button', { onclick: cancelJob }, 'Cancel'));
+}
+
+/** Write the current source to a temporary file for a command-line run. */
+export async function writeTemp(name) {
+  const path = await tempPath(name);
+  // the temporary file lives elsewhere: imported files get absolute paths
+  const text = app.manual ? app.manual.text : generate(app.project, {
+    title: `${app.file.name}.scad`, version: APP_VERSION, importPath: (f) => importAbs(f) || f, includes: libIncludes(),
+  }).text;
+  await B.writeText(path, text);
+  return path;
+}
+
+export let checkTimer = null, checkRunning = null;
+export function scheduleCheck() {
+  clearTimeout(checkTimer);
+  if (!B.isDesktop || !app.prefs.autoCheck || !app.openscad.exe) return;
+  checkTimer = setTimeout(() => check(true), 900);
+}
+
+export async function check(auto = false) {
+  if (!auto && !needOpenscad()) return;
+  if (!app.openscad.exe) return;
+  if (checkRunning) { try { await B.cancelJob(checkRunning); } catch { /* done */ } }
+  const id = `check${++jobCounter}`;
+  checkRunning = id;
+  try {
+    const file = await writeTemp('openscad-gui-check.scad');
+    const echo = await tempPath('openscad-gui-check.echo');
+    await B.writeText(echo, '');
+    const out = await B.runOpenscad(app.openscad.exe, ['-o', echo, file], id);
+    if (out.cancelled || checkRunning !== id) return;
+    // OpenSCAD writes warnings into the .echo file, other messages to stderr
+    let echoed = '';
+    try { echoed = await B.readText(echo); } catch { /* not written */ }
+    const seen = new Set();
+    app.messages = parseOutput(`${out.stderr}\n${out.stdout}\n${echoed}`, 'openscad-gui-check.scad')
+      .filter((m) => m.level !== 'info' && !seen.has(m.text) && seen.add(m.text));
+    if (out.code !== 0 && !app.messages.some((m) => m.level === 'error')) {
+      app.messages.push({ level: 'error', text: `OpenSCAD exited with code ${out.code}`, line: null });
+    }
+    if (!auto) {
+      const n = app.messages.filter((m) => m.level === 'error' || m.level === 'warning').length;
+      app.message(n ? 'warning' : 'ok', n ? `OpenSCAD check: ${n} problem(s).` : 'OpenSCAD check: no warnings or errors.');
+    }
+    renderSource($('source'), app);
+    renderMessages();
+  } catch (e) {
+    app.message('error', `Check: ${e.message || e}`);
+  } finally {
+    if (checkRunning === id) checkRunning = null;
+  }
+}
+
+export let renderedText = null; // the source of the last render: rendered again on return only after changes
+
+export function renderStatus(text, cls = '') {
+  const el = $('render-status');
+  el.textContent = text;
+  el.className = cls;
+}
+
+export async function render() {
+  if (!B.isDesktop) { renderStatus('Rendering needs the desktop application (OpenSCAD cannot be started from a web page).', 'bad'); showTab('render'); return; }
+  if (!needOpenscad()) { renderStatus('OpenSCAD was not found: Edit → Preferences → OpenSCAD executable.', 'bad'); return; }
+  const source = app.manual ? app.manual.text : app.gen.text;
+  renderStatus('OpenSCAD is rendering… (Esc in Messages or the status bar cancels)', 'busy');
+  try {
+    const cam = app.viewport.cameraForOpenscad();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.min(Math.round(cam.width * dpr), 3000), hgt = Math.min(Math.round(cam.height * dpr), 3000);
+    const file = await writeTemp('openscad-gui-render.scad');
+    const png = await tempPath('openscad-gui-render.png');
+    const f = (v) => v.toFixed(4);
+    const out = await runJob('OpenSCAD render', [
+      '--render', '-o', png, `--imgsize=${w},${hgt}`,
+      `--camera=${[...cam.eye, ...cam.center].map(f).join(',')}`,
+      `--projection=${cam.ortho ? 'o' : 'p'}`, '--colorscheme=Tomorrow Night', '--view=axes', file,
+    ]);
+    if (out.cancelled) { renderStatus('Cancelled.'); return; }
+    const msgs = parseOutput(out.stderr, 'openscad-gui-render.scad').filter((m) => m.level !== 'info');
+    for (const m of msgs) app.message(m.level, `Render: ${m.text}`, m.line);
+    if (out.code !== 0) {
+      app.message('error', `Render failed (exit code ${out.code}).`);
+      renderStatus(`Render failed: ${(msgs.find((m) => m.level === 'error') || {}).text || `exit code ${out.code}`} (see Messages)`, 'bad');
+      return;
+    }
+    renderedText = source;
+    const img = $('render-img');
+    img.src = `data:image/png;base64,${await B.readBase64(png)}`;
+    img.style.display = 'block';
+    $('render-empty').style.display = 'none';
+    showTab('render', false);
+    renderStatus(`Rendered at ${new Date().toLocaleTimeString()}${msgs.length ? ` — ${msgs.length} warning${msgs.length > 1 ? 's' : ''} in Messages` : ''}. Turn the view in the Viewport tab, then render again.`);
+    app.message('ok', 'OpenSCAD render ready (OpenSCAD render tab).');
+  } catch (e) {
+    app.message('error', `Render: ${e.message || e}`);
+    renderStatus(`Render: ${e.message || e}`, 'bad');
+  }
+}
+
+export async function exportModel() {
+  if (!needOpenscad()) return;
+  try {
+    let path = await B.saveDialog(`${app.file.name}.stl`, [
+      { name: 'STL', extensions: ['stl'] }, { name: '3MF', extensions: ['3mf'] },
+      { name: 'OFF', extensions: ['off'] }, { name: 'AMF', extensions: ['amf'] },
+    ], 'Export');
+    if (!path) return;
+    if (!/\.(stl|3mf|off|amf)$/i.test(path)) path += '.stl';
+    const file = await writeTemp(`${app.file.name.replace(/[^\w.-]+/g, '_')}-export.scad`);
+    const args = ['-o', path];
+    if (/\.stl$/i.test(path) && app.prefs.binaryStl) args.push('--export-format', 'binstl');
+    args.push(file);
+    const out = await runJob('Export', args);
+    if (out.cancelled) return;
+    for (const m of parseOutput(out.stderr)) if (m.level !== 'info') app.message(m.level, `Export: ${m.text}`);
+    if (out.code !== 0) app.message('error', `Export failed (exit code ${out.code}).`);
+    else app.message('ok', `Exported ${path}`);
+  } catch (e) {
+    app.message('error', `Export: ${e.message || e}`);
+  }
+}
+
+export async function launch() {
+  if (!needOpenscad()) return;
+  if (!app.file.scadPath) {
+    await info('Save first', 'OpenSCAD opens the project file, so the project must be saved first.');
+    if (!(await save(true))) return;
+  } else if (app.file.dirty) {
+    await writeFiles();
+  }
+  try {
+    const r = await B.launchOpenscad(app.openscad.exe, app.file.scadPath);
+    app.message('ok', r === 'running'
+      ? 'OpenSCAD is already open on this project.'
+      : 'OpenSCAD started. In OpenSCAD, enable Design → Automatic Reload and Preview so it follows every change made here.');
+    if (!app.prefs.autoWrite) app.message('info', 'Automatic save is off in Preferences: OpenSCAD only sees your changes after Save.');
+  } catch (e) {
+    app.message('error', `Open in OpenSCAD: ${e.message || e}`);
+  }
+}
+
+export async function detectOpenscad() {
+  app.openscad = { exe: null, version: null };
+  if (B.isDesktop) {
+    try {
+      const exe = app.prefs.openscadPath || (await B.findOpenscad());
+      if (exe) {
+        const v = parseVersion(await B.openscadVersion(exe));
+        app.openscad = { exe, version: v ? v.text : '?' };
+      }
+    } catch (e) {
+      app.message('error', `OpenSCAD: ${e.message || e}`);
+    }
+  }
+  const el = $('st-openscad');
+  el.textContent = !B.isDesktop ? 'Browser mode: OpenSCAD commands need the desktop app'
+    : app.openscad.exe ? `OpenSCAD ${app.openscad.version} — ${app.openscad.exe}` : 'OpenSCAD not found — set it in Preferences';
+  updateButtons();
+}
+

@@ -1,0 +1,106 @@
+// Imported STL files.
+
+import * as M from '../core/model.js';
+import { isNum } from '../core/expr.js';
+import { dirName } from '../core/project.js';
+import * as B from './backend.js';
+import { info, ask } from './dom.js';
+import * as G from '../core/geometry.js';
+import { app } from './state.js';
+
+// ---------------------------------------------------------------- imported STL files
+
+export const importCache = new Map(); // resolved path or browser file name → { mesh } | { error } | 'loading'
+
+/** Absolute path of an imported file (relative paths start at the .scad file's folder). */
+export function importAbs(file) {
+  if (!file) return null;
+  if (/^([A-Za-z]:[\\/]|[\\/])/.test(file)) return file;
+  if (!B.isDesktop) return file; // browser: the name of a file picked in this session
+  return app.file.scadPath ? dirName(app.file.scadPath) + file : null;
+}
+
+export function importMesh(n) {
+  const abs = importAbs(n.file);
+  if (!abs) return { error: 'save the project first: the file is relative to the .scad file' };
+  const c = importCache.get(abs);
+  if (!c || c === 'loading') return null;
+  return c.mesh || { error: c.error };
+}
+
+export function loadImports() {
+  for (const { node } of M.walk(app.project.root)) {
+    if (node.type !== 'import' || !node.file) continue;
+    const abs = importAbs(node.file);
+    if (!abs || importCache.has(abs) || !B.isDesktop) continue;
+    importCache.set(abs, 'loading');
+    B.readBase64(abs).then((b64) => {
+      const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+      importCache.set(abs, { mesh: G.parseSTL(bytes) });
+    }).catch((e) => {
+      importCache.set(abs, { error: `${node.file}: ${e.message || e}` });
+    }).finally(() => app.refresh());
+  }
+}
+
+/** Choose the STL file of an import node (or of a new one). */
+app.chooseImport = async function chooseImport(n) {
+  if (B.isDesktop) {
+    const path = await B.openDialog([{ name: 'STL', extensions: ['stl'] }], 'Import STL');
+    if (!path) return false;
+    let file = path;
+    const dir = app.file.scadPath ? dirName(app.file.scadPath) : null;
+    if (dir && path.startsWith(dir)) file = path.slice(dir.length); // relative to the project
+    importCache.delete(importAbs(file));
+    app.commit('Import file', (p) => { M.find(p, n.id).node.file = file; });
+    if (!app.file.scadPath) app.message('info', 'The STL path is absolute: save the project in the same folder tree to make it relative.');
+    return true;
+  }
+  const f = await B.pickBinary('.stl');
+  if (!f) return false;
+  try { importCache.set(f.name, { mesh: G.parseSTL(f.bytes) }); } catch (e) { app.message('error', `Import: ${e.message}`); return false; }
+  app.commit('Import file', (p) => { M.find(p, n.id).node.file = f.name; });
+  app.message('info', `Browser mode: “${f.name}” is shown for this session; keep it next to the .scad file for OpenSCAD.`);
+  return true;
+};
+
+app.makeIndependent = function makeIndependent(n) {
+  let r;
+  if (app.commit('Make independent', (p) => { r = M.makeIndependent(p, n.id); })) app.select([r.id]);
+};
+
+app.reloadImport = function reloadImport(n) {
+  importCache.delete(importAbs(n.file));
+  app.refresh();
+};
+
+/** What the gizmo acts on: the single selected, visible object. */
+export function gizmoTarget() {
+  if (app.selection.length !== 1 || app.manual) return null;
+  const info = app.scene.nodes.get(app.selection[0]);
+  if (!info || !info.visible || info.node.type === 'module') return null;
+  if (M.lockedBy(app.project, info.node.id)) return null; // parts of a locked group do not move alone
+  return {
+    id: info.node.id,
+    ids: [...M.walk([info.node])].map(({ node }) => node.id),
+    t: info.t, r: info.r, numT: info.node.translate.map(isNum),
+    world: info.world, parent: info.parent,
+  };
+}
+
+/** Apply value changes from a drag or an alignment, asking about shared offsets once. */
+app.applyChanges = async function applyChanges(label, changes) {
+  const asks = M.sharedOffsets(app.project, changes);
+  let policy = 'all';
+  if (asks.length) {
+    const lines = asks.map((a) => `“${a.offset}”, used by: ${a.clients.join(', ')}`).join('\n');
+    policy = await ask('Shared offset', `This change touches offsets that other objects use too:\n\n${lines}\n\nChange all of them, or only this object?`, [
+      { label: 'Cancel', value: null },
+      { label: 'Only this object (new offset)', value: 'this' },
+      { label: 'Change all', value: 'all', primary: true },
+    ]);
+    if (!policy) { app.refresh(); return false; }
+  }
+  return app.commit(label, (p) => M.applyChanges(p, changes, policy));
+};
+
