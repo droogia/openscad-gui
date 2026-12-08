@@ -541,3 +541,23 @@ export function minkowskiHull(sets) {
   }
   return acc ? convexHull(acc) : null;
 }
+
+/** Are two directions parallel (either way) within `tolDeg` degrees? */
+export function parallelAxes(a, b, tolDeg = 3) {
+  const la = Math.hypot(...a), lb = Math.hypot(...b);
+  const c = Math.abs((a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (la * lb));
+  return c >= Math.cos((tolDeg * Math.PI) / 180) - 1e-12;
+}
+
+/**
+ * Axis snap: the move that puts axis `a` on axis `b` (both { point, dir }), only across
+ * the axes (nothing along them). Throws when the axes are not parallel.
+ */
+export function axisSnapDelta(a, b, tolDeg = 3) {
+  if (!parallelAxes(a.dir, b.dir, tolDeg)) throw new Error('the two axes are not parallel: turn the object first');
+  const l = Math.hypot(...b.dir);
+  const u = b.dir.map((x) => x / l);
+  const d = b.point.map((v, k) => v - a.point[k]);
+  const along = d[0] * u[0] + d[1] * u[1] + d[2] * u[2];
+  return d.map((v, k) => v - along * u[k]);
+}

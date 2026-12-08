@@ -160,9 +160,9 @@ export function scanLibrary(src) {
     if ((m = /^module\s+([A-Za-z_]\w*)\s*\(/.exec(t))) {
       if (!m[1].startsWith('_') && !gui.hide) modules.push({ name: m[1], params: params(bracketed(t, m[0].length - 1)), doc, gui });
     } else if ((m = /^function\s+([A-Za-z_]\w*)\s*\(/.exec(t))) {
-      if (!m[1].startsWith('_')) functions.push({ name: m[1], params: params(bracketed(t, m[0].length - 1)), doc });
+      if (!m[1].startsWith('_') && !gui.hide) functions.push({ name: m[1], params: params(bracketed(t, m[0].length - 1)), doc });
     } else if ((m = /^(\$?[A-Za-z_]\w*)\s*=\s*([\s\S]*?);\s*$/.exec(t))) {
-      if (!m[1].startsWith('_') && !m[1].startsWith('$')) constants.push({ name: m[1], raw: m[2].trim(), value: null, doc });
+      if (!m[1].startsWith('_') && !m[1].startsWith('$')) constants.push({ name: m[1], raw: m[2].trim(), value: null, doc, hidden: gui.hide });
     }
   }
   // the numeric values, in order (a value can use the ones before it)
@@ -173,6 +173,7 @@ export function scanLibrary(src) {
       if (Number.isFinite(v)) { c.value = v; values.set(c.name, v); }
     } catch { /* not a plain number (a vector, a string, …) */ }
   }
+  // hidden values still count (expressions may use them) but are not listed
   return { modules, functions, constants, includes };
 }
 

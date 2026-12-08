@@ -30,12 +30,13 @@ const m4 = (a) => new THREE.Matrix4().fromArray(a);
 const DEG = Math.PI / 180;
 
 export class Viewport {
-  constructor(el, { onPick, onGizmoEnd, onFaceSnap, onMeasure }) {
+  constructor(el, { onPick, onGizmoEnd, onFaceSnap, onAxisSnap, onMeasure }) {
     this.onMeasure = onMeasure;
     this.el = el;
     this.onPick = onPick;
     this.onGizmoEnd = onGizmoEnd;
     this.onFaceSnap = onFaceSnap;
+    this.onAxisSnap = onAxisSnap;
     this.holders = new Map(); // node id → displayed group (primitives)
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.localClippingEnabled = true;
@@ -100,6 +101,7 @@ export class Viewport {
 
   resize() {
     const w = Math.max(this.el.clientWidth, 1), h = Math.max(this.el.clientHeight, 1);
+    if (this.el.clientWidth > 10 && this.el.clientHeight > 10) this.lastSize = [this.el.clientWidth, this.el.clientHeight];
     this.renderer.setSize(w, h, false);
     this.persp.aspect = w / h;
     this.persp.updateProjectionMatrix();
@@ -153,7 +155,7 @@ export class Viewport {
       const mat = new THREE.MeshStandardMaterial({
         color: style.color, roughness: 0.75, metalness: 0.05, flatShading: true,
         transparent, opacity: style.opacity, depthWrite: !transparent, side: THREE.DoubleSide,
-        emissive: sel ? 0x0d3a08 : 0x000000,
+        emissive: sel ? 0x2f8a1c : 0x000000, emissiveIntensity: sel ? 0.55 : 1,
         polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
         clippingPlanes: this.clipPlanes(),
       });
@@ -165,6 +167,14 @@ export class Viewport {
         new THREE.LineBasicMaterial({ color: sel ? SELECTED_EDGE : style.edge, transparent: transparent && !sel, opacity: sel ? 1 : 0.8, clippingPlanes: this.clipPlanes() }),
       );
       const holder = new THREE.Group();
+      if (sel) {
+        // the selected object's edges also show through whatever is in front of it
+        const ghost = new THREE.LineSegments(edges.geometry, new THREE.LineBasicMaterial({
+          color: SELECTED_EDGE, transparent: true, opacity: 0.35, depthTest: false, clippingPlanes: this.clipPlanes(),
+        }));
+        ghost.renderOrder = 5;
+        holder.add(ghost);
+      }
       holder.matrixAutoUpdate = false;
       holder.matrix.fromArray(info.world);
       holder.add(mesh, edges);
@@ -173,6 +183,7 @@ export class Viewport {
       holder.userData.mesh = info.mesh;
       holder.userData.id = id;
       holder.userData.chain = info.chain || [];
+      holder.userData.node = info.node;
       if (!this.holders.has(id)) this.holders.set(id, holder);
       this.models.add(holder);
     }
@@ -685,13 +696,15 @@ export class Viewport {
     this.renderer.domElement.addEventListener('pointermove', () => { if (this.snapState) this.faceSnapHover(); });
   }
 
-  /** Start: `ids` = the subtree of the object that will move. */
-  startFaceSnap(ids) {
+  /** Start: `ids` = the subtree of the object that will move; mode 'face' or 'axis'. */
+  startFaceSnap(ids, mode = 'face') {
     this.stopMeasure();
-    this.snapState = { ids: new Set(ids), first: null };
+    this.snapState = { ids: new Set(ids), first: null, mode };
     this.setGizmoTarget(null);
     this.renderer.domElement.style.cursor = 'crosshair';
-    this.showReadout('Face snap: click a face of the selected object (Esc to cancel)');
+    this.showReadout(mode === 'axis'
+      ? 'Axis snap: click the selected object (a round part gives its own axis, a flat face the axis through the part’s centre) — Esc to cancel'
+      : 'Face snap: click a face of the selected object (Esc to cancel)');
     this.render();
   }
 
@@ -716,7 +729,10 @@ export class Viewport {
     const hit = hits.find(want);
     if (!hit) return null;
     const holder = hit.object.parent;
-    return { id: holder.userData.id, face: G.planarFace(holder.userData.mesh, hit.faceIndex, holder.userData.world) };
+    const face = G.planarFace(holder.userData.mesh, hit.faceIndex, holder.userData.world);
+    const out = { id: holder.userData.id, face };
+    if (st.mode === 'axis') out.axis = axisOf(holder, face);
+    return out;
   }
 
   clearFaces(keepFirst = false) {
@@ -752,6 +768,14 @@ export class Viewport {
     const st = this.snapState;
     this.clearFaces(true);
     const f = this.faceUnderPointer();
+    if (st.mode === 'axis') {
+      if (f) {
+        const ok = !st.first || G.parallelAxes(st.first.axis.dir, f.axis.dir, this.snapTolerance || 3);
+        this.drawAxis(f.axis, ok ? 0x39ff14 : 0xff5050);
+      }
+      this.render();
+      return;
+    }
     if (f) {
       let ok = true;
       if (st.first) {
@@ -766,6 +790,14 @@ export class Viewport {
     const st = this.snapState;
     const f = this.faceUnderPointer();
     if (!f) return;
+    if (!st.first && st.mode === 'axis') {
+      st.first = f;
+      this.clearFaces();
+      this.drawAxis(f.axis, 0xffa040, true);
+      this.showReadout('Axis snap: now click the object whose axis it should share (green: parallel)');
+      this.render();
+      return;
+    }
     if (!st.first) {
       st.first = f;
       this.clearFaces();
@@ -775,8 +807,31 @@ export class Viewport {
       return;
     }
     const first = st.first;
+    const mode = st.mode;
     this.stopFaceSnap();
-    this.onFaceSnap(first, f);
+    if (mode === 'axis') this.onAxisSnap(first, f);
+    else this.onFaceSnap(first, f);
+  }
+
+  /** An axis as a line through the part, a little longer than it. */
+  drawAxis(axis, color, first = false) {
+    const a = axis.point.map((v, k) => v - axis.dir[k] * axis.half * 1.3);
+    const b = axis.point.map((v, k) => v + axis.dir[k] * axis.half * 1.3);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([...a, ...b], 3));
+    const o = new THREE.Line(g, new THREE.LineDashedMaterial({ color, dashSize: 2, gapSize: 1, depthTest: false }));
+    o.computeLineDistances();
+    o.renderOrder = 11;
+    o.userData.first = first;
+    this.faceHighlight.add(o);
+    // and a small ring around it, to make it easy to see
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(Math.max(axis.half * 0.15, 0.8), Math.max(axis.half * 0.012, 0.08), 8, 40),
+      new THREE.MeshBasicMaterial({ color, depthTest: false }));
+    ring.position.set(...axis.point);
+    ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...axis.dir));
+    ring.renderOrder = 11;
+    ring.userData.first = first;
+    this.faceHighlight.add(ring);
   }
 
   showReadout(text) {
@@ -793,7 +848,9 @@ export class Viewport {
     }
     return {
       eye: [p.x, p.y, p.z], center: [c.x, c.y, c.z], ortho: this.isOrtho,
-      width: this.el.clientWidth, height: this.el.clientHeight,
+      // the viewport is hidden while another tab is shown: use its last size
+      width: this.el.clientWidth > 10 ? this.el.clientWidth : (this.lastSize || [1400, 900])[0],
+      height: this.el.clientHeight > 10 ? this.el.clientHeight : (this.lastSize || [1400, 900])[1],
     };
   }
 }
@@ -870,4 +927,31 @@ function makeAxes(len) {
   mk([0, 0, len], 0x5a8cff);
   g.renderOrder = 5;
   return g;
+}
+
+/**
+ * The axis of a clicked part: round primitives (cylinder, regular prism, torus, revolved
+ * profile, library shapes like a cylinder) have their own Z axis; for anything else it is
+ * the line through the centre of the part's box, across the clicked face.
+ * Returns { point, dir, half, own }.
+ */
+function axisOf(holder, face) {
+  const n = holder.userData.node, m = holder.userData.world, mesh = holder.userData.mesh;
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    const p = G.applyPoint(m, [mesh.positions[i], mesh.positions[i + 1], mesh.positions[i + 2]]);
+    for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); }
+  }
+  const centre = lo.map((v, k) => (v + hi[k]) / 2);
+  const half = Math.max(...hi.map((v, k) => v - lo[k])) / 2 || 5;
+  const round = ['cylinder', 'torus', 'revolve'].includes(n.type) || (n.type === 'libcall' && n.like && n.like.type === 'cylinder');
+  const unit = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
+  if (round) {
+    const dir = unit(G.applyDir(m, [0, 0, 1]));
+    const o = G.applyPoint(m, [0, 0, 0]);
+    // the point of the axis nearest the box centre
+    const t = centre.reduce((s, v, k) => s + (v - o[k]) * dir[k], 0);
+    return { point: o.map((v, k) => v + dir[k] * t), dir, half, own: true };
+  }
+  return { point: centre, dir: unit(face.normal), half, own: false };
 }

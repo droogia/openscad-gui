@@ -84,7 +84,15 @@ export function renderProps(el, app) {
   }
   box.append(flags([
     check('Visible', n.visible, (v) => app.commit(v ? 'Show' : 'Hide', () => { n.visible = v; })),
-  ]));
+    n.children && n.type !== 'module' ? check('Locked', M.isLocked(n), (v) => app.commit(v ? 'Lock' : 'Unlock', () => { n.locked = v; })) : null,
+  ].filter(Boolean)));
+  if (n.children) {
+    box.append(h('div', { class: 'note', text: M.isLocked(n)
+      ? 'Locked: the parts inside move and turn only together (the viewport picks the whole; their sizes can still be changed from the object tree).'
+      : 'Unlocked: its parts can be moved and turned one by one (double-click in the viewport to reach them).' }));
+  }
+  const lock = M.lockedBy(app.project, n.id);
+  if (lock) box.append(h('div', { class: 'note locked', text: `🔒 Inside the locked group “${lock.name}”: it moves only with the group. Untick Locked there to move it on its own.` }));
 
   // ---- shape
   if (n.type === 'cube') {
@@ -172,12 +180,13 @@ export function renderProps(el, app) {
 
   // ---- placement
   const space = f.parent ? `in the space of “${f.parent.name}”` : 'world coordinates';
+  const ro = { readOnly: !!lock };
   box.append(h('h4', {}, 'Translation ', h('small', { text: n.type === 'for' ? `— in every iteration, may use ${n.variable}` : `— ${space}` })));
-  ['X', 'Y', 'Z'].forEach((a, i) => box.append(exprRow(app, n, a, `translate.${a.toLowerCase()}`, () => n.translate[i], (e) => { n.translate[i] = e; }, { arrows: 'move', axis: a.toLowerCase() })));
+  ['X', 'Y', 'Z'].forEach((a, i) => box.append(exprRow(app, n, a, `translate.${a.toLowerCase()}`, () => n.translate[i], (e) => { n.translate[i] = e; }, { arrows: 'move', axis: a.toLowerCase(), ...ro })));
   box.append(h('h4', {}, 'Rotation ', h('small', { text: n.type === 'for' ? `— in every iteration, may use ${n.variable}` : '— degrees, about its own origin (X, then Y, then Z)' })));
-  ['X', 'Y', 'Z'].forEach((a, i) => box.append(exprRow(app, n, a, `rotate.${a.toLowerCase()}`, () => n.rotate[i], (e) => { n.rotate[i] = e; }, { arrows: 'rotate', axis: a.toLowerCase() })));
+  ['X', 'Y', 'Z'].forEach((a, i) => box.append(exprRow(app, n, a, `rotate.${a.toLowerCase()}`, () => n.rotate[i], (e) => { n.rotate[i] = e; }, { arrows: 'rotate', axis: a.toLowerCase(), ...ro })));
 
-  alignSection(box, app);
+  if (!lock) alignSection(box, app);
 
   // ---- world readout
   const info = app.scene.nodes.get(n.id);
@@ -244,7 +253,7 @@ function arrowTitle(kind, axis, sign, step) {
  */
 function exprRow(app, n, label, key, get, set, opts = {}) {
   const cur = get();
-  const input = h('input', { type: 'text', value: cur ? print(cur) : '', list: 'param-names', placeholder: opts.placeholder || '', title: opts.title || null });
+  const input = h('input', { type: 'text', value: cur ? print(cur) : '', list: 'param-names', placeholder: opts.placeholder || '', title: opts.title || null, disabled: opts.readOnly ? true : null });
   const val = h('span', { class: 'val' });
   let curValue = null;
   if (cur) {
@@ -266,7 +275,7 @@ function exprRow(app, n, label, key, get, set, opts = {}) {
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); if (e.key === 'Escape') { input.value = cur ? print(cur) : ''; input.blur(); } });
 
   const tools = [];
-  if (opts.arrows && cur) {
+  if (opts.arrows && cur && !opts.readOnly) {
     const kind = opts.arrows;
     const icons = kind === 'size' || kind === 'factor' ? ARROWS[kind] : ARROWS[kind][opts.axis];
     const base = kind === 'rotate' ? app.prefs.rotateStep : kind === 'factor' ? 0.1 : app.prefs.translateStep;
@@ -286,7 +295,7 @@ function exprRow(app, n, label, key, get, set, opts = {}) {
       tools.push(b);
     });
   }
-  if (cur) tools.push(h('button', { title: 'Make this value a named parameter', onclick: () => app.makeParameter(n, key, get, set) }, 'P'));
+  if (cur && !opts.readOnly) tools.push(h('button', { title: 'Make this value a named parameter', onclick: () => app.makeParameter(n, key, get, set) }, 'P'));
   return h('div', { class: 'prop' }, h('label', { text: label, class: opts.axis ? `ax-${opts.axis}` : null }), h('span', { class: 'expr' }, input, ...tools), val);
 }
 
@@ -413,9 +422,11 @@ function libSection(box, app, n) {
       const on = String(cur ?? d ?? 'false').trim() === 'true';
       box.append(flags([check(k, on, (v) => setArg(k, String(v) === String(d ?? 'false').trim() ? null : String(v)))]));
     } else if (spec.type === 'choice' && spec.options.length) {
-      const now = String(cur ?? '').replace(/^"|"$/g, '');
+      const now = String(cur ?? '').trim().replace(/^"|"$/g, '');
       const sel = h('select', { title }, [h('option', { value: '' }, `default (${dflt})`), ...spec.options.map((o) => h('option', { value: o, selected: o === now ? 'selected' : null }, o))]);
-      sel.addEventListener('change', () => setArg(k, sel.value ? JSON.stringify(sel.value) : null));
+      // numbers, true/false and names are written as they are, anything else as a string
+      const lit = (o) => (/^-?\d+(\.\d+)?$/.test(o) || o === 'true' || o === 'false' ? o : JSON.stringify(o));
+      sel.addEventListener('change', () => setArg(k, sel.value ? lit(sel.value) : null));
       box.append(row(k, sel));
     } else if (spec.type === 'set' && spec.options.length) {
       const chosen = new Set([...String(cur ?? '').matchAll(/"([^"]*)"/g)].map((x) => x[1]));

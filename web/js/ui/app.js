@@ -19,7 +19,7 @@ import { renderSource } from './source-panel.js';
 import { renderDeps } from './depview.js';
 import { MenuBar } from './menu.js';
 
-export const APP_VERSION = 'v001.4';
+export const APP_VERSION = 'v001.5';
 
 const DEFAULT_PREFS = {
   openscadPath: '',
@@ -101,6 +101,15 @@ app.evFor = function evFor(n, outer = false) {
  * object that contains the hit one; or, once you are inside a group (something in it
  * is selected), the object at that level. A double-click goes one level further in.
  */
+/** Says so and returns true when node `id` is inside a locked group. */
+function lockedMessage(id, what) {
+  const g = M.lockedBy(app.project, id);
+  if (!g) return false;
+  app.message('warning', `${what}: “${M.find(app.project, id)?.node.name}” is inside the locked group “${g.name}”, which moves only as a whole. Untick Locked in the group's properties to move its parts.`);
+  return true;
+}
+app.lockedMessage = lockedMessage;
+
 function pickTarget(hitId, drill, chain = []) {
   // the clicked object's path: through the linked copies it is reached by, the path
   // runs from the scene into each shape (the shape's own node is left out)
@@ -117,7 +126,15 @@ function pickTarget(hitId, drill, chain = []) {
   if (!path.length) return hitId;
   const ids = path.map((n) => n.id);
   const at = app.primary != null ? ids.indexOf(app.primary) : -1;
-  if (drill) return at >= 0 && at < ids.length - 1 ? ids[at + 1] : ids[0];
+  if (drill) {
+    const next = at >= 0 && at < ids.length - 1 ? ids[at + 1] : ids[0];
+    const cur = at >= 0 ? M.find(app.project, ids[at])?.node : null;
+    if (cur && next !== ids[0] && M.isLocked(cur)) {
+      app.message('info', `“${cur.name}” is locked: it is picked as a whole. Untick Locked in its properties to pick its parts in the viewport (the object tree always can).`);
+      return ids[at];
+    }
+    return next;
+  }
   const cur = app.primary != null ? M.find(app.project, app.primary) : null;
   if (cur && cur.parent) {
     const parentId = cur.parent.type === 'module' ? links.get(cur.parent.id) : cur.parent.id;
@@ -139,7 +156,7 @@ const baseFile = (path) => String(path).split(/[\\/]/).pop();
 function libIncludes() {
   return (app.prefs.libraries || []).map((path) => {
     const lib = app.libs.find((l) => l.path === path);
-    const names = lib && lib.scan ? [...lib.scan.modules.map((m) => `${m.name}()`), ...lib.scan.functions.map((f) => `${f.name}()`), ...lib.scan.constants.map((c) => c.name)] : [];
+    const names = lib && lib.scan ? [...lib.scan.modules.map((m) => `${m.name}()`), ...lib.scan.functions.map((f) => `${f.name}()`), ...lib.scan.constants.filter((c) => !c.hidden).map((c) => c.name)] : [];
     return { path, names };
   });
 }
@@ -175,14 +192,14 @@ app.libraryMenu = function libraryMenu() {
   if (!B.isDesktop) return [{ heading: 'Libraries need the desktop application' }];
   if (!app.libs.length) return [{ heading: 'No include files: Library → Include files…' }];
   return app.libs.map((l) => ({
-    icon: '📄', label: l.name, detail: l.scan ? `${l.scan.modules.length} shapes · ${l.scan.constants.length} values` : 'cannot be read',
+    icon: '📄', label: l.name, detail: l.scan ? `${l.scan.modules.length} shapes · ${l.scan.constants.filter((c) => !c.hidden).length} values` : 'cannot be read',
     hint: l.path, desktop: true,
     sub: () => {
       if (!l.scan) return [{ heading: `Cannot read: ${l.error}` }];
       const items = [];
       if (l.scan.modules.length) items.push({ heading: 'Shapes (modules): click to add' }, ...l.scan.modules.map((m) => moduleItem(l, m)));
-      if (l.scan.constants.length) {
-        items.push({ heading: 'Values: click to copy the name' }, ...l.scan.constants.map((c) => ({
+      if (l.scan.constants.some((c) => !c.hidden)) {
+        items.push({ heading: 'Values: click to copy the name' }, ...l.scan.constants.filter((c) => !c.hidden).map((c) => ({
           cmd: 'copyName', name: c.name, icon: '≡', label: c.name, detail: c.value !== null ? `= ${+c.value.toFixed(6)}` : short(c.raw, 24),
           hint: `${c.name} = ${c.raw}${c.doc ? `\n\n${c.doc}` : ''}`,
         })));
@@ -430,6 +447,7 @@ function gizmoTarget() {
   if (app.selection.length !== 1 || app.manual) return null;
   const info = app.scene.nodes.get(app.selection[0]);
   if (!info || !info.visible || info.node.type === 'module') return null;
+  if (M.lockedBy(app.project, info.node.id)) return null; // parts of a locked group do not move alone
   return {
     id: info.node.id,
     ids: [...M.walk([info.node])].map(({ node }) => node.id),
@@ -573,7 +591,7 @@ function setSection(axis, flip = false) {
 
 function measure() {
   if (app.viewport.measureState) { stopMeasure(); return; }
-  if ($('facesnap-btn').classList.contains('on')) stopFaceSnap();
+  if (app.viewport.snapState) stopFaceSnap();
   app.viewport.startMeasure();
   $('measure-btn').classList.add('on');
 }
@@ -622,21 +640,49 @@ async function saveMeasure(key, value) {
 
 let snapId = null;
 
-function faceSnap() {
-  if (app.viewport.snapState) { stopFaceSnap(); return; }
+function faceSnap(mode = 'face') {
+  const what = mode === 'axis' ? 'Axis snap' : 'Face snap';
+  if (app.viewport.snapState) { const was = app.viewport.snapState.mode; stopFaceSnap(); if (was === mode) return; }
   if (app.viewport.measureState) stopMeasure();
-  if (app.selection.length !== 1 || app.manual) { app.message('warning', 'Face snap: select the one object to move first.'); return; }
+  if (app.selection.length !== 1 || app.manual) { app.message('warning', `${what}: select the one object to move first.`); return; }
   const info = app.scene.nodes.get(app.selection[0]);
-  if (!info || !info.visible) { app.message('warning', 'Face snap: the selected object is hidden.'); return; }
+  if (!info || !info.visible) { app.message('warning', `${what}: the selected object is hidden.`); return; }
+  if (lockedMessage(info.node.id, what)) return;
   snapId = info.node.id;
-  app.viewport.startFaceSnap([...M.walk([info.node])].map(({ node }) => node.id));
-  $('facesnap-btn').classList.add('on');
+  app.viewport.startFaceSnap([...M.walk([info.node])].map(({ node }) => node.id), mode);
+  $(mode === 'axis' ? 'axissnap-btn' : 'facesnap-btn').classList.add('on');
 }
 
 function stopFaceSnap() {
   app.viewport.stopFaceSnap();
   $('facesnap-btn').classList.remove('on');
+  $('axissnap-btn').classList.remove('on');
   app.refresh();
+}
+
+function finishAxisSnap(a, b) {
+  $('axissnap-btn').classList.remove('on');
+  let delta;
+  try {
+    delta = G.axisSnapDelta(a.axis, b.axis, app.prefs.snapTolerance);
+  } catch (e) {
+    app.message('warning', `Axis snap: ${e.message}.`);
+    app.refresh();
+    return;
+  }
+  const name = M.find(app.project, snapId)?.node.name;
+  let changes = app.prefs.parametricSnap ? Par.axisSnapChanges(app.project, app.scene, snapId, a, b, delta) : null;
+  const parametric = !!changes;
+  if (!changes) {
+    const deltas = M.worldMoveDeltas(app.scene, snapId, delta);
+    if (!deltas.length) { app.message('info', 'Axis snap: the axes are already on the same line.'); app.refresh(); return; }
+    changes = [{ id: snapId, deltas }];
+  }
+  app.applyChanges('Axis snap', changes).then((ok) => {
+    if (!ok) return;
+    const how = parametric ? ` (parametric: ${changes[0].sets.map((x) => `${x.key.slice(-1).toUpperCase()} = ${print(x.expr)}`).join(', ')})` : '';
+    app.message('ok', `Axis snap: “${name}” is now on the same axis${how}.`);
+  });
 }
 
 function finishFaceSnap(a, b) {
@@ -667,6 +713,7 @@ function finishFaceSnap(a, b) {
 
 app.align = function align(axis, mode) {
   const ref = app.selection.length > 1 ? app.primary : null;
+  if (app.selection.some((id) => id !== ref && lockedMessage(id, 'Align'))) return;
   let moves;
   try {
     moves = app.prefs.parametricSnap
@@ -928,6 +975,7 @@ window.addEventListener('blur', () => { held = false; });
 app.nudge = async function nudge(id, key, delta, fromPointer = false) {
   held = fromPointer;
   const kind = key.startsWith('rotate') ? 'Rotate' : key.startsWith('translate') ? 'Move' : 'Resize';
+  if (kind !== 'Resize' && lockedMessage(id, kind)) { held = false; return; }
   let r;
   try { r = M.nudge(JSON.parse(JSON.stringify(app.project)), id, key, delta, null); } catch (e) { app.message('error', e.message); return; }
   let policy = null;
@@ -1379,8 +1427,19 @@ async function check(auto = false) {
   }
 }
 
+let renderedText = null; // the source of the last render: rendered again on return only after changes
+
+function renderStatus(text, cls = '') {
+  const el = $('render-status');
+  el.textContent = text;
+  el.className = cls;
+}
+
 async function render() {
-  if (!needOpenscad()) return;
+  if (!B.isDesktop) { renderStatus('Rendering needs the desktop application (OpenSCAD cannot be started from a web page).', 'bad'); showTab('render'); return; }
+  if (!needOpenscad()) { renderStatus('OpenSCAD was not found: Edit → Preferences → OpenSCAD executable.', 'bad'); return; }
+  const source = app.manual ? app.manual.text : app.gen.text;
+  renderStatus('OpenSCAD is rendering… (Esc in Messages or the status bar cancels)', 'busy');
   try {
     const cam = app.viewport.cameraForOpenscad();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -1393,17 +1452,25 @@ async function render() {
       `--camera=${[...cam.eye, ...cam.center].map(f).join(',')}`,
       `--projection=${cam.ortho ? 'o' : 'p'}`, '--colorscheme=Tomorrow Night', '--view=axes', file,
     ]);
-    if (out.cancelled) return;
-    for (const m of parseOutput(out.stderr, 'openscad-gui-render.scad')) if (m.level !== 'info') app.message(m.level, `Render: ${m.text}`, m.line);
-    if (out.code !== 0) { app.message('error', `Render failed (exit code ${out.code}).`); return; }
+    if (out.cancelled) { renderStatus('Cancelled.'); return; }
+    const msgs = parseOutput(out.stderr, 'openscad-gui-render.scad').filter((m) => m.level !== 'info');
+    for (const m of msgs) app.message(m.level, `Render: ${m.text}`, m.line);
+    if (out.code !== 0) {
+      app.message('error', `Render failed (exit code ${out.code}).`);
+      renderStatus(`Render failed: ${(msgs.find((m) => m.level === 'error') || {}).text || `exit code ${out.code}`} (see Messages)`, 'bad');
+      return;
+    }
+    renderedText = source;
     const img = $('render-img');
     img.src = `data:image/png;base64,${await B.readBase64(png)}`;
     img.style.display = 'block';
     $('render-empty').style.display = 'none';
-    showTab('render');
+    showTab('render', false);
+    renderStatus(`Rendered at ${new Date().toLocaleTimeString()}${msgs.length ? ` — ${msgs.length} warning${msgs.length > 1 ? 's' : ''} in Messages` : ''}. Turn the view in the Viewport tab, then render again.`);
     app.message('ok', 'OpenSCAD render ready (OpenSCAD render tab).');
   } catch (e) {
     app.message('error', `Render: ${e.message || e}`);
+    renderStatus(`Render: ${e.message || e}`, 'bad');
   }
 }
 
@@ -1653,7 +1720,7 @@ function cmdState() {
     moveUp: !locked && !!f, moveDown: !locked && !!f, moveOut: !locked && !!(f && f.parent),
     moveIn: !locked && !!(f && f.index > 0 && f.list[f.index - 1].children),
     launch: scad, render: scad, check: scad, export: scad,
-    faceSnap: !locked && sel === 1, measure: true,
+    faceSnap: !locked && sel === 1, axisSnap: !locked && sel === 1, measure: true,
   };
 }
 
@@ -1667,7 +1734,16 @@ function updateButtons() {
 }
 
 /** The menu line: the selected object at a glance, and the project file. */
+function renderOpenscadButton() {
+  const b = $('mb-openscad');
+  if (!b) return;
+  const ok = B.isDesktop && app.enabled('launch');
+  b.disabled = !ok;
+  b.title = !B.isDesktop ? 'Available in the desktop application' : !app.openscad?.exe ? 'OpenSCAD was not found (Edit → Preferences)' : 'Open the project in OpenSCAD (F6); it follows every change when Design → Automatic Reload and Preview is on';
+}
+
 function renderInfo() {
+  renderOpenscadButton();
   const info = $('menu-info');
   if (!info) return;
   const fmtv = (e) => { try { return String(+app.evFor(n)(e).toFixed(3)); } catch { return '?'; } };
@@ -1772,6 +1848,7 @@ function menus() {
       { cmd: 'toggleSnap', label: 'Snap to steps', check: () => p.snap },
       '-',
       { cmd: 'faceSnap', icon: '⧉', label: 'Face snap', key: 'S' },
+      { cmd: 'axisSnap', icon: '⊙', label: 'Axis snap', key: 'A', detail: 'coaxial' },
       { cmd: 'toggleCenter', label: 'Face snap: centre too', check: () => p.snapCenter },
       { cmd: 'measure', icon: '⟷', label: 'Measure', key: 'M' },
       '-',
@@ -1797,7 +1874,7 @@ function menus() {
       { cmd: 'tabDeps', label: 'Dependencies', check: () => activeTab() === 'deps' },
     ] },
     { title: 'OpenSCAD', items: [
-      { cmd: 'launch', icon: '↗', label: 'Open in OpenSCAD', desktop: true },
+      { cmd: 'launch', icon: '↗', label: 'Open in OpenSCAD', key: 'F6', desktop: true },
       { cmd: 'render', icon: '▶', label: 'Render', key: 'F5', desktop: true, hint: 'OpenSCAD renders the model from the viewport camera' },
       { cmd: 'check', icon: '✓', label: 'Check', desktop: true },
       { cmd: 'export', icon: '⇪', label: 'Export STL / 3MF…', desktop: true },
@@ -1828,13 +1905,15 @@ function shortcutsDialog() {
     ['Ctrl+D / Ctrl+Shift+D', 'Duplicate, linked copy'],
     ['Ctrl+G', 'Group'],
     ['Del', 'Delete'],
-    ['Esc', 'Deselect; stop face snap or measuring; close a menu'],
+    ['Esc', 'Deselect; stop face / axis snap or measuring; close a menu'],
     ['T / R', 'Move / rotate gizmo (again: hide it)'],
     ['S', 'Face snap'],
+    ['A', 'Axis snap'],
     ['M', 'Measure'],
     ['F', 'Fit all'],
     ['F5', 'Render with OpenSCAD'],
-    ['Double-click', 'In the viewport: go into a group; in the tree: rename'],
+    ['F6', 'Open in OpenSCAD'],
+    ['Double-click', 'In the viewport: go into a group (not a locked one); in the tree: rename'],
     ['Shift + arrow button', 'Moves and sizes ×10, rotations 90°'],
   ];
   formDialog('Keyboard shortcuts', (form) => {
@@ -1847,7 +1926,12 @@ function aboutDialog() {
   info('About OpenSCAD GUI', `OpenSCAD GUI ${APP_VERSION}\n\nA visual construction tool that writes readable, parametric OpenSCAD code.\n\nhttps://github.com/droogia/openscad-gui\nLive: https://droogia.github.io/openscad-gui/\n\n${B.isDesktop ? `OpenSCAD: ${app.openscad.version || 'not found'}` : 'Browser mode: OpenSCAD features need the desktop application.'}`);
 }
 
-function showTab(name) {
+function showTab(name, autoRender = true) {
+  // coming to the render tab after a change renders again (desktop)
+  if (name === 'render' && autoRender && B.isDesktop && app.openscad.exe && !app.jobRunning?.()) {
+    const source = app.manual ? app.manual.text : app.gen && app.gen.text;
+    if (source && source !== renderedText) setTimeout(() => render(), 0);
+  }
   for (const t of document.querySelectorAll('.tab')) t.classList.toggle('active', t.dataset.tab === name);
   for (const p of document.querySelectorAll('.tab-page')) p.classList.toggle('active', p.dataset.page === name);
   $('view-tools').style.visibility = name === 'viewport' ? 'visible' : 'hidden';
@@ -1888,6 +1972,7 @@ const COMMANDS = {
   gizmoRotate: () => setPref('gizmo', app.prefs.gizmo === 'rotate' ? 'off' : 'rotate'),
   toggleSnap: () => setPref('snap', !app.prefs.snap),
   faceSnap: () => faceSnap(),
+  axisSnap: () => faceSnap('axis'),
   toggleCenter: () => setPref('snapCenter', !app.prefs.snapCenter),
   measure: () => measure(),
   tabViewport: () => showTab('viewport'), tabRender: () => showTab('render'), tabDeps: () => showTab('deps'),
@@ -1910,9 +1995,11 @@ app.run = function run(cmd, item) {
 };
 
 function bindUi() {
+  $('mb-openscad').addEventListener('click', () => app.run('launch'));
+  $('render-btn').addEventListener('click', () => render());
   const VIEW_CMD = {
     fit: 'fit', proj: 'toggleProj', grid: 'toggleGrid', 'gizmo-move': 'gizmoMove', 'gizmo-rotate': 'gizmoRotate',
-    snap: 'toggleSnap', facesnap: 'faceSnap', measure: 'measure', snapcenter: 'toggleCenter',
+    snap: 'toggleSnap', facesnap: 'faceSnap', axissnap: 'axisSnap', measure: 'measure', snapcenter: 'toggleCenter',
   };
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-cmd]');
@@ -1929,6 +2016,7 @@ function bindUi() {
     const k = e.key.toLowerCase();
     const run = (cmd) => { e.preventDefault(); app.run(cmd); };
     if (e.key === 'F5' || (ctrl && k === 'r')) return run('render'); // never reload the page
+    if (e.key === 'F6') return run('launch');
     if (ctrl && k === 's') return run(e.shiftKey ? 'saveAs' : 'save');
     if (ctrl && k === 'o') return run('open');
     if (ctrl && k === 'n') return run('new');
@@ -1941,6 +2029,7 @@ function bindUi() {
     if (e.key === 'Escape') { if (app.viewport.measureState) stopMeasure(); else if (app.viewport.snapState) stopFaceSnap(); else app.select([]); return; }
     if (!ctrl && k === 'm') { measure(); return; }
     if (!ctrl && k === 's') { faceSnap(); return; }
+    if (!ctrl && k === 'a') { faceSnap('axis'); return; }
     if (!ctrl && k === 'f') { app.viewport.fit(); }
     if (!ctrl && k === 't') setPref('gizmo', app.prefs.gizmo === 'move' ? 'off' : 'move');
     if (!ctrl && k === 'r') setPref('gizmo', app.prefs.gizmo === 'rotate' ? 'off' : 'rotate');
@@ -1962,6 +2051,7 @@ async function start() {
     },
     onGizmoEnd: (id, deltas) => app.applyChanges(deltas[0].key.startsWith('rotate') ? 'Rotate' : 'Move', [{ id, deltas }]),
     onFaceSnap: (a, b) => finishFaceSnap(a, b),
+    onAxisSnap: (a, b) => finishAxisSnap(a, b),
     onMeasure: (a, b) => showMeasure(a, b),
   });
   bindUi();

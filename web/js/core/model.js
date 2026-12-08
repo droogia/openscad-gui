@@ -70,7 +70,21 @@ export function makeNode(p, type) {
       break;
     default: n.children = [];
   }
+  // a locked group moves only as a whole: its parts cannot be moved or turned on their own
+  if (n.children) n.locked = type === 'group';
   return n;
+}
+
+/** Is this container locked? (Groups are, unless unticked; operations are not, unless ticked.) */
+export function isLocked(n) {
+  if (!n || !n.children || n.type === 'module') return false;
+  return n.locked ?? n.type === 'group';
+}
+
+/** The outermost locked container around node `id` (not the node itself), or null. */
+export function lockedBy(p, id) {
+  const path = pathTo(p, id);
+  return path.slice(0, -1).find(isLocked) || null;
 }
 
 // ---------------------------------------------------------------- tree access

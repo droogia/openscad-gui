@@ -1,6 +1,6 @@
 [package]
 name = "openscad-gui"
-version = "1.4.0"
+version = "1.5.0"
 description = "Visual construction GUI that generates readable, parametric OpenSCAD source"
 authors = ["droogia"]
 license = "MIT"

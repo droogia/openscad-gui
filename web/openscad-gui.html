@@ -14,6 +14,7 @@
   <div class="brand">&gt; OpenSCAD GUI_ <i id="app-version"></i></div>
   <nav id="menus"></nav>
   <div id="menu-info"></div>
+  <button id="mb-openscad" title="Open the project in OpenSCAD (F6)">↗ Open in OpenSCAD</button>
   <div id="menu-file"></div>
 </header>
 
@@ -50,7 +51,8 @@
           <button data-view="gizmo-rotate" id="gz-rotate" title="Rotate gizmo (R)">⟳ Rotate</button>
           <button data-view="snap" id="snap-btn" class="on" title="Snap gizmo moves to the translation / rotation steps (Preferences)">Snap</button>
           <span class="tb-sep"></span>
-          <button data-view="facesnap" id="facesnap-btn" title="Face snap (S): click a face of the selected object, then a face of another object">⧉ Face snap</button>
+          <button data-view="facesnap" id="facesnap-btn" title="Face snap (S): click a face of the selected object, then a face of another object">⧉ Face</button>
+          <button data-view="axissnap" id="axissnap-btn" title="Axis snap (A): click the selected object, then another one: the first moves so that both share the same axis (round parts: their own axis; flat faces: the axis through the part's centre)">⊙ Axis</button>
           <button data-view="snapcenter" id="snapcenter-btn" title="Face snap also centres the face on the other one">Center</button>
           <button data-view="measure" id="measure-btn" title="Measure (M): click two points; corners snap">⟷ Measure</button>
           <span class="tb-sep"></span>
@@ -63,8 +65,14 @@
         <div id="viewport" class="tab-page active" data-page="viewport"><div id="measure-panel" hidden></div></div>
         <div id="deps-page" class="tab-page" data-page="deps"></div>
         <div id="render-page" class="tab-page" data-page="render">
-          <div id="render-empty">Press <b>Render</b> (F5) to let OpenSCAD render the current model from the viewport camera.</div>
+          <div id="render-bar">
+            <button id="render-btn" title="Let OpenSCAD render the model (F5)">⟳ Render with OpenSCAD (F5)</button>
+            <span id="render-status"></span>
+          </div>
+          <div id="render-view">
+          <div id="render-empty">This tab shows the model as OpenSCAD renders it (real geometry: differences, hulls, library shapes, text), seen from the viewport camera.<br><br>Press <b>⟳ Render with OpenSCAD</b> or <b>F5</b>. It is rendered again when you come back here after a change.</div>
           <img id="render-img" alt="">
+          </div>
         </div>
       </div>
     </div>

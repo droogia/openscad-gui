@@ -220,3 +220,17 @@ the arrow buttons, P, offsets, renaming and the dependency view work on them. `l
 is stored on the node (`{ type, map, defaults }`, refreshed when the files are read
 again); `model.likeNode` builds a pseudo primitive from it, used for the stand-in mesh
 and by the parametric snapping (always checked against OpenSCAD's real mesh).
+
+## 13. Axis snap, locked groups — v001.5
+
+a) **Axis snap** shares the face-snap picking (`snapState.mode = 'axis'`). The axis of a
+   clicked part: round primitives (and library shapes `like cylinder`) use their own Z
+   axis through their origin; anything else the line through its box centre along the
+   clicked face's normal. The move is the offset between the axes with the component
+   along them removed (`geometry.axisSnapDelta`). When the axes run along a world axis,
+   `parametric.axisSnapChanges` writes `center` features as expressions, after checking
+   that each part's centre is on its axis.
+b) **Locked containers**: `node.locked` (default true for groups, false for operations;
+   `model.isLocked`, `model.lockedBy`). The UI refuses independent moves of parts
+   (nudge, gizmo, align, snaps), makes their placement read-only and does not drill into
+   a locked container in the viewport.

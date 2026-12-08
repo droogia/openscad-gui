@@ -146,3 +146,26 @@ export function faceSnapChanges(p, scene, moveId, a, b, numericDelta, center) {
   return [{ id: moveId, sets, deltas }];
 }
 
+
+/**
+ * Axis snap with expressions where possible. `a` = { id, axis } on the moving object
+ * (`moveId` or a part of it), `b` = { id, axis } on the other one. Only when the axes
+ * run along a world axis k; across it (the two other axes) the centre of each part must
+ * be on its axis. Returns [{ id: moveId, sets, deltas }] or null (numbers then).
+ */
+export function axisSnapChanges(p, scene, moveId, a, b, numericDelta) {
+  const k = [0, 1, 2].find((x) => Math.abs(Math.abs(b.axis.dir[x]) - 1) < 1e-6);
+  if (k === undefined || Math.abs(Math.abs(a.axis.dir[k]) - 1) > 1e-6) return null;
+  const mv = M.find(p, moveId);
+  if (!mv) return null;
+  const ev = (f) => { try { return M.evaluator(p, scene.evaluated)(L.toExpr(f)); } catch { return NaN; } };
+  const sets = [], deltas = [];
+  for (const j of [0, 1, 2].filter((x) => x !== k)) {
+    const fa = feature(p, scene, a.id, j, 'center'), fb = feature(p, scene, b.id, j, 'center');
+    const ok = fa && fb && Math.abs(ev(fa) - a.axis.point[j]) < 1e-6 && Math.abs(ev(fb) - b.axis.point[j]) < 1e-6
+      && M.pathTo(p, a.id).some((n) => n.id === moveId);
+    if (ok) sets.push({ key: `translate.${'xyz'[j]}`, expr: L.toExpr(L.add(L.sub(fb, fa), L.linear(mv.node.translate[j]))) });
+    else if (Math.abs(numericDelta[j]) > 1e-9) deltas.push({ key: `translate.${'xyz'[j]}`, delta: numericDelta[j] });
+  }
+  return sets.length ? [{ id: moveId, sets, deltas }] : null;
+}

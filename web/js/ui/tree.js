@@ -81,7 +81,11 @@ export function renderTree(el, app) {
       onclick: (e) => { e.stopPropagation(); app.commit(n.visible ? 'Hide' : 'Show', () => { n.visible = !n.visible; }); },
     }),
     h('span', { class: 'icon', text: n.regular ? '⬢' : ICON[n.type] }),
-    name, tag);
+    name, tag,
+    M.isLocked(n) ? h('span', {
+      class: 'lock', text: '🔒', title: 'Locked: the parts move only together. Click to unlock.',
+      onclick: (e) => { e.stopPropagation(); app.commit('Unlock', () => { n.locked = false; }); },
+    }) : null);
     return h('li', {}, row, n.children && !collapsed.has(n.id) ? build(n.children, n) : null);
   }));
   const tree = build(project.root, null);

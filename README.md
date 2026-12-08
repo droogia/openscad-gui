@@ -12,7 +12,7 @@ The browser version can build, save and open projects. Launching OpenSCAD, rende
 checking and exporting need the desktop application (below), because a web page cannot
 start programs.
 
-Status: **v001.4** — all planned milestones, plus menus, section view, libraries (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
+Status: **v001.5** — all planned milestones, plus menus, section view, libraries (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
 
 ## What the generated code looks like
 
@@ -48,15 +48,23 @@ Every object is rotated about its own origin first and translated afterwards
 
 | Area | What it does |
 |---|---|
-| **Menu bar** (top) | File, Edit, Add, Combine, Tools, View, OpenSCAD, Library, Help. Every command is there with its icon and shortcut. The framed box next to the menus is not a menu: it shows the selected object (icon, name, type and main sizes); the file name is on the right. Commands that need the desktop application are shown greyed out in the browser. |
+| **Menu bar** (top) | File, Edit, Add, Combine, Tools, View, OpenSCAD, Library, Help; **↗ Open in OpenSCAD** (F6) on the right. Every command is there with its icon and shortcut. The framed box next to the menus is not a menu: it shows the selected object (icon, name, type and main sizes); the file name is on the right. Commands that need the desktop application are shown greyed out in the browser. |
 | **Objects** (left, top) | The model tree. Click to select, Ctrl+click to add to the selection, Shift+click for a range, double-click to rename, ◉ to hide/show. Drag objects to reorder them or to move them into or out of groups and operations (drop on the middle of a group's row to put it inside). ▲ ▼ reorder, ⇥ In moves an object into the group or operation just above it, ⇤ Out moves it out. |
 | **Properties** (left, bottom) | Size, translation and rotation of the selected object. Every field takes a number, a parameter name or an expression (`base_height + 2`); a name that does not exist yet is offered for creation. The arrow buttons change the value by one step: − + for sizes, ← → ↙ ↗ ↓ ↑ to move along X, Y, Z, ↻ ↺ to rotate. Hold them to repeat (one undo step per hold); Shift gives ×10 for sizes and moves, 90° for rotations. Rotation angles from the arrows, the gizmo and typed numbers stay within ±360 (375 → 15). **P** turns the value into a named parameter. **Align** moves objects so that their min, center or max along X, Y or Z match the last one selected (or, with one object, the origin: Z ⤓ puts it on the print bed). The World readout shows where the object really is. |
-| **Viewport** (centre) | Orbit with the left mouse button, pan with the right one, zoom with the wheel. Click an object to select it: objects in a group, operation or loop are selected as a whole (the top-level one), so moving, rotating and duplicating act on the whole group. Double-click to go one level inside; once inside, clicks select at that level until you click elsewhere. The tree always selects exactly what you click. **✥ Move** (T) and **⟳ Rotate** (R) show a gizmo on the selected object: drag an arrow or a plane to move it, a ring to turn it. The rings are a gimbal of OpenSCAD's `rotate([x, y, z])`, so each one changes exactly one angle. A drag is one undo step and follows the same offset rules as the arrow buttons. **Snap** makes moves land on multiples of the translation step and turns go by the rotation step. **⧉ Face snap** (S): click a face of the selected object, then a face of another one; the object moves (without turning) so that the two faces lie on the same plane, resting against each other or flush. The face under the pointer is shown in green when it is parallel, red when it is not. **Center** also centres the first face on the second. Face snap and Align are **parametric** when they can be: for primitives turned by multiples of 90° (not inside loops or turned groups) they write an expression from the other object's parameters, e.g. a peg on a plate gets Z = `base_height / 2 + peg_h / 2`, so it follows when the plate changes; otherwise they write numbers (Preferences → Parametric snapping). The **view cube** in the corner turns with the view: click a face, an edge or a corner to look from there, drag it to turn the view. Fit (F), perspective/orthographic, grid. In a difference the subtracted objects are red ghosts, in an intersection the operands are translucent blue. |
-| **OpenSCAD render** (centre tab) | **Render** (F5) lets OpenSCAD render the model from the viewport camera: this is the real geometry. |
+| **Viewport** (centre) | Orbit with the left mouse button, pan with the right one, zoom with the wheel. Click an object to select it: objects in a group, operation or loop are selected as a whole (the top-level one), so moving, rotating and duplicating act on the whole group. Double-click to go one level inside; once inside, clicks select at that level until you click elsewhere. The tree always selects exactly what you click. **✥ Move** (T) and **⟳ Rotate** (R) show a gizmo on the selected object: drag an arrow or a plane to move it, a ring to turn it. The rings are a gimbal of OpenSCAD's `rotate([x, y, z])`, so each one changes exactly one angle. A drag is one undo step and follows the same offset rules as the arrow buttons. **Snap** makes moves land on multiples of the translation step and turns go by the rotation step. **⧉ Face** snap (S): click a face of the selected object, then a face of another one; the object moves (without turning) so that the two faces lie on the same plane, resting against each other or flush. The face under the pointer is shown in green when it is parallel, red when it is not. **Center** also centres the first face on the second. **⊙ Axis** snap (A): click the selected object, then another one: the first moves across (not along) the axis so that both share it, e.g. a peg into a hole. Round parts (cylinders, regular prisms, tori, revolved profiles, library shapes like a cylinder) use their own axis; other parts the line through their centre, across the clicked face. The two axes must be parallel. Face snap and Align are **parametric** when they can be: for primitives turned by multiples of 90° (not inside loops or turned groups) they write an expression from the other object's parameters, e.g. a peg on a plate gets Z = `base_height / 2 + peg_h / 2`, so it follows when the plate changes; otherwise they write numbers (Preferences → Parametric snapping). The **view cube** in the corner turns with the view: click a face, an edge or a corner to look from there, drag it to turn the view. Fit (F), perspective/orthographic, grid. In a difference the subtracted objects are red ghosts, in an intersection the operands are translucent blue. |
+| **OpenSCAD render** (centre tab) | The model as OpenSCAD renders it (the real geometry: differences, hulls, library shapes, text), seen from the viewport camera. Press **⟳ Render with OpenSCAD** in the tab or F5; coming back to the tab after a change renders again. Turn the view in the Viewport tab. Desktop application only. |
 | **Messages** (centre, bottom) | Errors and warnings. OpenSCAD is asked to check the source after every change; click a message to select its object. |
 | **Parameters** (right, top) | Named values and expressions, how many times each is used (click to select the objects), renaming that follows every reference, and the global `$fn`. **⋯** sets a description and an OpenSCAD **Customizer** widget: a slider `[min : step : max]` or a drop-down list `[10, 20:Medium, 30]`. They are written as the comments the Customizer reads (`size = 20; // [10:0.5:25]`), and the panel shows the same slider or list. The blocks are Customizer groups: Parameters, Offsets, Quality. |
 | **Panels** | Drag the thin bars between the panels to resize them; double-click a bar to go back to the default size. Sizes are remembered. |
 | **SCAD source** (right, bottom) | The generated code; click a line to select its object. **Edit manually** switches to hand editing (the tree is locked until you discard the edits). |
+
+**Locked groups.** A Group is **Locked** when it is made (tick box in its properties,
+🔒 in the tree; click it to unlock): its parts move and turn only together. The
+viewport picks the whole group (double-click does not go inside), the arrows, gizmos,
+Align and Face / Axis snap refuse to move a part on its own, and the parts' translation
+and rotation are read-only. Their sizes can still be changed by selecting them in the
+object tree. Operations (Union, Difference, …) start unlocked, so the parts of a
+difference can be placed; tick Locked to freeze them too.
 
 **Combining objects.** Select objects that are in the same group and press Union,
 Difference, Intersection or Group. For Difference the first object in the tree is the
@@ -117,39 +125,22 @@ b) **Modules** become shapes: *Add → Library shape* or the file's submenu in t
    while it is being drawn, and in the browser); it can be moved, rotated, snapped and
    combined like any other object.
 c) **Functions** are listed for reference (they can be used in hand-written code).
-d) **`@gui` comments** in a library tell this program how to present a module. They are
-   ordinary comments for OpenSCAD; put them in the comment block right above the module
-   (they are not shown in its help). One directive per line:
-
-   | Directive | Meaning |
-   |---|---|
-   | `// @gui label Rounded cube` | name in the menus and of new objects |
-   | `// @gui icon ▢` | icon (one character) |
-   | `// @gui like cube` | behaves like `cube` (or `cylinder`, `sphere`): the viewport shows that primitive at once (until OpenSCAD has drawn the real shape), the menu line shows its sizes, and Align / Face snap write expressions as for the primitive. Arguments with the same names are used (`size`, `center`; `h`, `r`, `d`, `r1`, `r2`, `d1`, `d2`); other names: `like cube size=dims center=ctr` |
-   | `// @gui new size = [20, 20, 10], center = true` | the arguments a new object starts with |
-   | `// @gui arg NAME TYPE help text` | how to edit one argument (see below) |
-   | `// @gui 2d` | the module makes a 2D shape: new objects are extruded |
-   | `// @gui hide` | not offered in the menus |
-
-   Argument types: `number` (value field with − + and P), `xyz` / `vector` (one field per
-   component, X/Y/Z with − + and P), `bool` (check box), `text` (a string, quoted for
-   you), `choice:a|b|c` (drop-down), `set:a|b|c` (check boxes: one gives `"a"`, several
-   give `["a", "b"]`; the text field below it takes any other value), `hide`, `raw` (any
-   OpenSCAD value; the default). Without a type, a value that is a number or a vector of
-   numbers still gets the number fields. Example (from `rounded.scad`):
+d) **`@gui` comments** in a library tell this program how to present its modules:
+   name and icon in the menus, the arguments of a new object, how each argument is
+   edited (number and X/Y/Z fields, check boxes, drop-down lists, option sets), and
+   which primitive a module behaves like (`@gui like cube`: instant preview, sizes and
+   parametric snapping as for a cube). They are ordinary comments for OpenSCAD. The
+   full syntax is in **[docs/GUI-COMMENTS.md](docs/GUI-COMMENTS.md)**; example:
 
    ```scad
    //  @gui label  Rounded cube
    //  @gui like   cube
    //  @gui new    size = [20, 20, 10], rounding = 1, center = true
-   //  @gui arg    size      xyz     Size along X, Y, Z (as cube())
    //  @gui arg    rounding  number  Radius of the rounded edges (0 = sharp)
    //  @gui arg    except    set:top|bottom|front|back|left|right|x|y|z  Edges to leave sharp
-   //  @gui arg    center    bool
    module rcube(size=1, rounding=1, edges="all", except=[], center=false) { … }
    ```
 
-   Mistakes in `@gui` lines are reported in Messages when the files are read.
 Names starting with `_` are treated as private and not listed.
 
 **Measure** (⟷, M): click two points (corners snap when the pointer is near one): the
@@ -205,7 +196,7 @@ AMF through OpenSCAD.
 
 **Shortcuts.** Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+Z undo,
 Ctrl+Y redo, Ctrl+D duplicate, Ctrl+Shift+D linked copy, Ctrl+G group, Del delete, Esc deselect (or cancel face
-snap), F fit, F5 render, T move gizmo, R rotate gizmo (press again to hide it), S face snap, M measure.
+snap), F fit, F5 render, F6 open in OpenSCAD, T move gizmo, R rotate gizmo (press again to hide it), S face snap, A axis snap, M measure.
 
 **Preferences** (Edit → Preferences): OpenSCAD location (found automatically in the usual places),
 translation and rotation steps (arrow buttons and gizmo snap), grid spacing (drawn grid
@@ -221,7 +212,7 @@ Any OpenSCAD from 2021.01 on works; the 2026 development snapshots are recommend
 
 Download `openscad-gui.exe` from the
 [Releases](https://github.com/droogia/openscad-gui/releases) page: every new version
-(`v001.4`, …) is built and published there automatically. It is a single portable
+(`v001.5`, …) is built and published there automatically. It is a single portable
 program, no installation: put it in the OpenSCAD folder, next to `openscad.exe`. It
 then finds OpenSCAD by itself and keeps its preferences next to it, in
 `openscad-gui-preferences.json` (if that folder cannot be written, they go to the
@@ -271,6 +262,7 @@ spheres.
 | `web/vendor/three/` | three.js r187 (MIT) |
 | `src-tauri/` | Desktop shell (Rust): OpenSCAD process, files, preferences |
 | `tests/` | `node --test` tests |
+| `docs/GUI-COMMENTS.md` | Specification of the `@gui` comments for libraries |
 
 ## License
 

@@ -900,3 +900,36 @@ module internal_thing() { }
   delete r.args.center; // default center = false: the box starts at the origin
   assert.deepEqual(M.worldBounds(M.evaluateScene(p), r).min.map((x) => +x.toFixed(6)), [0, 0, 0]);
 });
+
+test('axis snap: coaxial move, parametric across the axis', () => {
+  assert.deepEqual(G.axisSnapDelta({ point: [1, 2, 3], dir: [0, 0, 1] }, { point: [5, -1, 40], dir: [0, 0, -1] }).map((x) => +x.toFixed(9)), [4, -3, 0]);
+  assert.throws(() => G.axisSnapDelta({ point: [0, 0, 0], dir: [1, 0, 0] }, { point: [0, 0, 0], dir: [0, 0, 1] }), /not parallel/);
+  const p = M.newProject();
+  p.fn = null;
+  M.addParam(p, 'hole_x', num(12));
+  const plate = M.insert(p, M.makeNode(p, 'cube'));
+  plate.size = [num(40), num(40), num(4)];
+  const hole = M.insert(p, M.makeNode(p, 'cylinder'));
+  hole.translate = [parse('hole_x'), num(5), num(0)];
+  const peg = M.insert(p, M.makeNode(p, 'cylinder'));
+  peg.translate = [num(-20), num(3), num(10)];
+  const scene = M.evaluateScene(p);
+  const a = { id: peg.id, axis: { point: [-20, 3, 10], dir: [0, 0, 1] } };
+  const b = { id: hole.id, axis: { point: [12, 5, 0], dir: [0, 0, 1] } };
+  const ch = Par.axisSnapChanges(p, scene, peg.id, a, b, G.axisSnapDelta(a.axis, b.axis));
+  assert.deepEqual(ch[0].sets.map((x) => `${x.key}=${print(x.expr)}`), ['translate.x=hole_x', 'translate.y=5']);
+});
+
+test('locked groups: parts move only together', () => {
+  const p = M.newProject();
+  const a = M.insert(p, M.makeNode(p, 'cube'));
+  const b = M.insert(p, M.makeNode(p, 'sphere'));
+  const g = M.wrap(p, [a.id, b.id], 'group');
+  assert.equal(g.locked, true);
+  assert.equal(M.lockedBy(p, a.id).id, g.id);
+  assert.equal(M.lockedBy(p, g.id), null);
+  g.locked = false;
+  assert.equal(M.lockedBy(p, a.id), null);
+  const d = M.wrap(p, [g.id], 'difference');
+  assert.equal(M.isLocked(d), false); // operations start unlocked
+});
