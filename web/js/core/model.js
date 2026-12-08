@@ -54,7 +54,8 @@ export function makeNode(p, type) {
     // linear_extrude(height = h, center) text(text, size, font, halign, valign)
     case 'text': Object.assign(n, { text: 'Text', size: num(10), h: num(2), font: 'Liberation Sans', halign: 'center', valign: 'center', center: true }); break;
     // import(file): a path relative to the .scad file, or absolute
-    case 'import': Object.assign(n, { file: '' }); break;
+    // scale: factors along X, Y, Z (uniform: the same expression three times)
+    case 'import': Object.assign(n, { file: '', scale: [num(1), num(1), num(1)], uniform: true }); break;
     // a module of an include file: module(name = value, …); args hold the OpenSCAD text
     // of each argument given (any OpenSCAD value: numbers, vectors, strings…);
     // extrude: height for a 2D module (linear_extrude), or null
@@ -139,6 +140,7 @@ export function slots(n) {
   if (n.type === 'revolve') add('angle', n, 'angle');
   if (n.type === 'text') ['size', 'h'].forEach((k) => add(k, n, k));
   if (n.type === 'libcall' && n.extrude) add('extrude', n, 'extrude');
+  if (n.type === 'import' && n.scale) ['x', 'y', 'z'].slice(0, n.uniform !== false ? 1 : 3).forEach((a, i) => add(`scale.${a}`, n.scale, i));
   if (n.type === 'libcall') {
     // arguments that are expressions (or vectors of expressions) can be edited like any value
     for (const k of Object.keys(n.args)) {
@@ -852,6 +854,15 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
         if (m && m.error) report(n.id, 'file', m.error);
         info.mesh = m && !m.error ? m : G.cubeMesh([10, 10, 10], true);
         info.placeholder = !(m && !m.error);
+        info.raw = info.placeholder ? null : G.meshBounds(info.mesh);
+        const sc = n.scale || [num(1), num(1), num(1)];
+        const f = (n.uniform !== false ? [sc[0], sc[0], sc[0]] : sc).map((e, k) => val(n, `scale.${'xyz'[n.uniform !== false ? 0 : k]}`, e, 1));
+        if (f.some((v) => !(v > 0))) report(n.id, 'scale', 'scale factors must be greater than 0');
+        else if (f.some((v) => v !== 1) && !info.placeholder) {
+          const P = Float32Array.from(info.mesh.positions);
+          for (let i = 0; i < P.length; i += 3) { P[i] *= f[0]; P[i + 1] *= f[1]; P[i + 2] *= f[2]; }
+          info.mesh = { ...info.mesh, positions: P };
+        }
       }
       if (!out.has(n.id)) out.set(n.id, info);
       instances.push(info);

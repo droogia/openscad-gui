@@ -1,7 +1,7 @@
 // Properties of the selected object (spec §5.2, §9.2).
 
 import { h } from './dom.js';
-import { print, num } from '../core/expr.js';
+import { print, num, parse } from '../core/expr.js';
 import * as M from '../core/model.js';
 
 const fmt = (v) => (Math.abs(v) < 1e-9 ? '0' : String(+v.toFixed(4)));
@@ -190,6 +190,7 @@ export function renderProps(el, app) {
     const info = app.scene.nodes.get(n.id);
     if (info && info.placeholder) box.append(h('div', { class: 'note', text: 'Not loaded: a 10 mm placeholder cube is shown.' }));
     else if (info && info.mesh) box.append(h('div', { class: 'readout', text: `${info.mesh.indices.length / 3} triangles` }));
+    scaleSection(box, app, n, info);
   }
   if (n.type === 'libcall') libSection(box, app, n);
   if (n.type === 'for') loopSection(box, app, n);
@@ -508,4 +509,62 @@ function regularReadout(box, app, n) {
     const lines = rs.map((r, i) => `${rs.length > 1 ? (i ? 'top     ' : 'bottom  ') : ''}across flats ${fmt(2 * r * Math.cos(a))}  side ${fmt(2 * r * Math.sin(a))}`);
     box.append(h('div', { class: 'readout', text: lines.join('\n') }));
   } catch { /* errors are shown elsewhere */ }
+}
+
+// ---- scale of an imported STL: one factor or three, unit presets, a size to reach
+function scaleSection(box, app, n, info) {
+  if (!n.scale) n.scale = [num(1), num(1), num(1)];
+  box.append(h('h4', {}, 'Scale ', h('small', { text: '— about the STL file\'s own origin' })));
+  const setAll = (e) => { for (let k = 0; k < 3; k++) n.scale[k] = JSON.parse(JSON.stringify(e)); };
+  if (n.uniform !== false) {
+    box.append(exprRow(app, n, 'Factor', 'scale.x', () => n.scale[0], (e) => { n.scale[0] = e; }, { arrows: 'factor', title: 'The same factor along X, Y and Z' }));
+  } else {
+    ['X', 'Y', 'Z'].forEach((a, k) => box.append(exprRow(app, n, a, `scale.${a.toLowerCase()}`, () => n.scale[k], (e) => { n.scale[k] = e; }, { arrows: 'factor', axis: a.toLowerCase() })));
+  }
+  box.append(flags([check('Same factor on X, Y, Z', n.uniform !== false, (v) => app.commit('Scale', () => {
+    n.uniform = v;
+    if (!v) setAll(n.scale[0]); // starting from the common factor
+  }))]));
+  const units = [['mm', '1'], ['cm → mm', '10'], ['inch → mm', '25.4'], ['m → mm', '1000']];
+  box.append(h('div', { class: 'prop flags' }, h('label', { text: 'File in' }), h('span', {},
+    ...units.map(([label, f]) => h('button', { title: `The file is in ${label.split(' ')[0]}: scale ×${f}`, onclick: () => app.commit('Scale', () => { n.uniform = true; setAll(parse(f)); }) }, label)))));
+  if (info && info.raw) {
+    const raw = info.raw.max.map((v, k) => v - info.raw.min[k]);
+    const b = M.worldBounds(app.scene, n);
+    const fmtv = (v) => String(+v.toFixed(3));
+    box.append(h('div', { class: 'readout', text: `file size   ${raw.map(fmtv).join(' × ')}\nscaled      ${info.mesh ? (() => { const m = info.mesh.positions; const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (let i = 0; i < m.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], m[i + k]); hi[k] = Math.max(hi[k], m[i + k]); } return hi.map((v, k) => fmtv(v - lo[k])).join(' × '); })() : '?'}` }));
+    void b;
+    box.append(h('div', { class: 'prop flags' }, h('label'), h('span', {},
+      h('button', { title: 'Scale (the same on X, Y, Z) so that one dimension gets the size you give', onclick: () => sizeDialog(app, n, raw) }, 'Scale to a size…'))));
+  }
+}
+
+async function sizeDialog(app, n, raw) {
+  const { formDialog } = await import('./dom.js');
+  const r = await formDialog('Scale to a size', (form) => {
+    const axis = h('select', {}, ['X', 'Y', 'Z', 'largest'].map((a, k) => h('option', { value: String(k) }, k < 3 ? `${a} (now ${+raw[k].toFixed(3)} in the file)` : `the largest side (${+Math.max(...raw).toFixed(3)})`)));
+    axis.value = '3';
+    const size = h('input', { type: 'text', value: '', placeholder: 'e.g. 50, or a parameter: bed_w / 2', list: 'param-names' });
+    form.append(h('label', { text: 'Side' }), axis, h('label', { text: 'Size' }), size,
+      h('div', { class: 'hint', text: 'The factor is written as size / file size (e.g. 50 / 87.3), so it follows a parameter you use here.' }));
+    return () => {
+      const t = size.value.trim();
+      if (!t) return { error: 'Give a size' };
+      try { parse(t); } catch (e) { return { error: e.message }; }
+      return { k: Number(axis.value), t };
+    };
+  }, 'Scale');
+  if (!r) return;
+  const base = r.k < 3 ? raw[r.k] : Math.max(...raw);
+  if (!(base > 0)) { app.message('warning', 'That side of the file has no size.'); return; }
+  let res;
+  const top = /^[\w.]+$/.test(r.t) ? r.t : `(${r.t})`;
+  try { res = await app.resolve([`${top} / ${+base.toFixed(6)}`]); } catch (e) { app.message('error', `Scale: ${e.message}`); return; }
+  if (!res) return;
+  app.commit('Scale to a size', (p) => {
+    for (const d of res.defs) M.addParam(p, d.name, d.expr);
+    const node = M.find(p, n.id).node;
+    node.uniform = true;
+    for (let k = 0; k < 3; k++) node.scale[k] = JSON.parse(JSON.stringify(res.exprs[0]));
+  });
 }

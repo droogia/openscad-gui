@@ -1061,3 +1061,25 @@ test('copy and paste between projects: parameters shared or renamed, shapes carr
   assert.ok(generate(c).text.includes(`module ${c.modules[0].name}()`), generate(c).text);
   void lc;
 });
+
+test('imported STL: scale, uniform or per axis', () => {
+  const p = M.newProject();
+  const n = M.insert(p, M.makeNode(p, 'import'));
+  n.file = 'part.stl';
+  const mesh = G.cubeMesh([2, 4, 6], false);
+  const scene = () => M.evaluateScene(p, { importMesh: () => mesh });
+  assert.ok(!generate(p).text.includes('scale'));
+  M.addParam(p, 'k', num(25.4));
+  n.scale[0] = parse('k');
+  let b = M.worldBounds(scene(), n);
+  assert.deepEqual(b.max.map((v) => +v.toFixed(3)), [50.8, 101.6, 152.4]);
+  assert.ok(generate(p).text.includes('scale(k) import("part.stl");'), generate(p).text);
+  assert.deepEqual(M.slots(n).filter((s) => s.key.startsWith('scale')).map((s) => s.key), ['scale.x']);
+  n.uniform = false;
+  n.scale = [num(1), num(2), num(0.5)];
+  b = M.worldBounds(scene(), n);
+  assert.deepEqual(b.max.map((v) => +v.toFixed(3)), [2, 8, 3]);
+  assert.ok(generate(p).text.includes('scale([1, 2, 0.5]) import("part.stl");'));
+  n.scale[2] = num(0);
+  assert.match(scene().errors[0].msg, /greater than 0/);
+});

@@ -266,8 +266,13 @@ function call(n, ind, lead) {
     }
     case 'instance':
       return [`${ind}${lead}${CTX.modules.get(n.module) || 'missing_shape'}();`];
-    case 'import':
-      return [`${ind}${lead}import(${str(String(CTX.importPath(n.file)).replace(/\\/g, '/'))});`];
+    case 'import': {
+      const s0 = n.scale || [num(1), num(1), num(1)];
+      const sc = n.uniform !== false ? [s0[0], s0[0], s0[0]] : s0;
+      const same = sc.every((e) => print(e) === print(sc[0]));
+      const scale = sc.every((e) => isNum(e) && e.v === 1) ? '' : same ? `scale(${print(sc[0])}) ` : `scale(${vec(sc)}) `;
+      return [`${ind}${lead}${scale}import(${str(String(CTX.importPath(n.file)).replace(/\\/g, '/'))});`];
+    }
   }
   const one = `${ind}${lead}${name}(${args.join(', ')});`;
   if (one.length <= WRAP_AT) return [one];
