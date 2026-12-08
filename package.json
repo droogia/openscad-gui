@@ -1,6 +1,6 @@
 {
   "name": "openscad-gui",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Visual construction GUI that generates readable, parametric OpenSCAD source.",
   "private": true,
   "type": "module",

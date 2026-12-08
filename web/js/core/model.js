@@ -11,7 +11,7 @@
 //   group | union | difference | intersection: children: [node, ...]
 //              (difference: first child = base, the others are subtracted)
 
-import { num, variable, bin, isNum, references, rename, evaluate, ExprError, RESERVED, IDENT } from './expr.js';
+import { num, variable, bin, isNum, references, rename, evaluate, ExprError, RESERVED, IDENT, parse, print } from './expr.js';
 import { validateName, evaluateParams, lookupIn } from './params.js';
 import * as G from './geometry.js';
 
@@ -125,6 +125,22 @@ export function slots(n) {
   if (n.type === 'revolve') add('angle', n, 'angle');
   if (n.type === 'text') ['size', 'h'].forEach((k) => add(k, n, k));
   if (n.type === 'libcall' && n.extrude) add('extrude', n, 'extrude');
+  if (n.type === 'libcall') {
+    // arguments that are expressions (or vectors of expressions) can be edited like any value
+    for (const k of Object.keys(n.args)) {
+      const parts = argParts(n.args[k]);
+      if (!parts) continue;
+      parts.exprs.forEach((_, i) => out.push({
+        key: parts.vec ? `arg.${k}.${i}` : `arg.${k}`,
+        get: () => (argParts(n.args[k]) || parts).exprs[i],
+        set: (e) => {
+          const cur = argParts(n.args[k]) || parts;
+          cur.exprs[i] = e;
+          n.args[k] = cur.vec ? `[${cur.exprs.map((x) => print(x)).join(', ')}]` : print(e);
+        },
+      }));
+    }
+  }
   if (n.points) n.points.forEach((pt, i) => { add(`pt.${i}.x`, pt, 0); add(`pt.${i}.y`, pt, 1); });
   if (['cylinder', 'sphere', 'torus', 'revolve'].includes(n.type) && n.fn) add('fn', n, 'fn');
   if (n.type === 'for') ['start', 'end', 'step', 'value'].forEach((k) => add(k, n, k));
@@ -213,6 +229,81 @@ export function renameRaw(text, from, to) {
   return String(text).split(/("(?:[^"\\]|\\.)*")/).map((part, i) => (i % 2 ? part : part.replace(new RegExp(`(?<![\\w$])${from.replace(/[$]/g, '\\$')}(?![\\w])`, 'g'), to))).join('');
 }
 
+/**
+ * A library-shape argument as expressions: { vec: false, exprs: [e] } for a value,
+ * { vec: true, exprs } for a vector of values, null for anything else (strings, booleans,
+ * nested lists, …), which stays plain OpenSCAD text.
+ */
+export function argParts(text) {
+  if (text === undefined || text === null) return null;
+  const t = String(text).trim();
+  if (!t || /^(true|false|undef)$/.test(t) || t.includes('"')) return null;
+  try {
+    if (t.startsWith('[') && t.endsWith(']')) {
+      const inner = t.slice(1, -1);
+      if (/[[\]]/.test(inner) || inner.includes(':')) return null;
+      const exprs = splitTop(inner).map((x) => parse(x));
+      return exprs.length ? { vec: true, exprs } : null;
+    }
+    return { vec: false, exprs: [parse(t)] };
+  } catch {
+    return null;
+  }
+}
+
+/** Split at the commas outside brackets. */
+function splitTop(text) {
+  const out = [];
+  let depth = 0, cur = '';
+  for (const c of text) {
+    if ('([{'.includes(c)) depth++;
+    if (')]}'.includes(c)) depth--;
+    if (c === ',' && depth === 0) { out.push(cur); cur = ''; } else cur += c;
+  }
+  if (cur.trim()) out.push(cur);
+  return out;
+}
+
+/** An argument of a library shape: given, or the module's default (text or null). */
+export function argText(n, name) {
+  if (n.args[name] !== undefined && String(n.args[name]).trim() !== '') return n.args[name];
+  return n.like && n.like.defaults ? n.like.defaults[name] ?? null : null;
+}
+
+/**
+ * The primitive a library shape behaves like (@gui like), as a pseudo node with the
+ * fields of that primitive, or null when its arguments are not plain values.
+ */
+export function likeNode(n) {
+  if (n.type !== 'libcall' || !n.like) return null;
+  const { type, map = {} } = n.like;
+  const a = (k) => argParts(argText(n, map[k] || k));
+  const one = (k) => { const x = a(k); return x && !x.vec ? x.exprs[0] : null; };
+  const flag = (k) => String(argText(n, map[k] || k) ?? 'false').trim() === 'true';
+  const half = (e) => bin('/', e, num(2));
+  const base = { type, translate: n.translate, rotate: n.rotate, fn: null, diameter: false };
+  if (type === 'cube') {
+    const s = a('size');
+    if (!s) return null;
+    const size = s.vec ? s.exprs : [s.exprs[0], s.exprs[0], s.exprs[0]];
+    return size.length === 3 ? { ...base, size, center: flag('center') } : null;
+  }
+  const radius = (rk, dk) => (one(dk) ? half(one(dk)) : one(rk));
+  if (type === 'sphere') {
+    const r = radius('r', 'd');
+    return r ? { ...base, r } : null;
+  }
+  if (type === 'cylinder') {
+    const h = one('h');
+    const r = radius('r', 'd');
+    const r1 = radius('r1', 'd1') || r, r2 = radius('r2', 'd2') || r;
+    if (!h || !r1 || !r2) return null;
+    const taper = print(r1) !== print(r2);
+    return { ...base, h, r: r1, r1, r2, taper, center: flag('center') };
+  }
+  return null;
+}
+
 /** Every name a node uses: its expressions and, for library shapes, its arguments. */
 export function nodeRefs(n) {
   const out = new Set();
@@ -228,7 +319,7 @@ export function usages(p, name) {
   const nodes = [];
   for (const { node } of walk(trees(p))) {
     const keys = activeSlots(node).filter((s) => references(s.get()).has(name)).map((s) => s.key);
-    if (node.type === 'libcall') for (const [k, v] of Object.entries(node.args)) if (rawRefs(v).has(name)) keys.push(`arg.${k}`);
+    if (node.type === 'libcall') for (const [k, v] of Object.entries(node.args)) if (!argParts(v) && rawRefs(v).has(name)) keys.push(`arg.${k}`);
     if (keys.length) nodes.push({ node, keys });
   }
   const params = p.params.filter((q) => references(q.expr).has(name)).map((q) => q.name);
@@ -727,7 +818,18 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
         // the mesh comes from OpenSCAD (rendered in the background by the application)
         const m = n.module ? libMesh(n, scope) : null;
         if (m && m.error) report(n.id, 'module', m.error);
-        info.mesh = m && m.positions ? m : G.cubeMesh([10, 10, 10], true);
+        for (const s of activeSlots(n)) if (s.key.startsWith('arg.')) val(n, s.key, s.get());
+        // until OpenSCAD has drawn it, the primitive it behaves like (or a 10 mm box)
+        let stand = null;
+        const like = likeNode(n);
+        if (like) {
+          try {
+            if (like.type === 'cube') stand = G.cubeMesh(like.size.map((e) => Math.max(ev(e), 1e-6)), like.center);
+            if (like.type === 'sphere') stand = G.sphereMesh(Math.max(ev(like.r), 1e-6), globalFn || 32);
+            if (like.type === 'cylinder') stand = G.cylinderMesh(Math.max(ev(like.h), 1e-6), Math.max(ev(like.r1), 0), Math.max(ev(like.r2), 0), like.center, globalFn || 32);
+          } catch { stand = null; }
+        }
+        info.mesh = m && m.positions ? m : stand || G.cubeMesh([10, 10, 10], true);
         info.placeholder = !(m && m.positions);
         info.pending = m === null && !!n.module;
         if (n.extrude) val(n, 'extrude', n.extrude, 1);

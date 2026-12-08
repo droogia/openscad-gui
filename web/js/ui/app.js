@@ -19,7 +19,7 @@ import { renderSource } from './source-panel.js';
 import { renderDeps } from './depview.js';
 import { MenuBar } from './menu.js';
 
-export const APP_VERSION = 'v001.3';
+export const APP_VERSION = 'v001.4';
 
 const DEFAULT_PREFS = {
   openscadPath: '',
@@ -159,6 +159,8 @@ app.scanLibraries = async function scanLibraries(report = false) {
   for (const l of app.libs) for (const c of l.scan ? l.scan.constants : []) values.set(c.name, c.value);
   setExternal(values);
   libCache.clear();
+  syncLibNodes();
+  for (const l of app.libs) for (const m of l.scan ? l.scan.modules : []) for (const e of m.gui.errors) app.message('warning', `${l.name}, ${m.name}(): ${e}`);
   if (report) {
     const ok = app.libs.filter((l) => l.scan);
     app.message(ok.length === app.libs.length ? 'ok' : 'warning', `Libraries: ${ok.map((l) => `${l.name} (${l.scan.modules.length} shapes, ${l.scan.functions.length} functions, ${l.scan.constants.length} values)`).join('; ') || 'none'}${app.libs.filter((l) => l.error).map((l) => `; cannot read ${l.path}: ${l.error}`).join('')}`);
@@ -196,7 +198,26 @@ app.libraryMenu = function libraryMenu() {
 };
 
 function moduleItem(l, m) {
-  return { cmd: 'addLib', module: m.name, file: l.path, icon: '❏', label: m.name, detail: `(${short(signature(m), 40)})`, hint: m.doc || `${m.name}(${signature(m)})` };
+  const g = m.gui || {};
+  return {
+    cmd: 'addLib', module: m.name, file: l.path, icon: g.icon || '❏', label: g.label || m.name,
+    detail: g.label ? `${m.name}()` : `(${short(signature(m), 40)})`, hint: m.doc || `${m.name}(${signature(m)})`,
+  };
+}
+
+/** What a library shape needs to know of its module (stored in the project). */
+function likeOf(m) {
+  if (!m.gui || !m.gui.like) return null;
+  return { ...m.gui.like, defaults: Object.fromEntries(m.params.filter((q) => q.def !== null).map((q) => [q.name, q.def])) };
+}
+
+/** After reading the files again: the shapes follow their (possibly edited) modules. */
+function syncLibNodes() {
+  for (const { node } of M.walk(M.trees(app.project))) {
+    if (node.type !== 'libcall') continue;
+    const f = app.findModule(node.module);
+    if (f) node.like = likeOf(f.module);
+  }
 }
 
 app.libraryItems = function libraryItems() {
@@ -213,12 +234,19 @@ app.findModule = function findModule(name) {
 
 function addLibShape(item) {
   if (app.prefs.gizmo !== 'off') setPref('gizmo', 'off');
+  const f = app.findModule(item.module);
+  const g = f && f.module.gui ? f.module.gui : null;
   let node;
   if (app.commit(`Add ${item.module}`, (p) => {
     node = M.makeNode(p, 'libcall');
     node.module = item.module;
     node.file = item.file;
-    node.name = item.module;
+    node.name = g && g.label ? g.label : item.module;
+    if (g) {
+      node.args = { ...g.new };
+      if (g.twoD) node.extrude = num(10);
+    }
+    if (f) node.like = likeOf(f.module);
     M.insert(p, node, app.primary);
   })) app.select([node.id]);
 }
@@ -1656,7 +1684,13 @@ function renderInfo() {
     if (n.type === 'sphere') parts.push(`${n.diameter ? 'd' : 'r'} ${fmtv(n.r)}`);
     if (n.type === 'torus') parts.push(`R ${fmtv(n.r)}`, `r ${fmtv(n.r2)}`);
     if (n.type === 'for') parts.push(`${n.variable} = ${n.mode === 'pair' ? `±${fmtv(n.value)}` : `${fmtv(n.start)}…${fmtv(n.end)}`}`);
-    if (n.type === 'libcall') parts.push(`${n.module}()`);
+    if (n.type === 'libcall') {
+      parts.push(`${n.module}()`);
+      const like = M.likeNode(n);
+      if (like && like.type === 'cube') parts.push(like.size.map(fmtv).join(' × '));
+      if (like && like.type === 'cylinder') parts.push(`h ${fmtv(like.h)}`, like.taper ? `r ${fmtv(like.r1)}→${fmtv(like.r2)}` : `r ${fmtv(like.r1)}`);
+      if (like && like.type === 'sphere') parts.push(`r ${fmtv(like.r)}`);
+    }
     if (n.type === 'instance') parts.push(`→ ${(app.project.modules || []).find((m) => m.id === n.module)?.name || '?'}`);
     if (n.children && n.type !== 'for') parts.push(`${n.children.length} inside`);
     const t = n.translate && n.translate.some((e) => !(e.t === 'num' && e.v === 0)) ? `at [${n.translate.map(fmtv).join(', ')}]` : '';

@@ -94,7 +94,7 @@ function statements(code) {
 }
 
 /** "a = 1, b, c = [1, 2]" → [{ name, def }] (def: raw text or null). */
-function params(text) {
+export function params(text) {
   const out = [];
   let depth = 0, cur = '', inStr = false;
   for (let i = 0; i < text.length; i++) {
@@ -149,14 +149,16 @@ export function scanLibrary(src) {
     const lineEnd = text.indexOf('\n', st.end - 1) < 0 ? text.length : text.indexOf('\n', st.end - 1);
     const headerLineEnd = text.indexOf('\n', first) < 0 ? text.length : text.indexOf('\n', first);
     const trailing = comments.filter((c) => (c.start >= st.end - 1 && c.start <= lineEnd) || (c.start > first && c.start < headerLineEnd));
-    const doc = [...docAbove, ...trailing].map((c) => cleanComment(c.text))
+    const docLines = [...docAbove, ...trailing].map((c) => cleanComment(c.text))
       .filter((d) => d && !/^\[[^\]]*\]$/.test(d)) // Customizer ranges are not help
-      .join('\n').trim();
+      .join('\n').split('\n');
+    const doc = docLines.filter((l) => !/^@gui\b/.test(l.trim())).join('\n').trim();
+    const gui = parseGui(docLines.filter((l) => /^@gui\b/.test(l.trim())));
     prevEnd = Math.max(st.end, ...trailing.map((c) => c.end)); // a comment at the end of the line belongs here
     const t = st.text.trimStart();
     let m;
     if ((m = /^module\s+([A-Za-z_]\w*)\s*\(/.exec(t))) {
-      if (!m[1].startsWith('_')) modules.push({ name: m[1], params: params(bracketed(t, m[0].length - 1)), doc });
+      if (!m[1].startsWith('_') && !gui.hide) modules.push({ name: m[1], params: params(bracketed(t, m[0].length - 1)), doc, gui });
     } else if ((m = /^function\s+([A-Za-z_]\w*)\s*\(/.exec(t))) {
       if (!m[1].startsWith('_')) functions.push({ name: m[1], params: params(bracketed(t, m[0].length - 1)), doc });
     } else if ((m = /^(\$?[A-Za-z_]\w*)\s*=\s*([\s\S]*?);\s*$/.exec(t))) {
@@ -176,3 +178,60 @@ export function scanLibrary(src) {
 
 /** "size=1, rounding=1, edges=\"all\"" for menus. */
 export const signature = (item) => item.params.map((p) => (p.def !== null ? `${p.name}=${p.def}` : p.name)).join(', ');
+
+// ---------------------------------------------------------------- @gui directives
+//
+// Comment lines starting with @gui, in the help above a module, tell this program how
+// to present it (they are ordinary comments for OpenSCAD):
+//
+//   // @gui label   Rounded cube              name in the menus
+//   // @gui icon    ▢                         one character
+//   // @gui like    cube                      behaves like cube (or cylinder, sphere):
+//                                             same placement, snapping and sizes; the
+//                                             arguments with the same names are used,
+//                                             or map them: like cube size=dims center=ctr
+//   // @gui new     size = [20, 10, 5], center = true    arguments of a new object
+//   // @gui 2d                                the module makes a 2D shape (extrude it)
+//   // @gui hide                              not offered in the menus
+//   // @gui arg     NAME TYPE  help text      how to edit one argument; TYPE is
+//        number | xyz | vector | bool | text | choice:a|b|c | set:a|b|c | hide
+//        (set = any of the options: one gives "a", several give ["a", "b"])
+
+const ARG_TYPES = ['number', 'xyz', 'vector', 'bool', 'text', 'choice', 'set', 'hide', 'raw'];
+
+export function parseGui(lines) {
+  const g = { label: null, icon: null, like: null, new: {}, args: {}, twoD: false, hide: false, errors: [] };
+  for (const raw of lines) {
+    const line = raw.trim().replace(/^@gui\s*/, '');
+    const m = /^(\w+)\s*([\s\S]*)$/.exec(line);
+    if (!m) continue;
+    const [, key, rest] = m;
+    switch (key) {
+      case 'label': g.label = rest.trim() || null; break;
+      case 'icon': g.icon = [...rest.trim()][0] || null; break;
+      case '2d': g.twoD = true; break;
+      case 'hide': g.hide = true; break;
+      case 'like': {
+        const [type, ...maps] = rest.trim().split(/\s+/);
+        if (!['cube', 'cylinder', 'sphere'].includes(type)) { g.errors.push(`@gui like: unknown shape “${type}”`); break; }
+        const map = {};
+        for (const x of maps) { const mm = /^(\w+)=(\$?\w+)$/.exec(x); if (mm) map[mm[1]] = mm[2]; }
+        g.like = { type, map };
+        break;
+      }
+      case 'new':
+        for (const q of params(rest)) if (q.def !== null) g.new[q.name] = q.def;
+        break;
+      case 'arg': {
+        const mm = /^(\$?\w+)\s+(\S+)\s*([\s\S]*)$/.exec(rest.trim());
+        if (!mm) { g.errors.push(`@gui arg: write “@gui arg name type help”`); break; }
+        const [type, opts] = mm[2].split(/:(.*)/s);
+        if (!ARG_TYPES.includes(type)) { g.errors.push(`@gui arg ${mm[1]}: unknown type “${type}”`); break; }
+        g.args[mm[1]] = { type, options: opts ? opts.split('|').filter(Boolean) : [], help: mm[3].trim() };
+        break;
+      }
+      default: g.errors.push(`@gui ${key}: unknown directive`);
+    }
+  }
+  return g;
+}

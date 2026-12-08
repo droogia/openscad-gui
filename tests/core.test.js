@@ -854,3 +854,49 @@ test('regular prism: a cylinder with $fn = sides', () => {
   c.fn = num(2);
   assert.match(M.evaluateScene(p).errors[0].msg, /3 sides/);
 });
+
+import { parseGui } from '../web/js/core/library.js';
+
+test('@gui directives and library shapes that behave like primitives', () => {
+  const lib = scanLibrary(`
+// rcube(): rounded cube
+// @gui label Rounded cube
+// @gui like cube
+// @gui new size = [20, 10, 5], rounding = 1, center = true
+// @gui arg edges set:all|none|top|z  Edges to round
+// @gui arg center bool
+module rcube(size=1, rounding=1, edges="all", center=false) { cube(size, center = center); }
+
+// @gui hide
+module internal_thing() { }
+`);
+  assert.deepEqual(lib.modules.map((m) => m.name), ['rcube']);
+  const m = lib.modules[0];
+  assert.equal(m.doc, 'rcube(): rounded cube');
+  assert.equal(m.gui.label, 'Rounded cube');
+  assert.deepEqual(m.gui.new, { size: '[20, 10, 5]', rounding: '1', center: 'true' });
+  assert.deepEqual(m.gui.args.edges, { type: 'set', options: ['all', 'none', 'top', 'z'], help: 'Edges to round' });
+  assert.deepEqual(parseGui(['@gui frobnicate', '@gui like pyramid']).errors.length, 2);
+
+  const p = M.newProject();
+  p.fn = null;
+  const a = M.insert(p, M.makeNode(p, 'cube'));
+  a.size = [num(40), num(40), num(4)];
+  const r = M.insert(p, M.makeNode(p, 'libcall'));
+  Object.assign(r, { module: 'rcube', args: { ...m.gui.new }, like: { type: 'cube', map: {}, defaults: { size: '1', center: 'false' } } });
+  M.addParam(p, 'h', num(5));
+  M.slots(r).find((s) => s.key === 'arg.size.2').set(parse('h'));
+  assert.equal(r.args.size, '[20, 10, h]');
+  assert.equal(M.usages(p, 'h').nodes[0].keys[0], 'arg.size.2');
+  // stand-in geometry and parametric placement on top of the plate
+  const scene = M.evaluateScene(p);
+  assert.ok(scene.nodes.get(r.id).placeholder);
+  const b = M.worldBounds(scene, r);
+  assert.deepEqual(b.max.map((x) => +x.toFixed(6)), [10, 5, 2.5]);
+  const ch = Par.faceSnapChanges(p, scene, r.id,
+    { id: r.id, face: { normal: [0, 0, -1], centroid: [0, 0, -2.5] } },
+    { id: a.id, face: { normal: [0, 0, 1], centroid: [0, 0, 2] } }, [0, 0, 4.5], false);
+  assert.equal(print(ch[0].sets[0].expr), 'h / 2 + 2');
+  delete r.args.center; // default center = false: the box starts at the origin
+  assert.deepEqual(M.worldBounds(M.evaluateScene(p), r).min.map((x) => +x.toFixed(6)), [0, 0, 0]);
+});

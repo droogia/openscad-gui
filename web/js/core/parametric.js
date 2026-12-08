@@ -25,7 +25,9 @@ function axisPermutation(r) {
 }
 
 /** Local extent [lo, hi] of a primitive along its own axis j, as linear forms. */
-function localExtent(n, j) {
+function localExtent(n0, j) {
+  const n = n0.type === 'libcall' ? M.likeNode(n0) : n0; // a library shape that behaves like a primitive
+  if (!n) return null;
   const lin = (e) => L.linear(e);
   const half = (x) => L.scale(x, 0.5);
   const radius = (e) => (n.diameter ? half(lin(e)) : lin(e));

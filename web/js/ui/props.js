@@ -378,32 +378,75 @@ function pointsSection(box, app, n, title, hint) {
   box.append(grid);
 }
 
-// ---- a module of an include file: one field per argument, read from the file
+// ---- a module of an include file: one field per argument, read from the file; the
+// @gui comments of the module choose the kind of field (see core/library.js)
 function libSection(box, app, n) {
   const found = app.findModule ? app.findModule(n.module) : null;
+  const gui = found ? found.module.gui : null;
   const file = found ? found.lib.name : (n.file ? String(n.file).split(/[\\/]/).pop() : '?');
-  box.append(h('h4', {}, `${n.module}() `, h('small', { text: `— from ${file}` })));
-  if (found && found.module.doc) box.append(h('div', { class: 'note libdoc', text: found.module.doc }));
+  box.append(h('h4', {}, `${n.module}() `, h('small', { text: `— from ${file}${n.like ? `, behaves like a ${n.like.type}` : ''}` })));
   if (!found) box.append(h('div', { class: 'note', text: app.libs && app.libs.length ? `${n.module}() is not in the include files: Library → Include files…` : 'The include files are not loaded (desktop application only): the arguments can still be edited.' }));
   const names = found ? found.module.params.map((q) => q.name) : [];
   for (const k of Object.keys(n.args)) if (!names.includes(k)) names.push(k);
   const defs = new Map(found ? found.module.params.map((q) => [q.name, q.def]) : []);
-  box.append(h('div', { class: 'note', text: 'Any OpenSCAD value: numbers, parameters, vectors [x, y, z], "strings", true/false. Empty = the default shown in grey.' }));
+  const setArg = (k, v, what = `${n.module}: ${k}`) => app.commit(what, () => { if (v === null || v === '') delete n.args[k]; else n.args[k] = v; });
   for (const k of names) {
+    const spec = gui && gui.args[k] ? gui.args[k] : { type: 'raw', options: [], help: '' };
+    if (spec.type === 'hide' && !(k in n.args)) continue;
     const d = defs.get(k);
-    const inp = h('input', { type: 'text', value: n.args[k] ?? '', placeholder: d === null || d === undefined ? '(required)' : d, spellcheck: 'false' });
-    inp.addEventListener('change', () => {
-      const v = inp.value.trim();
-      if (v === (n.args[k] ?? '')) return;
-      app.commit(`${n.module}: ${k}`, () => { if (v) n.args[k] = v; else delete n.args[k]; });
-    });
-    box.append(row(k, inp));
+    const dflt = d === null || d === undefined ? '(required)' : d;
+    const cur = n.args[k];
+    const parts = M.argParts(cur);
+    const title = spec.help || null;
+    const slot = (key) => M.slots(n).find((x) => x.key === key);
+    const exprField = (label, key, axis) => {
+      const sl = slot(key);
+      return exprRow(app, n, label, key, () => slot(key)?.get() ?? sl.get(), (e) => slot(key).set(e), { arrows: 'size', title, axis });
+    };
+    if ((spec.type === 'number' || spec.type === 'raw') && parts && !parts.vec) {
+      box.append(exprField(k, `arg.${k}`));
+    } else if ((spec.type === 'xyz' || spec.type === 'vector' || spec.type === 'raw') && parts && parts.vec) {
+      const labels = parts.exprs.length === 3 ? ['X', 'Y', 'Z'] : parts.exprs.map((_, i) => String(i + 1));
+      box.append(h('div', { class: 'prop sub' }, h('label', { text: k, title }), h('span', { class: 'note', text: spec.help || '' }), h('span')));
+      parts.exprs.forEach((_, i) => box.append(exprField(`  ${labels[i]}`, `arg.${k}.${i}`, parts.exprs.length === 3 ? 'xyz'[i] : null)));
+    } else if (spec.type === 'bool') {
+      const on = String(cur ?? d ?? 'false').trim() === 'true';
+      box.append(flags([check(k, on, (v) => setArg(k, String(v) === String(d ?? 'false').trim() ? null : String(v)))]));
+    } else if (spec.type === 'choice' && spec.options.length) {
+      const now = String(cur ?? '').replace(/^"|"$/g, '');
+      const sel = h('select', { title }, [h('option', { value: '' }, `default (${dflt})`), ...spec.options.map((o) => h('option', { value: o, selected: o === now ? 'selected' : null }, o))]);
+      sel.addEventListener('change', () => setArg(k, sel.value ? JSON.stringify(sel.value) : null));
+      box.append(row(k, sel));
+    } else if (spec.type === 'set' && spec.options.length) {
+      const chosen = new Set([...String(cur ?? '').matchAll(/"([^"]*)"/g)].map((x) => x[1]));
+      const write = () => {
+        const list = spec.options.filter((o) => chosen.has(o));
+        setArg(k, !list.length ? null : list.length === 1 ? JSON.stringify(list[0]) : `[${list.map((o) => JSON.stringify(o)).join(', ')}]`);
+      };
+      const boxes = spec.options.map((o) => {
+        const c = h('input', { type: 'checkbox', checked: chosen.has(o) });
+        c.addEventListener('change', () => { if (c.checked) chosen.add(o); else chosen.delete(o); write(); });
+        return h('label', { class: 'opt' }, c, o);
+      });
+      box.append(h('div', { class: 'prop' }, h('label', { text: k, title }), h('span', { class: 'optset' }, boxes), h('span')));
+      box.append(rawRow(app, n, `  ${k} =`, k, dflt, title, setArg));
+    } else if (spec.type === 'text') {
+      const inp = h('input', { type: 'text', value: cur ? String(cur).replace(/^"|"$/g, '') : '', placeholder: dflt, title });
+      inp.addEventListener('change', () => setArg(k, inp.value ? JSON.stringify(inp.value) : null));
+      box.append(row(k, inp));
+    } else {
+      box.append(rawRow(app, n, k, k, dflt, title, setArg));
+      if ((spec.type === 'xyz') && parts && !parts.vec) {
+        box.append(flags([h('button', { onclick: () => setArg(k, `[${[0, 1, 2].map(() => String(cur).trim()).join(', ')}]`), title: 'Edit X, Y and Z separately' }, `${k} → [x, y, z]`)]));
+      }
+    }
+    if (spec.help && !['xyz', 'vector'].includes(spec.type)) box.append(h('div', { class: 'note arghelp', text: spec.help }));
   }
   const extra = h('input', { type: 'text', placeholder: 'name = value', spellcheck: 'false', title: 'An argument not listed above' });
   extra.addEventListener('change', () => {
     const m = /^\s*([A-Za-z_$][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$/.exec(extra.value);
     if (!m) { app.message('error', 'Write the argument as name = value'); return; }
-    app.commit(`${n.module}: ${m[1]}`, () => { n.args[m[1]] = m[2]; });
+    setArg(m[1], m[2]);
   });
   box.append(row('+ argument', extra));
   box.append(flags([check('2D shape: extrude', !!n.extrude, (v) => app.commit('Extrude', () => { n.extrude = v ? num(10) : null; }))]));
@@ -411,10 +454,20 @@ function libSection(box, app, n) {
     box.append(exprRow(app, n, 'Height', 'extrude', () => n.extrude, (e) => { n.extrude = e; }, { arrows: 'size', title: 'linear_extrude height' }));
     box.append(flags([check('Centered', n.center, (v) => app.commit('Center', () => { n.center = v; }))]));
   }
+  if (found && found.module.doc) {
+    const det = h('details', { class: 'libdoc' }, h('summary', { text: `Help of ${n.module}()` }), h('pre', { text: found.module.doc }));
+    box.append(det);
+  }
   const st = app.libStatus ? app.libStatus(n) : '';
   if (st) box.append(h('div', { class: 'note', text: st }));
 }
 
+// any OpenSCAD text
+function rawRow(app, n, label, k, dflt, title, setArg) {
+  const inp = h('input', { type: 'text', value: n.args[k] ?? '', placeholder: dflt, spellcheck: 'false', title: title || 'Any OpenSCAD value: numbers, parameters, vectors [x, y, z], "strings", true/false. Empty = the default.' });
+  inp.addEventListener('change', () => { const v = inp.value.trim(); if (v !== (n.args[k] ?? '')) setArg(k, v || null); });
+  return row(label, inp);
+}
 // across flats / side length of a regular prism, for reference
 function regularReadout(box, app, n) {
   const info = app.scene.nodes.get(n.id);

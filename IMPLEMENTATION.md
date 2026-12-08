@@ -209,3 +209,14 @@ d) **Library shapes** (node type `libcall`): `module(name = value, …)` with ar
    file with the includes, the parameters the call needs, the loop values and the call,
    exported as binary STL; results are cached by text hash and rendered one at a time.
    OpenSCAD's "not a 3D object" message tells a 2D module.
+
+## 12. `@gui` directives — v001.4
+
+Comment lines `@gui …` in a module's help block (`library.parseGui`) give its menu
+label and icon, the arguments of new objects, the editor of each argument and the
+primitive it behaves like. Arguments stay OpenSCAD text in the node; those that parse
+as expressions or vectors of expressions are also exposed as slots (`arg.size.0`), so
+the arrow buttons, P, offsets, renaming and the dependency view work on them. `like`
+is stored on the node (`{ type, map, defaults }`, refreshed when the files are read
+again); `model.likeNode` builds a pseudo primitive from it, used for the stand-in mesh
+and by the parametric snapping (always checked against OpenSCAD's real mesh).

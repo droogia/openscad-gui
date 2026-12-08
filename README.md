@@ -12,7 +12,7 @@ The browser version can build, save and open projects. Launching OpenSCAD, rende
 checking and exporting need the desktop application (below), because a web page cannot
 start programs.
 
-Status: **v001.3** — all planned milestones, plus menus, section view, libraries (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
+Status: **v001.4** — all planned milestones, plus menus, section view, libraries (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
 
 ## What the generated code looks like
 
@@ -117,6 +117,39 @@ b) **Modules** become shapes: *Add → Library shape* or the file's submenu in t
    while it is being drawn, and in the browser); it can be moved, rotated, snapped and
    combined like any other object.
 c) **Functions** are listed for reference (they can be used in hand-written code).
+d) **`@gui` comments** in a library tell this program how to present a module. They are
+   ordinary comments for OpenSCAD; put them in the comment block right above the module
+   (they are not shown in its help). One directive per line:
+
+   | Directive | Meaning |
+   |---|---|
+   | `// @gui label Rounded cube` | name in the menus and of new objects |
+   | `// @gui icon ▢` | icon (one character) |
+   | `// @gui like cube` | behaves like `cube` (or `cylinder`, `sphere`): the viewport shows that primitive at once (until OpenSCAD has drawn the real shape), the menu line shows its sizes, and Align / Face snap write expressions as for the primitive. Arguments with the same names are used (`size`, `center`; `h`, `r`, `d`, `r1`, `r2`, `d1`, `d2`); other names: `like cube size=dims center=ctr` |
+   | `// @gui new size = [20, 20, 10], center = true` | the arguments a new object starts with |
+   | `// @gui arg NAME TYPE help text` | how to edit one argument (see below) |
+   | `// @gui 2d` | the module makes a 2D shape: new objects are extruded |
+   | `// @gui hide` | not offered in the menus |
+
+   Argument types: `number` (value field with − + and P), `xyz` / `vector` (one field per
+   component, X/Y/Z with − + and P), `bool` (check box), `text` (a string, quoted for
+   you), `choice:a|b|c` (drop-down), `set:a|b|c` (check boxes: one gives `"a"`, several
+   give `["a", "b"]`; the text field below it takes any other value), `hide`, `raw` (any
+   OpenSCAD value; the default). Without a type, a value that is a number or a vector of
+   numbers still gets the number fields. Example (from `rounded.scad`):
+
+   ```scad
+   //  @gui label  Rounded cube
+   //  @gui like   cube
+   //  @gui new    size = [20, 20, 10], rounding = 1, center = true
+   //  @gui arg    size      xyz     Size along X, Y, Z (as cube())
+   //  @gui arg    rounding  number  Radius of the rounded edges (0 = sharp)
+   //  @gui arg    except    set:top|bottom|front|back|left|right|x|y|z  Edges to leave sharp
+   //  @gui arg    center    bool
+   module rcube(size=1, rounding=1, edges="all", except=[], center=false) { … }
+   ```
+
+   Mistakes in `@gui` lines are reported in Messages when the files are read.
 Names starting with `_` are treated as private and not listed.
 
 **Measure** (⟷, M): click two points (corners snap when the pointer is near one): the
@@ -188,7 +221,7 @@ Any OpenSCAD from 2021.01 on works; the 2026 development snapshots are recommend
 
 Download `openscad-gui.exe` from the
 [Releases](https://github.com/droogia/openscad-gui/releases) page: every new version
-(`v001.3`, …) is built and published there automatically. It is a single portable
+(`v001.4`, …) is built and published there automatically. It is a single portable
 program, no installation: put it in the OpenSCAD folder, next to `openscad.exe`. It
 then finds OpenSCAD by itself and keeps its preferences next to it, in
 `openscad-gui-preferences.json` (if that folder cannot be written, they go to the
