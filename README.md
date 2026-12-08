@@ -12,7 +12,7 @@ The browser version can build, save and open projects. Launching OpenSCAD, rende
 checking and exporting need the desktop application (below), because a web page cannot
 start programs.
 
-Status: **v001.2** — all planned milestones, plus menus, section view, libraries (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
+Status: **v001.3** — all planned milestones, plus menus, section view, libraries (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
 
 ## What the generated code looks like
 
@@ -186,11 +186,21 @@ Any OpenSCAD from 2021.01 on works; the 2026 development snapshots are recommend
 
 ## Desktop application
 
-Download `openscad-gui.exe` (portable) or the installer from the
+Download `openscad-gui.exe` from the
 [Releases](https://github.com/droogia/openscad-gui/releases) page: every new version
-(`v001.2`, …) is built and published there automatically. Builds started by hand
-are in the Actions tab (*Build* run → artifact `openscad-gui-windows`). It needs Microsoft Edge WebView2, which Windows 10 and
-11 already have.
+(`v001.3`, …) is built and published there automatically. It is a single portable
+program, no installation: put it in the OpenSCAD folder, next to `openscad.exe`. It
+then finds OpenSCAD by itself and keeps its preferences next to it, in
+`openscad-gui-preferences.json` (if that folder cannot be written, they go to the
+user's `%APPDATA%\com.droogia.openscad-gui` folder instead; Preferences shows where).
+Builds started by hand are in the Actions tab (*Build* run → artifact
+`openscad-gui-windows`).
+
+It needs the Microsoft Edge WebView2 Runtime, which Windows 10 and 11 already have. If
+it is missing, the program says so at start-up and explains how to install it by hand
+(the *Evergreen Bootstrapper* from
+https://developer.microsoft.com/microsoft-edge/webview2/). WebView2 keeps its browser
+cache in `%LOCALAPPDATA%\com.droogia.openscad-gui`: only a cache, no settings.
 
 ### Building it yourself
 
@@ -202,8 +212,7 @@ cd src-tauri
 cargo tauri build
 ```
 
-The result is `src-tauri/target/release/openscad-gui.exe`, and an installer in
-`src-tauri/target/release/bundle/nsis/`. No Node.js or npm is needed to build.
+The result is `src-tauri/target/release/openscad-gui.exe`. No Node.js or npm is needed to build.
 
 ## Tests
 

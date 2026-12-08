@@ -64,7 +64,6 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item src-tauri/target/release/openscad-gui.exe dist/
-          Copy-Item src-tauri/target/release/bundle/nsis/*.exe dist/
           Get-ChildItem dist
       - uses: actions/upload-artifact@v4
         with:

@@ -41,10 +41,71 @@ fn temp_dir() -> Result<String, String> {
     Ok(dir.to_string_lossy().into_owned())
 }
 
+const PREFS_FILE: &str = "openscad-gui-preferences.json";
+
+/// Portable use: the preferences live next to the program (e.g. next to openscad.exe)
+/// when that folder can be written; otherwise in the user's configuration folder.
+/// Preferences found in the user's folder are copied next to the program the first time.
 fn prefs_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join("preferences.json"))
+    let user_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let user_file = user_dir.join("preferences.json");
+    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)) {
+        let local = exe_dir.join(PREFS_FILE);
+        if local.is_file() {
+            return Ok(local);
+        }
+        let probe = exe_dir.join(".openscad-gui-write-test");
+        if std::fs::write(&probe, b"").is_ok() {
+            let _ = std::fs::remove_file(&probe);
+            let old = std::fs::read(&user_file).unwrap_or_else(|_| b"{}".to_vec());
+            if std::fs::write(&local, old).is_ok() {
+                return Ok(local);
+            }
+        }
+    }
+    std::fs::create_dir_all(&user_dir).map_err(|e| e.to_string())?;
+    Ok(user_file)
+}
+
+/// Where the preferences are kept (shown in the Preferences dialog).
+#[tauri::command]
+fn prefs_location(app: tauri::AppHandle) -> Result<String, String> {
+    Ok(prefs_path(&app)?.to_string_lossy().into_owned())
+}
+
+/// Windows: the page needs the Microsoft Edge WebView2 Runtime. Without it the window
+/// cannot open, so say so in a plain message box, with the way to install it by hand.
+#[cfg(windows)]
+fn webview2_present() -> bool {
+    if tauri::webview_version().is_ok() {
+        return true;
+    }
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO, SW_SHOWNORMAL};
+    const URL: &str = "https://developer.microsoft.com/microsoft-edge/webview2/";
+    let w = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let text = w(&format!(
+        "OpenSCAD GUI needs the Microsoft Edge WebView2 Runtime, which is not installed on this PC \
+         (Windows 10 and 11 normally include it).\n\n\
+         To install it by hand:\n\
+         1. Open {URL}\n\
+         2. Under \"Evergreen\", download the \"Evergreen Bootstrapper\" \
+         (or the \"Evergreen Standalone Installer\" x64 for a PC without internet).\n\
+         3. Run it, then start OpenSCAD GUI again.\n\n\
+         Open the download page now?"
+    ));
+    let title = w("OpenSCAD GUI: WebView2 is missing");
+    let answer = unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_YESNO | MB_ICONWARNING) };
+    if answer == IDYES {
+        let (op, url) = (w("open"), w(URL));
+        unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), url.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+    }
+    false
+}
+
+#[cfg(not(windows))]
+fn webview2_present() -> bool {
+    true
 }
 
 #[tauri::command]
@@ -69,6 +130,9 @@ fn selftest_report(app: tauri::AppHandle, text: String) {
 }
 
 fn main() {
+    if !webview2_present() {
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(openscad::Jobs::default())
@@ -90,6 +154,7 @@ fn main() {
             read_base64,
             temp_dir,
             load_prefs,
+            prefs_location,
             save_prefs,
             selftest_report,
             openscad::find_openscad,

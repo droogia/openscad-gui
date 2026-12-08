@@ -100,3 +100,5 @@ export function onCloseRequested(handler) {
     if (await handler()) await win.destroy();
   });
 }
+
+export const prefsLocation = () => invoke('prefs_location');

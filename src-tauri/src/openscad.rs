@@ -58,6 +58,10 @@ fn cli_exe(exe: &str) -> PathBuf {
 
 fn candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
+    // portable use: OpenSCAD in the same folder as this program comes first
+    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)) {
+        out.push(dir.join(if cfg!(windows) { "openscad.exe" } else { "openscad" }));
+    }
     if cfg!(windows) {
         for var in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] {
             if let Ok(pf) = std::env::var(var) {

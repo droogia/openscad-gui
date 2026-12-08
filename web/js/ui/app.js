@@ -19,7 +19,7 @@ import { renderSource } from './source-panel.js';
 import { renderDeps } from './depview.js';
 import { MenuBar } from './menu.js';
 
-export const APP_VERSION = 'v001.2';
+export const APP_VERSION = 'v001.3';
 
 const DEFAULT_PREFS = {
   openscadPath: '',
@@ -1533,6 +1533,8 @@ function setPref(key, value) {
 
 async function preferences() {
   const p = app.prefs;
+  let where = '';
+  if (B.isDesktop) { try { where = await B.prefsLocation(); } catch { /* not important */ } }
   const r = await formDialog('Preferences', (form) => {
     const path = h('input', { type: 'text', value: p.openscadPath, placeholder: 'automatic' });
     const pathRow = h('div', { class: 'wide' }, path,
@@ -1543,7 +1545,8 @@ async function preferences() {
     const autoCheck = cb(p.autoCheck), autoWrite = cb(p.autoWrite), bin = cb(p.binaryStl), param = cb(p.parametricSnap);
     form.append(
       h('label', { text: 'OpenSCAD executable' }), pathRow,
-      h('div', { class: 'hint', text: 'Empty: look in the usual places. On Windows choose openscad.exe; openscad.com next to it is used for command-line runs.' }),
+      h('div', { class: 'hint', text: 'Empty: look next to this program first, then in the usual places. On Windows choose openscad.exe; openscad.com next to it is used for command-line runs.' }),
+      h('div', { class: 'hint', text: where ? `These preferences are saved in ${where}` : '' }),
       h('label', { text: 'Translation step' }), tStep,
       h('label', { text: 'Rotation step (°)' }), rStep,
       h('div', { class: 'hint', text: 'Steps of the arrow buttons, and the snap of the gizmos when Snap is on (Tools menu or the viewport bar). With Snap, a plain number lands on a multiple of the step.' }),
