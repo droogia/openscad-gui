@@ -12,7 +12,7 @@ The browser version can build, save and open projects. Launching OpenSCAD, rende
 checking and exporting need the desktop application (below), because a web page cannot
 start programs.
 
-Status: **v001.10** — all planned milestones, plus menus, section view, libraries (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
+Status: **v001.11** — all planned milestones, plus menus, section view, libraries (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
 
 ## What the generated code looks like
 
@@ -84,6 +84,12 @@ values), so after this it turns in place.
 spheres or library shapes (usually the holes) by the project parameter `fit`, created
 the first time with 0.2 mm: radius `r + fit`, sizes `size + 2 * fit`. Tune `fit` once
 for your printer and every hole follows.
+
+**Copy and paste** (Ctrl+C, Ctrl+X, Ctrl+V; Edit menu): objects travel with the
+parameters they use and the project shapes of their linked copies, also between
+projects. A parameter that exists with the same expression is shared; one with the same
+name and a different expression comes in renamed (`h_2`). Pasted objects go right after
+the selected one (in its group), or at the end.
 
 **Keyboard.** The arrow keys move the selection by the translation step along X (←
 →) and Y (↑ ↓), Page Up / Page Down along Z; Shift: ×10.
@@ -257,11 +263,18 @@ Any OpenSCAD from 2021.01 on works; the 2026 development snapshots are recommend
 (much faster rendering). On Windows point Preferences to `openscad.exe`; the
 `openscad.com` next to it is used for command-line runs.
 
+## Live page and desktop application
+
+The Live page shows a banner (until dismissed for that version; Help → Desktop
+version… shows it again) with the download of the desktop application for the same
+version and of OpenSCAD; trying any command that needs them explains how to install
+them.
+
 ## Desktop application
 
 Download `openscad-gui.exe` from the
 [Releases](https://github.com/droogia/openscad-gui/releases) page: every new version
-(`v001.10`, …) is built and published there automatically. It is a single portable
+(`v001.11`, …) is built and published there automatically. It is a single portable
 program, no installation: put it in the OpenSCAD folder, next to `openscad.exe`. It
 then finds OpenSCAD by itself and keeps its preferences next to it, in
 `openscad-gui-preferences.json` (if that folder cannot be written, they go to the

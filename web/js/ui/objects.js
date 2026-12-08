@@ -547,3 +547,54 @@ export function keyNudge(axis, sign, big) {
   v[axis] = sign * app.prefs.translateStep * (big ? 10 : 1);
   moveAll(v);
 }
+
+// ---------------------------------------------------------------- copy and paste
+
+const CLIP_KEY = 'openscad-gui-clipboard';
+let clipMemory = null;
+
+/** Ctrl+C: the selection, its parameters and shapes, to the clipboard (and kept here too). */
+export async function copySelection(cut = false) {
+  const ids = M.topmost(app.project, app.selection);
+  if (!ids.length) { app.message('warning', 'Copy: select the objects first.'); return; }
+  const clip = M.copyClip(app.project, ids);
+  const text = JSON.stringify(clip);
+  clipMemory = text;
+  try { localStorage.setItem(CLIP_KEY, text); } catch { /* too big or private mode: memory only */ }
+  try { await navigator.clipboard.writeText(text); } catch { /* the program's own clipboard still works */ }
+  const what = `${clip.nodes.length} object${clip.nodes.length > 1 ? 's' : ''}${clip.params.length ? ` and ${clip.params.length} parameter${clip.params.length > 1 ? 's' : ''}` : ''}`;
+  if (cut) {
+    deleteSelection();
+    app.message('ok', `Cut: ${what}. Paste them with Ctrl+V, here or in another project.`);
+  } else {
+    app.message('ok', `Copied: ${what}. Paste them with Ctrl+V, here or in another project.`);
+  }
+}
+
+async function readClip() {
+  const parse = (t) => { try { const c = JSON.parse(t); return c && c.kind === M.CLIP_KIND ? c : null; } catch { return null; } };
+  try {
+    const sys = parse(await navigator.clipboard.readText());
+    if (sys) return sys;
+  } catch { /* no permission: the program's own clipboard */ }
+  let stored = null;
+  try { stored = localStorage.getItem(CLIP_KEY); } catch { /* none */ }
+  return parse(clipMemory) || parse(stored);
+}
+
+/** Ctrl+V: after the selected object (in its group), or at the end. */
+export async function pasteClipboard() {
+  const clip = await readClip();
+  if (!clip) { app.message('warning', 'Paste: nothing copied yet (select objects and press Ctrl+C).'); return; }
+  let res;
+  const ok = app.commit('Paste', (p) => {
+    const f = app.primary != null ? M.find(p, app.primary) : null;
+    const list = f ? f.list : p.root;
+    res = M.pasteClip(p, clip, list, f ? f.index + 1 : list.length);
+  });
+  if (!ok || !res) return;
+  app.select(res.ids);
+  const ren = res.renamed.length ? ` Renamed to avoid clashes: ${res.renamed.map(([a, b]) => `${a} → ${b}`).join(', ')}.` : '';
+  const stl = clip.nodes.some((n) => [...M.walk([n])].some(({ node }) => node.type === 'import')) ? ' Imported STL files are referenced by their path: check that it is reachable from this project.' : '';
+  app.message('ok', `Pasted ${res.ids.length} object${res.ids.length > 1 ? 's' : ''}.${ren}${stl}`);
+}

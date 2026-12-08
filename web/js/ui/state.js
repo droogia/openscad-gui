@@ -2,7 +2,7 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v001.10';
+export const APP_VERSION = 'v001.11';
 export const DEFAULT_PREFS = {
   openscadPath: '',
   translateStep: 1,

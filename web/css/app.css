@@ -398,3 +398,14 @@ textarea.libcode { white-space: pre; overflow: auto; }
 .font-row .font-sample { font-size: 1.35em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 .font-preview { grid-column: 1 / -1; font-size: 2.4em; padding: 8px 4px; color: var(--text); white-space: nowrap; overflow: hidden; }
 .modal .form > input[placeholder="Search…"] { grid-column: 1 / -1; }
+#desktop-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 6px 12px; background: #3a2a05; border-bottom: 2px solid #ffb347; color: #ffe2b0; }
+#desktop-banner .db-icon { font-size: 1.3em; color: #ffb347; }
+#desktop-banner .db-text { flex: 1 1 30em; }
+#desktop-banner .db-btn { padding: 3px 10px; border: 1px solid #ffb347; border-radius: 4px; color: #ffe2b0; text-decoration: none; background: none; white-space: nowrap; cursor: pointer; font: inherit; }
+#desktop-banner .db-btn.primary { background: #ffb347; color: #1a1a1a; font-weight: bold; }
+#desktop-banner .db-close { background: none; border: none; color: #ffe2b0; font-size: 1.1em; cursor: pointer; }
+.db-steps { grid-column: 1 / -1; margin: 4px 0; padding-left: 1.4em; line-height: 1.55; }
+.db-steps li { margin-bottom: 6px; }
+.db-steps a, .modal a { color: var(--cyan); }
+.db-what { grid-column: 1 / -1; color: #ffb347; }
+#st-openscad.link { cursor: pointer; text-decoration: underline dotted; color: #ffb347; }

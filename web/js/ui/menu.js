@@ -59,6 +59,9 @@ export class MenuBar {
           subPanel.classList.add('mb-sub');
           row.append(subPanel);
         });
+      } else if (deskOnly && this.ctx.desktopOnly) {
+        // greyed out in the browser, but a click says how to get it
+        row.addEventListener('click', (e) => { e.stopPropagation(); this.close(); this.ctx.desktopOnly(it.label); });
       } else if (enabled) {
         row.addEventListener('click', (e) => {
           e.stopPropagation();

@@ -1044,3 +1044,96 @@ export function moduleNeeds(p, node) {
   const order = dependencyOrder(p.params).map((q) => q.name).filter((n) => need.has(n));
   return { params: order, blockers };
 }
+
+// ---------------------------------------------------------------- copy and paste
+
+export const CLIP_KIND = 'openscad-gui-clip';
+
+/**
+ * Copy: the selected objects (with everything inside), the parameters they use (and the
+ * ones those use) and the project shapes their linked copies use. Plain JSON.
+ */
+export function copyClip(p, ids) {
+  const roots = topmost(p, ids).map((id) => find(p, id).node);
+  const modIds = new Set();
+  const visitMods = (list) => {
+    for (const { node } of walk(list)) {
+      if (node.type === 'instance' && !modIds.has(node.module)) {
+        modIds.add(node.module);
+        const def = (p.modules || []).find((m) => m.id === node.module);
+        if (def) visitMods(def.children);
+      }
+    }
+  };
+  visitMods(roots);
+  const modules = (p.modules || []).filter((m) => modIds.has(m.id));
+  const need = new Set();
+  for (const n of [...roots, ...modules]) for (const q of moduleNeeds(p, n).params) need.add(q);
+  const params = dependencyOrder(p.params).filter((q) => need.has(q.name));
+  return JSON.parse(JSON.stringify({ kind: CLIP_KIND, version: 1, nodes: roots, params, modules }));
+}
+
+/**
+ * Paste a clip into `list` at `index` (a list of the project: p.root or a container's
+ * children). Parameters with the same name and expression are shared; different ones
+ * come in renamed (name_2); shapes alike. Returns { ids, renamed: [[from, to]] }.
+ */
+export function pasteClip(p, clip, list, index = list.length) {
+  const c = JSON.parse(JSON.stringify(clip));
+  const renamed = [];
+  // parameters
+  const taken = (name) => p.params.some((q) => q.name === name) || validateName(name, p.params) !== null || loopVars(p).includes(name);
+  const renames = new Map();
+  const applyRename = (from, to) => {
+    for (const q of c.params) q.expr = rename(q.expr, from, to);
+    for (const tree of [c.nodes, ...c.modules.map((m) => m.children)]) {
+      for (const { node } of walk(tree)) {
+        for (const sl of slots(node)) sl.set(rename(sl.get(), from, to));
+        if (node.type === 'libcall') for (const k of Object.keys(node.args)) node.args[k] = renameRaw(node.args[k], from, to);
+      }
+    }
+  };
+  for (const q of c.params) {
+    const same = p.params.find((x) => x.name === q.name);
+    if (same && print(same.expr) === print(q.expr)) continue; // the same parameter: shared
+    if (same || taken(q.name)) {
+      let k = 2;
+      while (taken(`${q.name}_${k}`) || c.params.some((x) => x.name === `${q.name}_${k}`)) k++;
+      const to = `${q.name}_${k}`;
+      renames.set(q.name, to);
+      renamed.push([q.name, to]);
+    }
+  }
+  for (const [from, to] of renames) applyRename(from, to);
+  for (const q of c.params) {
+    const name = renames.get(q.name) || q.name;
+    if (p.params.some((x) => x.name === name)) continue;
+    p.params.push({ ...q, name, kind: q.kind || 'user' });
+  }
+  // project shapes (modules) of linked copies
+  const modMap = new Map();
+  const strip = (m) => JSON.stringify(m.children, (k, v) => (k === 'id' ? undefined : v));
+  p.modules = p.modules || [];
+  for (const m of c.modules) {
+    const same = p.modules.find((x) => x.name === m.name);
+    if (same && strip(same) === strip(m)) { modMap.set(m.id, same.id); continue; }
+    const def = { ...m, id: p.nextId++, name: same ? moduleName(p, m.name) : m.name };
+    for (const { node } of walk(def.children)) node.id = p.nextId++;
+    if (same) renamed.push([m.name, def.name]);
+    modMap.set(m.id, def.id);
+    p.modules.push(def);
+  }
+  const relink = (tree) => { for (const { node } of walk(tree)) if (node.type === 'instance' && modMap.has(node.module)) node.module = modMap.get(node.module); };
+  for (const def of p.modules) relink(def.children);
+  // the objects, with new ids (and new names when the project already has them)
+  relink(c.nodes);
+  const names = new Set([...walk(trees(p))].map(({ node }) => node.name));
+  const ids = [];
+  for (const n of c.nodes) {
+    for (const { node } of walk([n])) node.id = p.nextId++;
+    if (names.has(n.name)) n.name = copyName(p, n.name);
+    ids.push(n.id);
+  }
+  list.splice(index, 0, ...c.nodes);
+  return { ids, renamed };
+}

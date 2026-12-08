@@ -199,7 +199,7 @@ export function cmdState() {
     moveUp: !locked && !!f, moveDown: !locked && !!f, moveOut: !locked && !!(f && f.parent),
     moveIn: !locked && !!(f && f.index > 0 && f.list[f.index - 1].children),
     launch: scad, render: scad, check: scad, export: scad,
-    faceSnap: !locked && sel === 1, axisSnap: !locked && sel === 1, dropToBed: !locked && sel > 0, saveLibShape: !locked && sel === 1, originCentre: !locked && sel === 1, originPoint: !locked && sel === 1, makeFit: !locked && sel > 0, openRecent: true, toggleReopen: true, measure: true,
+    faceSnap: !locked && sel === 1, axisSnap: !locked && sel === 1, dropToBed: !locked && sel > 0, saveLibShape: !locked && sel === 1, originCentre: !locked && sel === 1, originPoint: !locked && sel === 1, makeFit: !locked && sel > 0, openRecent: true, toggleReopen: true, desktopInfo: true, copy: sel > 0 && !locked, cut: sel > 0 && !locked, paste: !locked, measure: true,
   };
 }
 
@@ -238,7 +238,8 @@ export function updateButtons() {
 export function renderOpenscadButton() {
   const b = $('mb-openscad');
   if (!b) return;
-  const ok = B.isDesktop && app.enabled('launch');
+  if (!B.isDesktop) { b.disabled = false; b.title = 'Needs the desktop application: click for how to get it'; return; }
+  const ok = app.enabled('launch');
   b.disabled = !ok;
   b.title = !B.isDesktop ? 'Available in the desktop application' : !app.openscad?.exe ? 'OpenSCAD was not found (Edit → Preferences)' : 'Open the project in OpenSCAD (F6); it follows every change when Design → Automatic Reload and Preview is on';
 }

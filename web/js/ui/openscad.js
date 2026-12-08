@@ -23,7 +23,7 @@ export async function tempPath(name) {
 }
 
 export function needOpenscad() {
-  if (!B.isDesktop) { app.message('warning', 'Browser mode: OpenSCAD commands need the desktop application.'); return false; }
+  if (!B.isDesktop) { app.message('warning', 'Browser mode: OpenSCAD commands need the desktop application.'); app.desktopDialog?.(); return false; }
   if (!app.openscad.exe) { app.message('error', 'OpenSCAD was not found. Set its location in Preferences.'); return false; }
   return true;
 }
@@ -116,7 +116,7 @@ export function renderStatus(text, cls = '') {
 }
 
 export async function render() {
-  if (!B.isDesktop) { renderStatus('Rendering needs the desktop application (OpenSCAD cannot be started from a web page).', 'bad'); showTab('render'); return; }
+  if (!B.isDesktop) { renderStatus('Rendering needs the desktop application (OpenSCAD cannot be started from a web page).', 'bad'); app.desktopDialog?.('Render with OpenSCAD'); return; }
   if (!needOpenscad()) { renderStatus('OpenSCAD was not found: Edit → Preferences → OpenSCAD executable.', 'bad'); return; }
   const source = app.manual ? app.manual.text : app.gen.text;
   renderStatus('OpenSCAD is rendering… (Esc in Messages or the status bar cancels)', 'busy');
@@ -210,7 +210,8 @@ export async function detectOpenscad() {
     }
   }
   const el = $('st-openscad');
-  el.textContent = !B.isDesktop ? 'Browser mode: OpenSCAD commands need the desktop app'
+  if (!B.isDesktop) { el.classList.add('link'); el.title = 'How to get the desktop application'; el.onclick = () => app.desktopDialog?.(); }
+  el.textContent = !B.isDesktop ? 'Browser mode: OpenSCAD commands need the desktop app — how to get it'
     : app.openscad.exe ? `OpenSCAD ${app.openscad.version} — ${app.openscad.exe}` : 'OpenSCAD not found — set it in Preferences';
   updateButtons();
 }

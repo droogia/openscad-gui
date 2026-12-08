@@ -1026,3 +1026,38 @@ test('a group inside a difference stays one object (union) in the code too', () 
   M.wrap(p3, [gg.id], 'difference');
   assert.match(M.evaluateScene(p3).errors[0].msg, /only one object/);
 });
+
+test('copy and paste between projects: parameters shared or renamed, shapes carried', () => {
+  const a = M.newProject();
+  M.addParam(a, 'w', num(20));
+  M.addParam(a, 'h', parse('w / 2'));
+  const box = M.insert(a, M.makeNode(a, 'cube'));
+  box.size = [parse('w'), parse('w'), parse('h')];
+  const clip = M.copyClip(a, [box.id]);
+  assert.deepEqual(clip.params.map((q) => q.name), ['w', 'h']);
+  // into a project with the same w and a different h
+  const b = M.newProject();
+  M.addParam(b, 'w', num(20));
+  M.addParam(b, 'h', num(99));
+  const r = M.pasteClip(b, clip, b.root);
+  assert.deepEqual(r.renamed, [['h', 'h_2']]);
+  const pasted = M.find(b, r.ids[0]).node;
+  assert.equal(pasted.size.map(print).join(','), 'w,w,h_2');
+  assert.deepEqual(b.params.map((q) => `${q.name}=${print(q.expr)}`), ['w=20', 'h=99', 'h_2=w / 2']);
+  // into the same project: a new object, parameters shared
+  const r2 = M.pasteClip(a, clip, a.root);
+  assert.equal(a.params.length, 2);
+  assert.notEqual(r2.ids[0], box.id);
+  assert.equal(M.find(a, r2.ids[0]).node.name, 'Cube 1 (2)');
+  // linked copies bring their shape along
+  const lc = M.linkedCopy(a, [box.id]);
+  const inst = [...M.walk(a.root)].map(({ node }) => node).filter((n) => n.type === 'instance');
+  const clip2 = M.copyClip(a, [inst[0].id]);
+  assert.equal(clip2.modules.length, 1);
+  const c = M.newProject();
+  const r3 = M.pasteClip(c, clip2, c.root);
+  assert.equal(c.modules.length, 1);
+  assert.equal(M.find(c, r3.ids[0]).node.module, c.modules[0].id);
+  assert.ok(generate(c).text.includes(`module ${c.modules[0].name}()`), generate(c).text);
+  void lc;
+});

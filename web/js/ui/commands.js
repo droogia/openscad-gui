@@ -8,7 +8,7 @@ import { currentText, redo, toggleManual, undo } from './app.js';
 import { newProject, open, openRecent, save } from './files.js';
 import { preferences, renderMessages, setPref } from './layout.js';
 import { addLibShape, saveAsLibraryShape } from './libraries.js';
-import { addPrimitive, deleteSelection, dropToBed, duplicateSelection, originToCentre, originAtPoint, makeFitting, keyNudge, moveSelection, regularPrismDialog, unwrapSelection, wrapSelection } from './objects.js';
+import { addPrimitive, copySelection, pasteClipboard, deleteSelection, dropToBed, duplicateSelection, originToCentre, originAtPoint, makeFitting, keyNudge, moveSelection, regularPrismDialog, unwrapSelection, wrapSelection } from './objects.js';
 import { check, exportModel, launch, render, renderedText } from './openscad.js';
 import { patternDialog } from './patterns.js';
 import { $, APP_VERSION, app } from './state.js';
@@ -33,6 +33,10 @@ export function menus() {
     { title: 'Edit', items: [
       { cmd: 'undo', icon: '↶', label: 'Undo', key: 'Ctrl+Z' },
       { cmd: 'redo', icon: '↷', label: 'Redo', key: 'Ctrl+Y' },
+      '-',
+      { cmd: 'cut', icon: '✂', label: 'Cut', key: 'Ctrl+X' },
+      { cmd: 'copy', icon: '⎘', label: 'Copy', key: 'Ctrl+C', detail: 'with its parameters' },
+      { cmd: 'paste', icon: '📋', label: 'Paste', key: 'Ctrl+V', detail: 'here or in another project' },
       '-',
       { cmd: 'duplicate', icon: '⧉', label: 'Duplicate…', key: 'Ctrl+D' },
       { cmd: 'linkedCopy', icon: '⧈', label: 'Linked copy…', key: 'Ctrl+Shift+D', hint: 'Copies that share one shape: change it once, all follow' },
@@ -122,6 +126,7 @@ export function menus() {
     ] },
     { title: 'Help', items: [
       { cmd: 'shortcuts', icon: '⌨', label: 'Keyboard shortcuts' },
+      { cmd: 'desktopInfo', icon: '⬇', label: B.isDesktop ? 'Downloads (new versions, OpenSCAD)…' : 'Desktop version…', detail: B.isDesktop ? '' : 'what needs it, how to install' },
       { cmd: 'about', icon: 'ⓘ', label: 'About' },
     ] },
   ];
@@ -137,7 +142,9 @@ export function shortcutsDialog() {
   const rows = [
     ['Ctrl+N / Ctrl+O / Ctrl+S', 'New, open, save (Ctrl+Shift+S: save as)'],
     ['Ctrl+Z / Ctrl+Y', 'Undo, redo'],
+    ['Ctrl+C / Ctrl+X / Ctrl+V', 'Copy, cut, paste objects (with their parameters; also between projects)'],
     ['Ctrl+D / Ctrl+Shift+D', 'Duplicate, linked copy'],
+    ['Arrows, Page Up / Down', 'Move the selection (Shift: ×10)'],
     ['Ctrl+G', 'Group'],
     ['Del', 'Delete'],
     ['Esc', 'Deselect; stop face / axis snap or measuring; close a menu'],
@@ -205,6 +212,10 @@ export const COMMANDS = {
   toggleBed: () => setPref('bed', { ...app.prefs.bed, show: !app.prefs.bed.show }),
   toggleCsg: () => { setPref('csgPreview', !app.prefs.csgPreview); app.refresh(); },
   dropToBed: () => dropToBed(),
+  copy: () => copySelection(false),
+  cut: () => copySelection(true),
+  paste: () => pasteClipboard(),
+  desktopInfo: () => { if (!B.isDesktop) app.showBanner(true); app.desktopDialog(); },
   originCentre: () => originToCentre(),
   originPoint: () => originAtPoint(),
   makeFit: () => makeFitting(),
@@ -239,7 +250,7 @@ app.run = function run(cmd, item) {
 };
 
 export function bindUi() {
-  $('mb-openscad').addEventListener('click', () => app.run('launch'));
+  $('mb-openscad').addEventListener('click', () => (B.isDesktop ? app.run('launch') : app.desktopDialog('Open in OpenSCAD')));
   $('render-btn').addEventListener('click', () => render());
   const VIEW_CMD = {
     fit: 'fit', proj: 'toggleProj', grid: 'toggleGrid', 'gizmo-move': 'gizmoMove', 'gizmo-rotate': 'gizmoRotate',
@@ -269,6 +280,9 @@ export function bindUi() {
     if (ctrl && k === 'y') return run('redo');
     if (ctrl && k === 'd') return run(e.shiftKey ? 'linkedCopy' : 'duplicate');
     if (ctrl && k === 'g') return run('wrapGroup');
+    if (ctrl && !e.shiftKey && k === 'c') { if (window.getSelection()?.toString()) return; return run('copy'); } // copying text stays text
+    if (ctrl && !e.shiftKey && k === 'x') return run('cut');
+    if (ctrl && !e.shiftKey && k === 'v') return run('paste');
     if (e.key === 'Delete') return run('delete');
     if (e.key === 'Escape') { if (app.viewport.measureState) stopMeasure(); else if (app.viewport.snapState) stopFaceSnap(); else app.select([]); return; }
     if (!ctrl && 'xyz'.includes(k) && k.length === 1 && app.viewport.snapState?.mode === 'axis') {
