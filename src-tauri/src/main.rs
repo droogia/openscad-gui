@@ -145,21 +145,45 @@ fn open_url(url: String) -> Result<(), String> {
     }
 }
 
-/// The OpenSCAD GUI cheatsheet in a window of its own (shown again if it is open).
-#[tauri::command]
-fn open_cheatsheet(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(w) = app.get_webview_window("cheatsheet") {
+/// A window of its own, shown again (and brought to the front) when it is already open.
+/// Window-creating commands must be `async`: on Windows a synchronous one deadlocks
+/// WebView2 (a blank window and a frozen program).
+fn show_window(app: &tauri::AppHandle, label: &str, url: tauri::WebviewUrl, title: &str) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window(label) {
         let _ = w.unminimize();
         let _ = w.show();
         return w.set_focus().map_err(|e| e.to_string());
     }
-    tauri::WebviewWindowBuilder::new(&app, "cheatsheet", tauri::WebviewUrl::App("cheatsheet.html".into()))
-        .title("OpenSCAD GUI — cheatsheet")
+    tauri::WebviewWindowBuilder::new(app, label, url)
+        .title(title)
         .inner_size(1500.0, 1000.0)
         .min_inner_size(700.0, 500.0)
         .build()
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// The OpenSCAD GUI cheatsheet (web/cheatsheet.html) in a window of its own.
+#[tauri::command]
+async fn open_cheatsheet(app: tauri::AppHandle) -> Result<(), String> {
+    show_window(&app, "cheatsheet", tauri::WebviewUrl::App("cheatsheet.html".into()), "OpenSCAD GUI — cheatsheet")
+}
+
+/// The OpenSCAD cheatsheet (a web page, address from the preferences) in a window of its
+/// own, reused like a named browser tab. The page gets no access to the program.
+#[tauri::command]
+async fn open_scad_cheatsheet(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("only http and https addresses are opened".into());
+    }
+    let parsed: tauri::Url = url.parse().map_err(|_| format!("not a valid address: {url}"))?;
+    if let Some(w) = app.get_webview_window("scadsheet") {
+        // the address may have changed in the preferences
+        if w.url().map(|u| u != parsed).unwrap_or(true) {
+            let _ = w.navigate(parsed.clone());
+        }
+    }
+    show_window(&app, "scadsheet", tauri::WebviewUrl::External(parsed), "OpenSCAD cheatsheet")
 }
 
 /// Development aid: with OPENSCAD_GUI_SELFTEST=script.js the script runs in the page
@@ -208,6 +232,7 @@ fn main() {
             selftest_report,
             open_url,
             open_cheatsheet,
+            open_scad_cheatsheet,
             openscad::find_openscad,
             openscad::openscad_version,
             openscad::run_openscad,

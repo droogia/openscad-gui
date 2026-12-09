@@ -368,14 +368,19 @@ g) **Tree filter** and **F2 rename** (`tree.js`): the filter keeps the matching 
 ## 19. Cheatsheets; stable release — v002.0
 
 a) **📖 OpenSCAD**: opens `prefs.cheatsheetUrl` (default: the OpenSCAD cheatsheet of the
-   2026.03.01 snapshot) with the `open_url` command, which hands http/https addresses to
-   the system (ShellExecute on Windows, xdg-open / open elsewhere) and refuses anything
-   else. Every `http` link clicked in the desktop app goes the same way (the app's window
-   is not a browser). In the browser: a new tab.
+   2026.03.01 snapshot). Desktop: `open_scad_cheatsheet` shows it in a window of its own
+   (label `scadsheet`, an external page with no access to the program: that label is not
+   in the capabilities), reused on the next click and sent to the new address if the
+   preference changed; the system's browser cannot be asked to reuse a tab. Browser: a
+   named tab (`openscad-language-cheatsheet`). Other `http` links clicked in the desktop
+   app go to the system's browser through `open_url` (ShellExecute on Windows, xdg-open
+   / open elsewhere; anything but http/https is refused).
 b) **📖 GUI**: `web/cheatsheet.html`, a static page. The desktop app opens it in a second
    window (`open_cheatsheet`: a WebviewWindow labelled `cheatsheet`, focused again when
    it is already open); closing the main window ends the program, cheatsheet included.
-   In the browser it opens in a tab, and it has its own address on GitHub Pages.
+   In the browser it opens in a named tab, and it has its own address on GitHub Pages.
+   Both window commands are `async`: on Windows, creating a window from a synchronous
+   command deadlocks WebView2 (v002.0 opened a blank window and froze).
 c) The shortcut tables come from `ui/shortcuts.js`, the same list as Help → Keyboard
    shortcuts. The rest is written in the page. A print stylesheet makes it white, A4
    landscape, three columns (two pages).

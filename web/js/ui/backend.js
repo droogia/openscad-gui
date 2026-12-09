@@ -113,6 +113,16 @@ export async function openUrl(url) {
   window.open(url, '_blank', 'noopener');
 }
 
+/**
+ * The OpenSCAD cheatsheet (a web page): a window of its own in the desktop app, a named
+ * tab in the browser; either way the same one is reused.
+ */
+export async function openScadCheatsheet(url) {
+  if (isDesktop) return invoke('open_scad_cheatsheet', { url });
+  const w = window.open(url, 'openscad-language-cheatsheet');
+  if (w) w.focus();
+}
+
 /** The OpenSCAD GUI cheatsheet: a window of its own (desktop) or a new tab (browser). */
 export async function openCheatsheet() {
   if (isDesktop) return invoke('open_cheatsheet');

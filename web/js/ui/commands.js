@@ -141,7 +141,7 @@ export function menus() {
     ] },
     { title: 'Help', items: [
       { cmd: 'guiCheatsheet', icon: '📖', label: 'OpenSCAD GUI cheatsheet', detail: 'in a window of its own' },
-      { cmd: 'scadCheatsheet', icon: '📖', label: 'OpenSCAD cheatsheet', detail: 'the language, in the browser' },
+      { cmd: 'scadCheatsheet', icon: '📖', label: 'OpenSCAD cheatsheet', detail: 'the language, in a window of its own' },
       { cmd: 'shortcuts', icon: '⌨', label: 'Keyboard shortcuts' },
       { cmd: 'desktopInfo', icon: '⬇', label: B.isDesktop ? 'Downloads (new versions, OpenSCAD)…' : 'Desktop version…', detail: B.isDesktop ? '' : 'what needs it, how to install' },
       { cmd: 'about', icon: 'ⓘ', label: 'About' },
@@ -244,7 +244,7 @@ export const COMMANDS = {
   saveLibShape: () => saveAsLibraryShape(),
   layFlat: () => layFlat(),
   guiCheatsheet: () => B.openCheatsheet().catch((e) => app.message('error', `Cheatsheet: ${e.message || e}`)),
-  scadCheatsheet: () => B.openUrl(app.prefs.cheatsheetUrl || DEFAULT_PREFS.cheatsheetUrl).catch((e) => app.message('error', `OpenSCAD cheatsheet: ${e.message || e}`)),
+  scadCheatsheet: () => B.openScadCheatsheet(app.prefs.cheatsheetUrl || DEFAULT_PREFS.cheatsheetUrl).catch((e) => app.message('error', `OpenSCAD cheatsheet: ${e.message || e}`)),
   exportSelection: () => exportSelection(),
   toggleOverhang: () => setPref('overhangShow', !app.prefs.overhangShow),
   isolate: () => isolate(),
