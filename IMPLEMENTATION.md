@@ -385,6 +385,8 @@ c) The shortcut tables come from `ui/shortcuts.js`, the same list as Help → Ke
    shortcuts. The rest is written in the page. A print stylesheet makes it white, A4
    landscape, three columns (two pages).
 d) **v002.0** marks the first stable release, following the versioning of the author's
-   other projects (a new major number for a stable state): the project files, the
-   preferences and the `.scad` layout are now kept compatible from one version to the
-   next, unless a release says otherwise.
+   other projects (a new major number for a stable state). From v002.1 on (the first
+   version used for real work) the project files (`.scadgui.json`), the preferences and
+   the `.scad` layout stay compatible: every later version opens what an earlier one
+   saved, converting it when a format changes. Files from development versions (before
+   v002.0) are not supported.
