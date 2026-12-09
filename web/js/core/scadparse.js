@@ -94,7 +94,7 @@ export function lex(src) {
  *   { k: 'module' | 'function', name }                      (kept as source text)
  *   { k: 'call', name, mods, args: [{ name|null, s, e, src }], children: [stmt] | null, block }
  *        children null: `name(...);`  block: true when written with { }
- *   { k: 'if' }                                              (kept as source text)
+ *   { k: 'if', cond: { s, e, src }, children: [stmt], orElse: [stmt] | null }
  *   { k: 'block', body: [stmt] }                             bare { ... }
  * Every statement also gets `lead` (comments right above it, no blank line between) and
  * `trail` (a comment after it on the same line).
@@ -200,10 +200,14 @@ export function parseScad(src) {
     }
     if (t.t === 'id' && t.v === 'if') {
       next();
+      const open = peek();
       skipBalanced('(', ')');
-      parseStatement();
-      if (peek().t === 'id' && peek().v === 'else') { next(); parseStatement(); }
-      return { k: 'if', s, e: toks[p - 1].e, line };
+      const close = toks[p - 1];
+      const cond = { s: open.e, e: close.s, src: src.slice(open.e, close.s).trim() };
+      const then = parseStatement();
+      let orElse = null;
+      if (peek().t === 'id' && peek().v === 'else') { next(); orElse = parseStatement(); }
+      return { k: 'if', cond, children: then ? [then] : [], orElse: orElse ? [orElse] : null, s, e: toks[p - 1].e, line };
     }
     if (t.t === 'id' && is('(', 1)) {
       next();
@@ -247,7 +251,7 @@ export function parseScad(src) {
  */
 function attachComments(src, list, comments, result) {
   const all = [];
-  const visit = (l) => { for (const st of l) { all.push(st); if (st.body) visit(st.body); if (st.children) visit(st.children); } };
+  const visit = (l) => { for (const st of l) { all.push(st); if (st.body) visit(st.body); if (st.children) visit(st.children); if (st.orElse) visit(st.orElse); } };
   visit(list);
   const used = new Set();
   for (const st of all) {
@@ -255,12 +259,21 @@ function attachComments(src, list, comments, result) {
     const tr = comments.find((c) => c.s >= st.e && (lineEnd < 0 || c.s < lineEnd) && !used.has(c));
     if (tr && /^[ \t;]*$/.test(src.slice(st.e, tr.s))) { st.trail = tr; used.add(tr); }
   }
+  // a comment at the end of the line that opens a block or a chain (hull() { // Flangia,
+  // for (…) // Screw holes) belongs to that statement, not to the first one inside
+  for (const st of all) {
+    if (st.trail || !(st.body || st.children)) continue;
+    const eol = src.indexOf('\n', st.s);
+    const c = comments.find((x) => !used.has(x) && x.s > st.s && (eol < 0 || x.s < eol) && x.e <= st.e);
+    if (c) { st.trail = c; used.add(c); }
+  }
   // comments inside a statement that is kept as text (modules, if, assignments…) stay there
   const inside = (c) => all.some((st) => !st.body && !st.children && c.s >= st.s && c.e <= st.e);
   const lists = [[list, 0, true]];
   for (const st of all) {
     if (st.body) lists.push([st.body, st.s, false]);
     if (st.children) lists.push([st.children, st.s, false]);
+    if (st.orElse) lists.push([st.orElse, st.children && st.children.length ? st.children[st.children.length - 1].e : st.s, false]);
   }
   for (const [l, start, top] of lists) {
     let prev = start;

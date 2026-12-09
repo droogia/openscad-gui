@@ -41,7 +41,8 @@ export function dependencyOrder(params) {
 }
 
 /**
- * Evaluate every parameter. Returns { values: Map name→number, errors: Map name→message }.
+ * Evaluate every parameter. Returns { values: Map name→value (number, string or boolean),
+ * errors: Map name→message }.
  */
 export function evaluateParams(params) {
   const byName = new Map(params.map((p) => [p.name, p]));
@@ -56,7 +57,8 @@ export function evaluateParams(params) {
     visiting.add(name);
     try {
       const v = evaluate(p.expr, get);
-      if (!Number.isFinite(v)) throw new ExprError('result is not a finite number');
+      // a parameter holds a number, a text (choices such as part = "lid") or true / false
+      if (typeof v === 'number' && !Number.isFinite(v)) throw new ExprError('result is not a finite number');
       values.set(name, v);
       return v;
     } catch (e) {

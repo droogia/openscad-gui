@@ -25,8 +25,26 @@ export async function confirmDiscard() {
   return r === 'discard';
 }
 
+// OpenSCAD's parameter-set file (name.json next to name.scad), read with the project:
+// { text } or null, used by the next loadProject.
+let nextSets = null;
+
 export function loadProject(project, file, manual = null) {
   if (!project.modules) project.modules = [];
+  // parameter sets: OpenSCAD's name.json is their home (shared with OpenSCAD)
+  if (nextSets) {
+    project.sets = [];
+    if (nextSets.text != null) {
+      try { project.sets = M.readSetsFile(nextSets.text); } catch (e) { app.message('warning', `${file.name}.json (parameter sets) could not be read: ${e.message}`); }
+    }
+    file = { ...file, setsFile: nextSets.text != null };
+  } else {
+    // the same project again (manual edits applied): its sets stay
+    project.sets = project.sets || [];
+    file = { ...file, setsFile: !!(file.setsFile || app.file?.setsFile) };
+  }
+  if (!project.sets.some((x) => x.name === project.activeSet)) project.activeSet = null;
+  nextSets = null;
   app.project = project;
   app.history.clear();
   app.selection = [];
@@ -34,6 +52,7 @@ export function loadProject(project, file, manual = null) {
   app.manual = manual;
   app.file = { ...file, dirty: false };
   app.messages = [];
+  if (project.sets.length) app.message('info', `Parameter sets (${file.name}.json): ${project.sets.map((x) => `“${x.name}”`).join(', ')} — choose one at the top of the Parameters panel.`);
   $('source').replaceChildren();
   app.includeAbs = new Map();
   if (app.syncLocalLib) app.syncLocalLib();
@@ -45,6 +64,7 @@ export function loadProject(project, file, manual = null) {
 
 export async function newProject() {
   if (!(await confirmDiscard())) return;
+  nextSets = { text: null };
   loadProject(M.newProject(), { name: 'untitled', scadPath: null, jsonPath: null });
   app.message('info', 'New project.');
 }
@@ -67,19 +87,31 @@ export async function openDesktop() {
 
 /** Open a project (or a plain .scad) by its path (desktop). */
 export async function openPath(path) {
+  // OpenSCAD's parameter-set file (name.json) was chosen: open its .scad
+  if (/\.json$/i.test(path) && !/\.scadgui\.json$/i.test(path)) path = path.replace(/\.json$/i, '.scad');
   const dir = dirName(path), base = baseName(path);
   const jsonPath = /\.json$/i.test(path) ? path : `${dir}${base}.scadgui.json`;
   let scadPath = /\.scad$/i.test(path) ? path : `${dir}${base}.scad`;
-  const hasJson = await B.exists(jsonPath);
+  const setsPath = `${dir}${base}.json`;
+  nextSets = { text: (await B.exists(setsPath)) ? await B.readText(setsPath) : null };
+  let hasJson = await B.exists(jsonPath);
+  let d = null;
+  if (hasJson) {
+    try { d = deserialize(await B.readText(jsonPath)); } catch (e) {
+      // a project file of another format: the .scad is read instead
+      if (!(await B.exists(scadPath))) throw e;
+      app.message('warning', `${base}.scadgui.json: ${e.message}. The object tree is read from ${base}.scad instead.`);
+      hasJson = false;
+    }
+  }
   if (!hasJson) {
-    if (/\.json$/i.test(path)) throw new Error(`${path} not found`);
+    if (/\.json$/i.test(path) && !(await B.exists(scadPath))) throw new Error(`${path} not found`);
     const text = await B.readText(scadPath);
     await scanOwnIncludes(text, dir);
     openScadText(text, { name: base, scadPath, jsonPath: `${dir}${base}.scadgui.json` });
     rememberRecent(scadPath);
     return;
   }
-  const d = deserialize(await B.readText(jsonPath));
   if (d.scad) scadPath = `${dir}${d.scad}`;
   const scadText = (await B.exists(scadPath)) ? await B.readText(scadPath) : null;
   await scanOwnIncludes(scadText || '', dir);
@@ -125,8 +157,14 @@ export async function reopenLast() {
 export async function openBrowser() {
   const files = await B.pickFiles($('file-input'));
   if (!files.length) return;
-  const json = files.find((f) => /\.json$/i.test(f.name));
+  const json = files.find((f) => /\.scadgui\.json$/i.test(f.name));
   const scads = files.filter((f) => /\.scad$/i.test(f.name));
+  // OpenSCAD's parameter sets: name.json next to name.scad
+  const base = baseName((json || scads[0] || files[0]).name);
+  const sets = files.find((f) => /\.json$/i.test(f.name) && !/\.scadgui\.json$/i.test(f.name) && baseName(f.name.replace(/\.json$/i, '.scad')) === base)
+    || files.find((f) => /\.json$/i.test(f.name) && !/\.scadgui\.json$/i.test(f.name));
+  nextSets = { text: sets ? sets.text : null };
+  if (!scads.length && !json) throw new Error('choose the .scad file (with its .json parameter sets and .scadgui.json, if any)');
   if (!json) {
     const s = scads[0];
     app.extraLibs = [];
@@ -234,6 +272,8 @@ export function openScadText(text, file) {
  */
 function keepSettings(old, now) {
   for (const k of Object.keys(old)) if (!(k in now)) now[k] = old[k];
+  now.activeSet = old.activeSet || null;
+  now.sets = old.sets || [];
   const byKey = new Map();
   for (const { node } of M.walk(M.trees(old))) byKey.set(`${node.type}\u0000${node.name}`, node);
   for (const { node } of M.walk(M.trees(now))) {
@@ -297,7 +337,12 @@ export async function writeFiles() {
   app.file.original = null;
   await B.writeText(app.file.scadPath, currentText());
   if (!app.manual?.noModel) {
-    await B.writeText(app.file.jsonPath, serialize(app.project, app.gen.text, `${app.file.name}.scad`));
+    await B.writeText(app.file.jsonPath, serialize(projectForFile(), app.gen.text, `${app.file.name}.scad`));
+  }
+  // the parameter sets, in OpenSCAD's own file (when there are sets, or there was a file)
+  if ((app.project.sets || []).length || app.file.setsFile) {
+    await B.writeText(app.file.scadPath.replace(/\.scad$/i, '.json'), M.writeSetsFile(app.project));
+    app.file.setsFile = true;
   }
   app.file.dirty = false;
   updateTitle();
@@ -311,11 +356,20 @@ export async function saveBrowser() {
     app.refresh();
   }
   B.download(`${app.file.name}.scad`, currentText());
-  if (!app.manual?.noModel) B.download(`${app.file.name}.scadgui.json`, serialize(app.project, app.gen.text, `${app.file.name}.scad`), 'application/json');
+  if (!app.manual?.noModel) B.download(`${app.file.name}.scadgui.json`, serialize(projectForFile(), app.gen.text, `${app.file.name}.scad`), 'application/json');
+  const sets = (app.project.sets || []).length > 0;
+  if (sets) B.download(`${app.file.name}.json`, M.writeSetsFile(app.project), 'application/json');
   app.file.dirty = false;
   updateTitle();
-  app.message('ok', `Downloaded ${app.file.name}.scad and ${app.file.name}.scadgui.json. Keep the two files together.`);
+  app.message('ok', `Downloaded ${app.file.name}.scad${sets ? `, ${app.file.name}.json (parameter sets)` : ''} and ${app.file.name}.scadgui.json. Keep the files together.`);
   return true;
+}
+
+/** The project as it goes into .scadgui.json: the sets live in OpenSCAD's name.json. */
+function projectForFile() {
+  const { sets, ...rest } = app.project;
+  void sets;
+  return rest;
 }
 
 export let autoWriteTimer = null;

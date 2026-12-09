@@ -74,11 +74,11 @@ translate([0, -20, 0]) linear_extrude(2) text(label);
 for (i = [0 : 3]) translate([i * 12, 60, 0]) sphere(r = 4);
 `;
   const { project: p, report } = importScad(src);
-  assert.deepEqual(p.params.map((q) => q.name), ['width', 'height', 'wall']);
+  assert.deepEqual(p.params.map((q) => q.name), ['width', 'height', 'wall', 'label']);   // text values too
   assert.equal(p.params[0].desc, 'Outer width');
   assert.equal(p.params[0].custom.type, 'range');
   assert.equal(print(p.fn), '48');
-  assert.match(p.defs, /label = "Box";/);
+  assert.equal(p.params[3].expr.v, 'Box');
   assert.match(p.localLib, /module rounded\(size, r = 2\)/);
   assert.equal(p.modules.length, 1);                      // lid(): a project shape
   assert.equal(types(p.root), 'difference(cube cube) instance libcall code for(sphere)');

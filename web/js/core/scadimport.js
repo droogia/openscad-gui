@@ -59,20 +59,47 @@ export function importScad(text, { libModules = new Map(), libPaths = [] } = {})
     else objects.push(st);
   }
 
-  // ---- 2. parameters: numeric assignments that use only numbers and other parameters
+  // ---- 2. parameters: assignments of numbers, texts, true / false and expressions of
+  // other parameters; $fn / $fa / $fs: the global quality. The Customizer group markers
+  // /* [Name] */ above them give their groups.
   const ext = external();
   const cand = new Map();
+  const groupOf = new Map();
+  let group = 'Parameters', seenUser = false;
+  p.quality = {};
   for (const st of assigns) {
-    if (st.name === '$fn') {
-      try { p.fn = parse(st.value.src); } catch { defs.push(st); }
+    for (const c of st.lead || []) {
+      const m = /^\/\*\s*\[([^\]]+)\]\s*\*\/$/.exec(c.text.trim());
+      if (m) group = m[1].trim();
+    }
+    groupOf.set(st, group);
+    const meta = () => {
+      const q = {};
+      const desc = textLines(st.lead);
+      if (desc.length) q.desc = desc.join('\n');
+      if (st.trail) { const custom = customizer(st.trail.text.replace(/^\/\/\s*/, '').trim()); if (custom) q.custom = custom; }
+      return q;
+    };
+    const k = { $fn: 'fn', $fa: 'fa', $fs: 'fs' }[st.name];
+    if (k) {
+      let e = null;
+      try { e = parse(st.value.src); } catch { e = null; }
+      if (e && [...references(e)].every((r) => ext.has(r))) {
+        p[k] = e;
+        p.quality[k] = meta();
+        if (group !== 'Parameters') p.qualityGroup = group;
+        if (!seenUser) p.qualityFirst = true;
+      } else defs.push(st);
       continue;
     }
     if (st.name.startsWith('$')) { defs.push(st); continue; }
+    seenUser = true;
     let e = null;
     try { e = parse(st.value.src); } catch { e = null; }
-    if (e && !cand.has(st.name)) cand.set(st.name, { st, e });
+    if (e && !cand.has(st.name)) cand.set(st.name, { st, e, meta: meta() });
     else defs.push(st);
   }
+  if (!['fn', 'fa', 'fs'].some((k) => p[k])) p.fn = null;
   // drop those that use something that is not a parameter (until stable)
   for (let changed = true; changed;) {
     changed = false;
@@ -81,22 +108,12 @@ export function importScad(text, { libModules = new Map(), libPaths = [] } = {})
       if (bad) { cand.delete(name); defs.push(c.st); changed = true; }
     }
   }
-  let group = 'Parameters';
   for (const st of assigns) {
-    // a Customizer group marker /* [Name] */ above it
-    for (const c of st.lead || []) {
-      const m = /^\/\*\s*\[([^\]]+)\]\s*\*\/$/.exec(c.text.trim());
-      if (m) group = m[1].trim();
-    }
     const c = cand.get(st.name);
     if (!c || c.st !== st) continue;
-    const q = { name: st.name, expr: c.e, kind: group === 'Offsets' || /^offset\d+$/.test(st.name) && group === 'Offsets' ? 'offset' : 'user' };
-    const desc = (st.lead || []).filter((x) => !/^\/\*\s*\[[^\]]*\]\s*\*\/$/.test(x.text.trim())).flatMap(commentLines).map((l) => l.trim()).filter(Boolean);
-    if (desc.length) q.desc = desc.join('\n');
-    if (st.trail) {
-      const custom = customizer(st.trail.text.replace(/^\/\/\s*/, '').trim());
-      if (custom) q.custom = custom;
-    }
+    const g = groupOf.get(st);
+    const q = { name: st.name, expr: c.e, kind: g === 'Offsets' ? 'offset' : 'user', ...c.meta };
+    if (g !== 'Parameters' && g !== 'Offsets') q.group = g;
     p.params.push(q);
     report.params++;
   }
@@ -132,9 +149,12 @@ export function importScad(text, { libModules = new Map(), libPaths = [] } = {})
   // the comments at the top and at the end of the file (not the GUI's own header)
   // (Customizer group markers such as /* [Sizes] */ are not kept: the GUI writes its own)
   const keep = (list) => list.flatMap(commentLines).map((l) => l.trimEnd())
-    .filter((l) => !GUI_HEADER.test(l.trim()) && !/^\s*\[[^\]]*\]\s*$/.test(l));
+    .filter((l) => !GUI_HEADER.test(l.trim()) && !/^\s*\[[^\]]*\]\s*$/.test(l) && !(l.trim() && decorative(l)));
   const trimBlank = (l) => { while (l.length && !l[0].trim()) l.shift(); while (l.length && !l[l.length - 1].trim()) l.pop(); return l; };
-  p.note = trimBlank(keep(header)).join('\n');
+  // the comments above the includes at the top of the file belong to the header too
+  const topIncludes = [];
+  for (const st of body) { if (st.k !== 'include') break; topIncludes.push(...(st.lead || [])); }
+  p.note = trimBlank(keep([...header, ...topIncludes])).join('\n');
   p.endNote = trimBlank(keep(footer)).join('\n');
   report.objects = countNodes(p.root);
   return { project: p, report };
@@ -165,8 +185,10 @@ function customizer(t) {
   m = /^\[([^\]]+)\]$/.exec(t);
   if (m) {
     const items = m[1].split(',').map((x) => x.trim()).filter(Boolean).map((x) => {
-      const mm = /^(-?\d+(?:\.\d+)?)(?:\s*:\s*(.+))?$/.exec(x);
-      return mm ? { value: Number(mm[1]), label: mm[2] ? mm[2].trim() : '' } : null;
+      const mm = /^([^:]+?)(?:\s*:\s*(.+))?$/.exec(x);
+      if (!mm) return null;
+      const v = mm[1].trim();
+      return { value: /^-?\d+(?:\.\d+)?$/.test(v) ? Number(v) : v, label: mm[2] ? mm[2].trim() : '' };
     });
     if (items.length >= 2 && items.every(Boolean)) return { type: 'list', items };
   }
@@ -185,6 +207,33 @@ function convert(ctx, st, scope) {
     n.children = st.body.flatMap((x) => convert(ctx, x, scope));
     nameFromComments(n, st);
     return [n];
+  }
+  if (st.k === 'if') {
+    // if (c) A else B: A shown when c is true, B when it is false (conditions on objects)
+    let cond = null;
+    try { cond = expr(ctx, st.cond.src, scope); } catch { cond = null; }
+    if (cond) {
+      const wrap = (nodes, c, named) => {
+        if (!nodes.length) return [];
+        let n;
+        if (nodes.length === 1 && !nodes[0].condition) n = nodes[0];
+        else if (nodes.length === 1) {
+          n = nodes[0];
+          n.condition = { t: 'bin', op: '&&', a: c, b: { t: 'paren', a: n.condition } };
+          return [n];
+        } else {
+          n = M.makeNode(ctx.p, 'group');
+          n.children = nodes;
+          if (named) nameFromComments(n, st);
+        }
+        n.condition = c;
+        return [n];
+      };
+      const thenNodes = wrap(st.children.flatMap((c) => convert(ctx, c, scope)), cond, true);
+      const elseNodes = st.orElse ? wrap(st.orElse.flatMap((c) => convert(ctx, c, scope)), { t: 'not', a: ['var', 'call', 'bool', 'not', 'paren'].includes(cond.t) ? cond : { t: 'paren', a: cond } }, false) : [];
+      if (thenNodes.length === 1 && st.lead && st.lead.length && !thenNodes[0].children) nameFromComments(thenNodes[0], st);
+      return [...thenNodes, ...elseNodes];
+    }
   }
   let nodes;
   try {
@@ -213,10 +262,25 @@ function codeNode(ctx, st) {
 }
 
 /** The comment right above: the object's name (one short line) or a note. */
+/** A line of only * / - = # ~ _ + . (a separator drawn with characters): not information. */
+const decorative = (l) => /^[\s*\/\-=#~_+.]*$/.test(l);
+/** The text lines of comments, without separators, Customizer group markers and the GUI's header. */
+const textLines = (list) => (list || []).filter((c) => !/^\/\*\s*\[[^\]]*\]\s*\*\/$/.test(c.text.trim())).flatMap(commentLines)
+  .map((l) => l.trim()).filter((l) => l && !decorative(l) && !GUI_HEADER.test(l));
+
 function nameFromComments(n, st) {
-  const lines = (st.lead || []).filter((c) => !/^\/\*\s*\[[^\]]*\]\s*\*\/$/.test(c.text.trim())).flatMap(commentLines).map((l) => l.trim()).filter(Boolean)
-    .filter((l) => !GUI_HEADER.test(l));
+  // a comment at the end of the statement's line names it; the comments above are its note
+  const trail = st.trail ? textLines([st.trail]) : [];
+  const lead = textLines(st.lead);
+  if (trail.length && trail.join(' ').length <= 60) {
+    n.name = trail.join(' ').replace(/\s*\(hidden\)$/, '');
+    if (lead.length) n.note = lead.join('\n');
+    return;
+  }
+  const lines = [...lead, ...trail];
   if (!lines.length) return;
+  // a line of code commented out (cube(…);) is kept as a note, not used as the name
+  if (/[;{}]\s*$/.test(lines[lines.length - 1])) { n.note = lines.join('\n'); return; }
   const last = lines[lines.length - 1].replace(/\s*\(hidden\)$/, '');
   if (last.length <= 60) {
     n.name = last;

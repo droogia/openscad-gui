@@ -57,10 +57,11 @@ export function renderJob() {
 }
 
 /** Write the current source to a temporary file for a command-line run. */
-export async function writeTemp(name, project = null) {
+export async function writeTemp(name, project = null, useSet = true) {
   const path = await tempPath(name);
   // the temporary file lives elsewhere: imported files get absolute paths
-  const text = app.manual && !project ? app.manual.text : generate(project || app.project, {
+  // the selected parameter set's values become the defaults of the temporary file
+  const text = app.manual && !project ? app.manual.text : generate(useSet ? M.withSet(project || app.project) : (project || app.project), {
     title: `${app.file.name}.scad`, version: APP_VERSION, importPath: (f) => importAbs(f) || f, includes: libIncludes(),
   }).text;
   await B.writeText(path, absoluteFiles(text));
@@ -81,7 +82,8 @@ export async function check(auto = false) {
   const id = `check${++jobCounter}`;
   checkRunning = id;
   try {
-    const file = await writeTemp('openscad-gui-check.scad');
+    // the check uses the file's own defaults: its line numbers match the source panel
+    const file = await writeTemp('openscad-gui-check.scad', null, false);
     const echo = await tempPath('openscad-gui-check.echo');
     await B.writeText(echo, '');
     const out = await B.runOpenscad(app.openscad.exe, ['-o', echo, file], id);

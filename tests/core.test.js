@@ -647,7 +647,8 @@ test('Customizer: groups, descriptions, sliders and lists', () => {
     '$fn = 64;',
   ].join('\n')), text);
   assert.equal(customizerComment({ custom: { type: 'range', min: 0, max: 5 } }), '[0:5]');
-  assert.throws(() => parseListItems('1, big'));
+  assert.deepEqual(parseListItems('base, lid:The lid').map((x) => [x.value, x.label]), [['base', ''], ['lid', 'The lid']]); // text choices
+  assert.throws(() => parseListItems('[1], 2'));
   assert.throws(() => parseListItems('7'));
 });
 

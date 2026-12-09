@@ -49,7 +49,7 @@ export function linear(e) {
       if (e.op === '*' && isConst(a)) return scale(b, a.c);
       if (e.op === '*' && isConst(b)) return scale(a, b.c);
       if (e.op === '/' && isConst(b) && b.c !== 0) return scale(a, 1 / b.c);
-      if (isConst(a) && isConst(b)) {
+      if (isConst(a) && isConst(b) && ['*', '/', '%', '^'].includes(e.op)) {
         // numbers only: fold
         const v = e.op === '*' ? a.c * b.c : e.op === '/' ? a.c / b.c : e.op === '%' ? a.c % b.c : Math.pow(a.c, b.c);
         if (Number.isFinite(v)) return constant(v);

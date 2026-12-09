@@ -84,25 +84,34 @@ export function generate(p, { title = 'untitled', version = '', importPath = (f)
   const ordered = dependencyOrder(p.params);
   const users = ordered.filter((q) => q.kind !== 'offset');
   const offsets = ordered.filter((q) => q.kind === 'offset');
+  const assignment = (name, expr, meta) => {
+    if (meta && meta.desc) for (const l of String(meta.desc).split(/\r?\n/)) if (l.trim()) out(`// ${l.trim()}`);
+    const c = customizerComment(meta || {});
+    out(`${name} = ${print(expr)};${c ? ` // ${c}` : ''}`);
+  };
   const block = (name, list) => {
-    out('');
-    out(`/* [${name}] */`);
+    // one Customizer group per change of group (the parameters' own groups, in order)
+    let cur = null;
     for (const q of list) {
-      if (q.desc) for (const l of String(q.desc).split(/\r?\n/)) if (l.trim()) out(`// ${l.trim()}`);
-      const c = customizerComment(q);
-      out(`${q.name} = ${print(q.expr)};${c ? ` // ${c}` : ''}`);
+      const g = name || q.group || 'Parameters';
+      if (g !== cur) { out(''); out(`/* [${g}] */`); cur = g; }
+      assignment(q.name, q.expr, q);
     }
   };
+  const quality = () => {
+    const ks = ['fn', 'fa', 'fs'].filter((k) => p[k]);
+    if (!ks.length) return;
+    out('');
+    out(`/* [${p.qualityGroup || 'Quality'}] */`);
+    for (const k of ks) assignment(`$${k}`, p[k], (p.quality || {})[k]);
+  };
+  if (p.qualityFirst) quality();
   // offsets are plain numbers: they go first when a parameter uses one
   const offsetsFirst = users.some((q) => offsets.some((o) => references(q.expr).has(o.name)));
   if (offsetsFirst && offsets.length) block('Offsets', offsets);
-  if (users.length) block('Parameters', users);
+  if (users.length) block(null, users);
   if (!offsetsFirst && offsets.length) block('Offsets', offsets);
-  if (p.fn) {
-    out('');
-    out('/* [Quality] */');
-    out(`$fn = ${print(p.fn)};`);
-  }
+  if (!p.qualityFirst) quality();
 
   // definitions of the opened file that are not parameters (vectors, strings, $fa…),
   // then its own modules and functions, as they were written
@@ -148,6 +157,22 @@ function emit(n, indent, out, comment, extraT = null) {
   CTX.operand = false;
   if (comment && n.note) for (const l of String(n.note).split('\n')) out(`${indent}// ${l}`.trimEnd(), n.id);
   if (comment) out(`${indent}// ${n.name.replace(/\n/g, ' ')}${n.visible ? '' : ' (hidden)'}`, n.id);
+  // a condition: if (…) around the object
+  if (n.condition) {
+    const inner = { ...n };
+    delete inner.condition;
+    const plain = n.type === 'group' && n.visible && !n.modifier && !n.color && !operand && isZeroVec(n.translate) && isZeroVec(n.rotate) && !extraT;
+    if (plain) {
+      out(`${indent}if (${print(n.condition)}) {`, n.id);
+      n.children.forEach((ch, i) => { if (i) out(''); emit(ch, indent + IND, out, true); });
+      out(`${indent}}`, n.id);
+      return;
+    }
+    out(`${indent}if (${print(n.condition)})`, n.id);
+    CTX.operand = operand;
+    emit(inner, indent + IND, out, false, extraT);
+    return;
+  }
   // * hidden; # highlight and % background (OpenSCAD's modifiers) are kept as written
   const hidden = (n.visible ? '' : '*') + (n.modifier || '');
   const T = extraT ? n.translate.map((e, k) => sum(e, extraT[k])) : n.translate;
@@ -338,16 +363,18 @@ export function customizerComment(q) {
     const step = c.step != null && c.step !== '' ? `${formatNumber(Number(c.step))}:` : '';
     return `[${formatNumber(Number(c.min))}:${step}${formatNumber(Number(c.max))}]`;
   }
-  if (c.type === 'list') return `[${c.items.map((it) => (it.label ? `${formatNumber(it.value)}:${it.label}` : formatNumber(it.value))).join(', ')}]`;
+  const item = (v) => (typeof v === 'number' ? formatNumber(v) : String(v));
+  if (c.type === 'list') return `[${c.items.map((it) => (it.label ? `${item(it.value)}:${it.label}` : item(it.value))).join(', ')}]`;
   return '';
 }
 
-/** "10, 20:Medium, 30" → [{ value, label }], or throws. */
+/** "10, 20:Medium, 30" or "base, lid:The lid" → [{ value, label }], or throws. */
 export function parseListItems(text) {
   const items = String(text).split(',').map((x) => x.trim()).filter(Boolean).map((x) => {
-    const m = /^(-?\d+(?:\.\d+)?)(?:\s*:\s*([^,\[\]]+))?$/.exec(x);
-    if (!m) throw new Error(`“${x}” is not a number or number:label`);
-    return { value: Number(m[1]), label: m[2] ? m[2].trim() : '' };
+    const m = /^([^:,\[\]]+?)(?:\s*:\s*([^,\[\]]+))?$/.exec(x);
+    if (!m) throw new Error(`“${x}” is not a value or value:label`);
+    const v = m[1].trim();
+    return { value: /^-?\d+(?:\.\d+)?$/.test(v) ? Number(v) : v, label: m[2] ? m[2].trim() : '' };
   });
   if (items.length < 2) throw new Error('a list needs at least two values');
   return items;

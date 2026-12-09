@@ -115,6 +115,7 @@
       <tr><td><code>12.5</code></td><td>A number</td></tr>
       <tr><td><code>wall</code></td><td>A parameter, a loop variable or a library value</td></tr>
       <tr><td><code>size - 2 * wall</code></td><td>An expression: <code>+ - * / % ^</code> and parentheses</td></tr>
+      <tr><td><code>part == "lid" ? 3 : 10</code></td><td>Texts, <code>true false</code>, <code>== != &lt; &lt;= &gt; &gt;=</code>, <code>&amp;&amp; || !</code> and <code>? :</code></td></tr>
       <tr><td>Functions</td><td><code>sin cos tan asin acos atan atan2 sqrt abs sign floor ceil round exp ln log pow min max</code>, constant <code>PI</code> (angles in degrees)</td></tr>
       <tr><td><b>P</b></td><td>Turns the value into a named parameter</td></tr>
       <tr><td>Arrows</td><td>− + ← → ↙ ↗ ↓ ↑ ↻ ↺: one step (Shift ×10, 90°); on an expression they add a named offset (<code>offset001</code>)</td></tr>
@@ -130,6 +131,7 @@
       <tr><td><span class="tag" style="color:#5fd4ff">2 copies</span></td><td>A shape and its linked copies (change it once, all follow)</td></tr>
       <tr><td>🔒</td><td>Locked group: its parts move only together (click to unlock)</td></tr>
       <tr><td>◉ ○</td><td>Visible / hidden</td></tr>
+      <tr><td><span class="tag" style="color:#ffb347">if</span> <s>Name</s></td><td>Has a condition (Show when); struck through while it is false</td></tr>
       <tr><td>Drag</td><td>Reorder; drop on the middle of a group's row to put it inside</td></tr>
       <tr><td>⇥ In · ⇤ Out</td><td>Into the group just above · out of its group</td></tr>
     </table>
@@ -140,7 +142,7 @@
     <ul>
       <li><b>Add</b>: cube, cylinder / cone, sphere, torus, regular prism, prism (any outline), revolved profile, text, imported STL, library shape, OpenSCAD code.</li>
       <li><b>Combine</b>: union, difference (first = base), intersection, hull, minkowski, group, loop, pattern, mirror (optionally keeping the original), scale.</li>
-      <li><b>Properties</b>: sizes, translation, rotation (X, then Y, then Z, about the object's own origin), Color, Modifier (<code>#</code> / <code>%</code>), <code>$fn</code>, Visible, Locked.</li>
+      <li><b>Properties</b>: sizes, translation, rotation (X, then Y, then Z, about the object's own origin), Color, Show when (a condition: <code>if</code>), Modifier (<code>#</code> / <code>%</code>), <code>$fn</code>, Visible, Locked.</li>
       <li><b>Loops</b>: a range <code>[from : step : to]</code>, a pair <code>[-d, d]</code> or a list <code>[a, b, c]</code>.</li>
       <li><b>Linked copies</b> (Ctrl+Shift+D): one shape, many placements.</li>
     </ul>
@@ -150,8 +152,8 @@
     <h2>Opening an OpenSCAD file</h2>
     <p>Any <code>.scad</code> opens, also one written by hand:</p>
     <ul>
-      <li><b>Objects</b>: cube, sphere, cylinder, translate, rotate, the booleans, hull, minkowski, mirror, scale, <code>for</code>, text and polygon extrusions, revolutions and tori, STL imports, <code>{ }</code> blocks, <code>color()</code>, <code>* # %</code>.</li>
-      <li><b>Parameters</b>: numbers at the top, with Customizer comments; <code>$fn</code>: the quality.</li>
+      <li><b>Objects</b>: cube, sphere, cylinder, translate, rotate, the booleans, hull, minkowski, mirror, scale, <code>for</code>, text and polygon extrusions, revolutions and tori, STL imports, <code>{ }</code> blocks, <code>color()</code>, <code>* # %</code>, <code>if … else</code> (conditions).</li>
+      <li><b>Parameters</b>: numbers, texts, <code>true</code>/<code>false</code> and expressions at the top, with Customizer comments and groups; <code>$fn $fa $fs</code>: the quality; <code>name.json</code>: the parameter sets.</li>
       <li><b>Modules</b>: without arguments → shapes with linked copies; the others → <b>Library → This file</b> (library shapes).</li>
       <li><b>Code objects</b>: anything else, kept as written and drawn by OpenSCAD (Edit code… in its properties).</li>
       <li><b>Comments</b>: the one above a statement names the object.</li>
@@ -160,10 +162,23 @@
   </section>
 
   <section>
+    <h2>Parameter sets and choices</h2>
+    <table>
+      <tr><td>Set</td><td>Top of the Parameters panel: <i>(file defaults)</i> or a set; its values are highlighted and used in the viewport, render and export</td></tr>
+      <tr><td>Change a value</td><td>With a set selected it changes the set; the <code>.scad</code> keeps its defaults</td></tr>
+      <tr><td>+ New… · Rename… · Delete</td><td>A new set from the values shown now; rename or delete the selected one</td></tr>
+      <tr><td>Text choice</td><td><code>part = "lid"; // [base, lid:The lid]</code> → a drop-down</td></tr>
+      <tr><td>Show when</td><td>An object's condition: <code>part == "lid" || part == "both"</code></td></tr>
+      <tr><td>Groups</td><td>⋯ next to a parameter: its Customizer group <code>/* [Sizes] */</code></td></tr>
+    </table>
+  </section>
+
+  <section>
     <h2>Project files</h2>
     <table>
       <tr><td><code>name.scad</code></td><td>Plain OpenSCAD, readable; OpenSCAD can follow it (Automatic Reload)</td></tr>
       <tr><td><code>name.scadgui.json</code></td><td>The object tree, next to it</td></tr>
+      <tr><td><code>name.json</code></td><td>Parameter sets, shared with OpenSCAD's Customizer</td></tr>
       <tr><td><code>name.scad.bak</code></td><td>A hand-written file as it was, before the first rewrite</td></tr>
       <tr><td>Edited outside</td><td>The edited <code>.scad</code> wins: the tree is read again from it</td></tr>
       <tr><td>Manual edit</td><td>Edit manually in the source panel; Apply edits rebuilds the tree</td></tr>

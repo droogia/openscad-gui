@@ -11,11 +11,11 @@
 //   group | union | difference | intersection: children: [node, ...]
 //              (difference: first child = base, the others are subtracted)
 
-import { num, variable, bin, isNum, references, rename, evaluate, ExprError, RESERVED, IDENT, parse, print } from './expr.js';
+import { num, variable, bin, isNum, references, rename, evaluate, truthy, ExprError, RESERVED, IDENT, parse, print } from './expr.js';
 import { validateName, evaluateParams, lookupIn, dependencyOrder } from './params.js';
 import * as G from './geometry.js';
 
-export const FORMAT = 1;
+export const FORMAT = 2; // 2 (v002.2): parameter groups and sets, global $fa / $fs, conditions
 export const PRIMITIVES = ['cube', 'cylinder', 'sphere', 'torus', 'prism', 'revolve', 'text', 'import', 'libcall', 'code'];
 export const CONTAINERS = ['group', 'union', 'difference', 'intersection', 'for', 'hull', 'minkowski', 'mirror', 'scale'];
 /** Containers whose type can be switched in the properties (they have no fields of their own). */
@@ -31,7 +31,7 @@ export const TYPE_LABEL = {
 const zero3 = () => [num(0), num(0), num(0)];
 
 export function newProject() {
-  return { format: FORMAT, params: [], fn: num(64), nextId: 1, nextOffset: 1, counters: {}, root: [], modules: [] };
+  return { format: FORMAT, params: [], fn: num(64), nextId: 1, nextOffset: 1, counters: {}, root: [], modules: [], sets: [], activeSet: null };
 }
 
 function nextName(p, type) {
@@ -165,6 +165,7 @@ export function slots(n) {
   if (['cylinder', 'sphere', 'torus', 'revolve'].includes(n.type)) for (const k of ['fn', 'fa', 'fs']) if (n[k]) add(k, n, k);
   if (n.type === 'for') ['start', 'end', 'step', 'value'].forEach((k) => add(k, n, k));
   if (n.type === 'for' && n.values) n.values.forEach((_, i) => add(`values.${i}`, n.values, i));
+  if (n.condition) add('condition', n, 'condition');
   if (n.type === 'scale') ['x', 'y', 'z'].forEach((a, i) => add(`scale.${a}`, n.factor, i));
   return out;
 }
@@ -352,7 +353,7 @@ export function usages(p, name) {
     if (keys.length) nodes.push({ node, keys });
   }
   const params = p.params.filter((q) => references(q.expr).has(name)).map((q) => q.name);
-  const global = !!(p.fn && references(p.fn).has(name));
+  const global = ['fn', 'fa', 'fs'].some((k) => p[k] && references(p[k]).has(name));
   return { nodes, params, global, count: nodes.reduce((s, u) => s + u.keys.length, 0) + params.length + (global ? 1 : 0) };
 }
 
@@ -372,7 +373,11 @@ export function renameParam(p, from, to) {
     q.expr = rename(q.expr, from, to);
     if (q.name === from) { q.name = to; q.kind = 'user'; }
   }
-  if (p.fn) p.fn = rename(p.fn, from, to);
+  for (const k of ['fn', 'fa', 'fs']) if (p[k]) p[k] = rename(p[k], from, to);
+  // the parameter sets name it too
+  for (const set of p.sets || []) {
+    if (from in set.values) { set.values[to] = set.values[from]; delete set.values[from]; }
+  }
   for (const { node } of walk(trees(p))) {
     for (const s of slots(node)) s.set(rename(s.get(), from, to));
     if (node.type === 'libcall') for (const k of Object.keys(node.args)) node.args[k] = renameRaw(node.args[k], from, to);
@@ -384,6 +389,86 @@ export function renameParam(p, from, to) {
 export function deleteParam(p, name) {
   if (usages(p, name).count) throw new ExprError(`'${name}' is still used`);
   p.params = p.params.filter((q) => q.name !== name);
+  for (const set of p.sets || []) delete set.values[name];
+}
+
+// ---------------------------------------------------------------- parameter sets
+//
+// OpenSCAD's Customizer keeps named sets of values in name.json next to name.scad:
+// { "parameterSets": { "Set": { "width": "40", "part": "lid", "$fn": "100" } } }.
+// A set's values replace the parameters' values (and the global $fn / $fa / $fs) while it
+// is selected; the .scad keeps its own defaults.
+
+/** A set's text for a parameter → an Expr (a parameter holding text keeps the text as it is). */
+export function setValueExpr(p, name, text) {
+  const q = p.params.find((x) => x.name === name);
+  if (q && q.expr.t === 'str') return { t: 'str', v: String(text) };
+  try { return parse(String(text)); } catch { return { t: 'str', v: String(text) }; }
+}
+
+/** An Expr → the text a set stores (text without quotes, as OpenSCAD writes it). */
+export const setValueText = (e) => (e.t === 'str' ? e.v : print(e));
+
+/** Plain values a set can hold: a number, a text, true / false. */
+export const isPlainValue = (e) => ['num', 'str', 'bool'].includes(e.t);
+
+export const activeSet = (p) => (p.activeSet && (p.sets || []).find((x) => x.name === p.activeSet)) || null;
+
+/** The parameters with the values of the selected set (copies; the project is unchanged). */
+export function effectiveParams(p) {
+  const set = activeSet(p);
+  if (!set) return p.params;
+  return p.params.map((q) => (q.name in set.values ? { ...q, expr: setValueExpr(p, q.name, set.values[q.name]) } : q));
+}
+
+/** The global $fn / $fa / $fs ('fn', 'fa', 'fs') with the selected set's value. */
+export function effectiveGlobal(p, k) {
+  const set = activeSet(p);
+  const key = `$${k}`;
+  if (set && key in set.values) { try { return parse(String(set.values[key])); } catch { /* the project's own */ } }
+  return p[k] || null;
+}
+
+/** A copy of the project with the selected set's values as its defaults (for OpenSCAD runs). */
+export function withSet(p) {
+  if (!activeSet(p)) return p;
+  const q = JSON.parse(JSON.stringify(p));
+  q.params = effectiveParams(p).map((x) => JSON.parse(JSON.stringify(x)));
+  for (const k of ['fn', 'fa', 'fs']) q[k] = effectiveGlobal(p, k);
+  q.activeSet = null;
+  return q;
+}
+
+/** The values a new set starts with: every parameter with a plain value, and $fn / $fa / $fs. */
+export function currentSetValues(p) {
+  const out = {};
+  for (const q of effectiveParams(p)) if (isPlainValue(q.expr)) out[q.name] = setValueText(q.expr);
+  for (const k of ['fn', 'fa', 'fs']) {
+    const e = effectiveGlobal(p, k);
+    if (e && isPlainValue(e)) out[`$${k}`] = setValueText(e);
+  }
+  return out;
+}
+
+/** OpenSCAD's parameter-set file (name.json) → the project's sets. */
+export function readSetsFile(text) {
+  const d = JSON.parse(text);
+  const sets = d && d.parameterSets && typeof d.parameterSets === 'object' ? d.parameterSets : {};
+  // numbers as OpenSCAD writes them (0.59999999999999998) are tidied (0.6): the same value
+  const tidy = (v) => {
+    const t = String(v);
+    if (!/^-?\d+\.\d{10,}$/.test(t)) return t;
+    const short = String(+Number(t).toFixed(9));
+    return Math.abs(Number(short) - Number(t)) < 1e-12 ? short : t;
+  };
+  return Object.entries(sets).map(([name, values]) => ({ name, values: Object.fromEntries(Object.entries(values || {}).map(([k, v]) => [k, tidy(v)])) }));
+}
+
+/** The project's sets → OpenSCAD's parameter-set file. */
+export function writeSetsFile(p) {
+  const parameterSets = {};
+  for (const set of p.sets || []) parameterSets[set.name] = { ...set.values };
+  return `${JSON.stringify({ fileFormatVersion: '1', parameterSets }, null, 4)}\n`;
 }
 
 /** A free name like base+NNN. */
@@ -736,14 +821,21 @@ export function moveIn(p, id) {
 // ---------------------------------------------------------------- evaluation
 
 /** Number evaluator for this project (throws ExprError); `scope` = loop values. */
-export function evaluator(p, evaluated = evaluateParams(p.params), scope = null) {
+export function evaluator(p, evaluated = evaluateParams(effectiveParams(p)), scope = null) {
   const look = lookupIn(evaluated);
   const lookup = scope ? (name) => (name in scope ? scope[name] : look(name)) : look;
   return (e) => {
     const v = evaluate(e, lookup);
+    if (typeof v !== 'number') throw new ExprError(`${typeof v === 'string' ? `the text "${v}"` : v} is not a number`);
     if (!Number.isFinite(v)) throw new ExprError('not a finite number');
     return v;
   };
+}
+
+/** Any value (number, text, true / false) of an expression, e.g. a condition. */
+export function valueOf(p, e, scope = null, evaluated = evaluateParams(effectiveParams(p))) {
+  const look = lookupIn(evaluated);
+  return evaluate(e, scope ? (name) => (name in scope ? scope[name] : look(name)) : look);
 }
 
 /** The values a loop takes. Throws ExprError for a bad range. */
@@ -769,15 +861,19 @@ export function loopValues(n, ev) {
  * the loop values in effect (`scope`); `up` is the instance it is inside (null at the top).
  */
 export function evaluateScene(p, { importMesh = () => null, libMesh = () => null } = {}) {
-  const evaluated = evaluateParams(p.params);
+  const evaluated = evaluateParams(effectiveParams(p));
   const errors = [], seen = new Set();
   const out = new Map(), instances = [];
   const report = (id, key, msg) => {
     const k = `${id}|${key}|${msg}`;
     if (!seen.has(k)) { seen.add(k); errors.push({ id, key, msg }); }
   };
-  let globalFn = 0;
-  if (p.fn) { try { globalFn = evaluator(p, evaluated)(p.fn); } catch (e) { report(null, '$fn', e.message); } }
+  const global = (k) => {
+    const e = effectiveGlobal(p, k);
+    if (!e) return 0;
+    try { return evaluator(p, evaluated)(e); } catch (err) { report(null, `$${k}`, err.message); return 0; }
+  };
+  const globalFn = global('fn'), globalFa = global('fa'), globalFs = global('fs');
 
   const rec = (list, parentM, role, shown, scope, chain = [], depth = 0, up = null) => {
     const ev = evaluator(p, evaluated, scope);
@@ -785,7 +881,13 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
       try { return ev(e); } catch (err) { report(node.id, key, err.message); return fallback; }
     };
     list.forEach((n) => {
-      const visible = shown && n.visible;
+      // a condition (if) that is false: the object is not in the model
+      let active = true;
+      if (n.condition) {
+        try { active = truthy(evaluate(n.condition, scope ? (nm) => (nm in scope ? scope[nm] : lookupIn(evaluated)(nm)) : lookupIn(evaluated))); }
+        catch (err) { report(n.id, 'condition', err.message); }
+      }
+      const visible = shown && n.visible && active;
       if (n.type === 'for') {
         let values = [];
         try { values = loopValues(n, ev); } catch (err) { report(n.id, n.mode === 'pair' ? 'value' : n.mode === 'list' ? 'values' : 'range', err.message); }
@@ -834,8 +936,8 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
       const facets = (r) => {
         if (n.fn) return val(n, 'fn', n.fn);
         if (globalFn) return globalFn;
-        if (!n.fa && !n.fs) return globalFn;
-        const fa = n.fa ? val(n, 'fa', n.fa, 12) : 12, fs = n.fs ? val(n, 'fs', n.fs, 2) : 2;
+        if (!n.fa && !n.fs && !globalFa && !globalFs) return globalFn;
+        const fa = n.fa ? val(n, 'fa', n.fa, 12) : globalFa || 12, fs = n.fs ? val(n, 'fs', n.fs, 2) : globalFs || 2;
         return Math.max(Math.ceil(Math.min(360 / Math.max(fa, 0.01), (2 * Math.PI * Math.abs(r)) / Math.max(fs, 0.01))), 5);
       };
       if (n.type === 'cube') {

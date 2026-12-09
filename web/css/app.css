@@ -447,3 +447,13 @@ pre.codeview { font-family: var(--mono); font-size: .92em; white-space: pre; ove
 
 /* cheatsheet buttons, next to Open in OpenSCAD */
 .mb-sheet { margin-left: 6px; white-space: nowrap; }
+
+/* parameter sets */
+.psets { display: flex; align-items: center; gap: .4em; padding: .3em .2em .5em; flex-wrap: wrap; }
+.psets select { min-width: 10em; }
+.psets-note { margin: 0 .2em .4em; }
+input.setval { border-color: #c08a1a; background: rgba(255, 179, 71, .08); }
+
+/* conditions (if) in the tree */
+.tag.cond { color: #ffb347; border-color: #ffb347; }
+.tree .row.inactive .name { opacity: .45; text-decoration: line-through; }

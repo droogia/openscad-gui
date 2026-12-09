@@ -2,7 +2,7 @@
 
 import { h, formDialog } from './dom.js';
 import { parseScad, ScadSyntaxError } from '../core/scadparse.js';
-import { print, num, parse } from '../core/expr.js';
+import { print, num, parse, truthy } from '../core/expr.js';
 import * as M from '../core/model.js';
 
 const fmt = (v) => (Math.abs(v) < 1e-9 ? '0' : String(+v.toFixed(4)));
@@ -106,6 +106,20 @@ export function renderProps(el, app) {
       app.commit(v ? 'Color' : 'No color', () => { if (v) n.color = v; else delete n.color; });
     });
     box.append(row('Color', col));
+    // a condition: if (…) around the object, e.g. part == "lid"
+    const cond = h('input', { type: 'text', value: n.condition ? print(n.condition) : '', list: 'param-names', spellcheck: 'false',
+      placeholder: 'always — e.g. part == "lid"', title: 'OpenSCAD if (…): the object is in the model only when this is true (parameters, == != < > && || !). Empty: always.' });
+    cond.addEventListener('change', () => {
+      const t = cond.value.trim();
+      if (!t) { if (n.condition) app.commit('No condition', () => { delete n.condition; }); return; }
+      app.setExpression('Condition', t, null, (e) => { n.condition = e; }, M.scopeOf(app.project, n.id, 'condition'));
+    });
+    let state = '';
+    if (n.condition) {
+      try { state = truthy(M.valueOf(app.project, n.condition, app.scene.nodes.get(n.id)?.scope || null)) ? '= shown' : '= not in the model'; }
+      catch (e) { state = `error: ${e.message}`; }
+    }
+    box.append(row('Show when', h('span', { class: 'wide' }, cond, state ? h('span', { class: 'val', text: ` ${state}` }) : null)));
     // OpenSCAD's # (highlight) and % (background) modifiers
     const md = h('select', { title: 'OpenSCAD modifier: # shows the object highlighted in OpenSCAD’s preview; % shows it as a background ghost and leaves it out of the model' },
       [['', 'none'], ['#', '#  highlight'], ['%', '%  background (not in the model)']].map(([v, t]) => h('option', { value: v, selected: (n.modifier || '') === v ? 'selected' : null }, t)));

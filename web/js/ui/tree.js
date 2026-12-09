@@ -2,6 +2,7 @@
 
 import { h } from './dom.js';
 import * as M from '../core/model.js';
+import { print } from '../core/expr.js';
 
 const ICON = { cube: '▣', cylinder: '⌭', sphere: '◯', torus: '◎', prism: '⬠', revolve: '⏚', text: 'T', import: '⇩', group: '⊞', union: '∪', difference: '∖', intersection: '∩', for: '∀', hull: '⬡', minkowski: '⊕', mirror: '⇋', scale: '⤢', module: '❖', instance: '⧈', libcall: '❏', code: '{}' };
 const collapsed = new Set();
@@ -64,9 +65,15 @@ export function renderTree(el, app) {
       tag = h('span', { class: 'tag link', text: `${k} cop${k === 1 ? 'y' : 'ies'}`, title: 'Linked copies of this shape' });
     }
     else if (parent && parent.type === 'difference') tag = i === 0 ? h('span', { class: 'tag base', text: 'base' }) : h('span', { class: 'tag sub', text: '−' });
-    const name = h('span', { class: 'name', title: `${n.name} (${n.type})` }, nameEl(n));
+    if (n.condition) {
+      const c = print(n.condition);
+      tag = [h('span', { class: 'tag cond', text: 'if', title: `Shown when ${c}` }), tag];
+    }
+    const info = scene.nodes.get(n.id);
+    const inactive = n.condition && n.visible && info && !info.visible && (!info.up || info.up.visible);
+    const name = h('span', { class: 'name', title: `${n.name} (${n.type})${n.condition ? `\nShown when ${print(n.condition)}${inactive ? ' — not now' : ''}` : ''}` }, nameEl(n));
     const row = h('div', {
-      class: `row${sel ? ' sel' : ''}${app.primary === n.id ? ' primary' : ''}${n.visible ? '' : ' hidden'}${errIds.has(n.id) ? ' err' : ''}${hits && !hits.has(n.id) ? ' dim' : ''}`,
+      class: `row${sel ? ' sel' : ''}${app.primary === n.id ? ' primary' : ''}${n.visible ? '' : ' hidden'}${errIds.has(n.id) ? ' err' : ''}${hits && !hits.has(n.id) ? ' dim' : ''}${inactive ? ' inactive' : ''}`,
       'data-id': n.id,
       onclick: (e) => app.select([n.id], { toggle: e.ctrlKey || e.metaKey, range: e.shiftKey }),
       ondblclick: () => rename(row, name, n, app),

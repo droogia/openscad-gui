@@ -385,8 +385,47 @@ c) The shortcut tables come from `ui/shortcuts.js`, the same list as Help → Ke
    shortcuts. The rest is written in the page. A print stylesheet makes it white, A4
    landscape, three columns (two pages).
 d) **v002.0** marks the first stable release, following the versioning of the author's
-   other projects (a new major number for a stable state). From v002.1 on (the first
-   version used for real work) the project files (`.scadgui.json`), the preferences and
+   other projects (a new major number for a stable state). v002.2 reopened development
+   (parameter sets, choices, conditions) and changed the project format to 2; from the
+   next release declared final, the project files (`.scadgui.json`), the preferences and
    the `.scad` layout stay compatible: every later version opens what an earlier one
-   saved, converting it when a format changes. Files from development versions (before
-   v002.0) are not supported.
+   saved, converting it when a format changes. A project file of another format is
+   opened from its `.scad` (with a message).
+
+## 20. Parameter sets, choices, conditions — v002.2
+
+a) **Expressions** (`core/expr.js`) also have texts (`"lid"`), `true` / `false`,
+   comparisons (`== != < <= > >=`), `&& || !` and `c ? a : b`, with OpenSCAD's
+   precedence; printing adds the parentheses OpenSCAD needs. Values are numbers, texts
+   or booleans: the fields of objects still need numbers (an error says which value is
+   not one), parameters and conditions may hold any of them. Truth is OpenSCAD's
+   (false, 0 and "" are false). Mixed-type comparisons are false.
+b) **Conditions**: `node.condition` (an Expr, a slot like the others, so renames and
+   usage counts follow). Evaluated in the scope around the object (loop variables
+   included); false → the object and what is inside it are not visible (not in the
+   booleans either). Written as `if (…)` around the object (`if (…) { … }` for a plain
+   group). Reading: `if (c) A else B` → A with `c`, B with `!c`; an `else if` chain
+   combines its conditions; a condition with unknown names keeps the whole `if` as code.
+c) **Parameter sets** (`model.js`): `project.sets = [{ name, values: { param: text } }]`
+   and `project.activeSet`. The texts are OpenSCAD's (a text parameter's value without
+   quotes). `effectiveParams` / `effectiveGlobal` give the values with the selected set;
+   scene evaluation, the background renders of library shapes and code, the OpenSCAD
+   render and the export use them (`withSet` makes the copy written to the temporary
+   file); the syntax check uses the file's defaults so its line numbers match. The
+   sets are read from and written to OpenSCAD's `name.json` (`readSetsFile`,
+   `writeSetsFile`), not stored in `.scadgui.json`, which keeps only the selected set's
+   name. Renaming / deleting a parameter updates every set.
+d) **Customizer groups**: `param.group` (none = "Parameters"); the generator writes a
+   group marker whenever the group changes, in dependency order. `$fn`, `$fa`, `$fs`:
+   `project.fn / fa / fs`, their descriptions and widgets in `project.quality`, their
+   group in `qualityGroup`, before the other parameters when the file had them first
+   (`qualityFirst`). The viewport uses the global `$fa` / `$fs` when no `$fn` applies.
+e) **Reading** (`scadparse.js`, `scadimport.js`): a comment at the end of a line that
+   opens a block or a chain names that statement (not the first one inside); a comment
+   at the end of a statement's line is preferred as its name over the ones above, which
+   become its note; separator lines (only `* / - = # ~ _ + .`) are dropped; a commented-out
+   line of code (ending in `;`, `{` or `}`) is a note, not a name; the comments above the
+   includes at the top of the file belong to the header.
+f) **Project format 2**: the format number changed (groups, sets, conditions, global
+   `$fa` / `$fs`). A file of another format is not converted: the project opens from its
+   `.scad` instead.

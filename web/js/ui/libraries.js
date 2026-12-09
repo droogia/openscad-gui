@@ -281,7 +281,9 @@ export function libScad(n, scope) {
   for (const inc of p.includesExtra || []) lines.push(`${inc.kind} <${app.includeAbs.get(inc.path) || inc.path}>`);
   const own = [p.defs, p.localLib].filter((t) => t && t.trim()).join('\n');
   // the parameters it uses, and the ones those use
-  const byName = new Map(p.params.map((q) => [q.name, q]));
+  // the parameters with the selected set's values
+  const params = M.effectiveParams(p);
+  const byName = new Map(params.map((q) => [q.name, q]));
   const need = new Set();
   const visit = (name) => {
     if (need.has(name) || !byName.has(name)) return;
@@ -290,8 +292,8 @@ export function libScad(n, scope) {
   };
   for (const r of M.nodeRefs(n)) visit(r);
   if (own) for (const r of M.rawRefs(own)) visit(r);
-  for (const q of dependencyOrder(p.params)) if (need.has(q.name)) lines.push(`${q.name} = ${print(q.expr)};`);
-  if (p.fn) lines.push(`$fn = ${print(p.fn)};`);
+  for (const q of dependencyOrder(params)) if (need.has(q.name)) lines.push(`${q.name} = ${print(q.expr)};`);
+  for (const k of ['fn', 'fa', 'fs']) { const e = M.effectiveGlobal(p, k); if (e) lines.push(`$${k} = ${print(e)};`); }
   if (own) lines.push(absoluteFiles(own));
   if (scope) for (const [k, v] of Object.entries(scope)) if (M.nodeRefs(n).has(k)) lines.push(`${k} = ${v};`);
   const st = statementOf(n);
