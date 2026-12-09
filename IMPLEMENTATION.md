@@ -457,3 +457,16 @@ e) **Reading**: the GUI's own section headings (`// Definitions`, `// Modules an
 f) **Not supported (unchanged)**: vectors and indexing (`p = c ? [..] : [..]; p[0]`) and
    assignments inside blocks keep the objects that use them as code. Writing one
    parameter per value (`ht = grid ? 0 : 1.3;`) makes them objects.
+
+## 22. Object types in the tree, comment names — v002.4
+
+a) **Tree rows** (`ui/tree.js`): the type (`TYPE_LABEL`; code: its first keyword;
+   library shape: `module()`), then the name in grey (`.cmt`) unless the name is the
+   default one (the type, optionally with a number). Toggle: `prefs.treeTypes`
+   (View → Object types in the tree, on by default). The filter also matches the type.
+b) **Names from comments** (`scadimport.js`): in a file written by hand, the comment
+   lines above an object are joined into one name (up to 120 characters; longer: a
+   note). In a file written by this program (its header line), the last line is the
+   name and the lines above it are the note, as the generator writes them. A comment
+   holding commented-out code is still a note.
+

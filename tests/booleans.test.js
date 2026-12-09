@@ -133,3 +133,18 @@ $fn = 50;
   assert.equal(p.quality.fn.desc, 'number of line segments');
   assert.match(p.note, /include <old\.scad>/); // kept as a comment at the top
 });
+
+test('a comment of several lines above an object is one name (hand-written files)', () => {
+  const { project: p } = importScad(`// slot for the
+// switch lever
+cube(5);
+// cube(3);
+sphere(2);
+`);
+  assert.equal(p.root[0].name, 'slot for the switch lever');
+  assert.equal(p.root[0].note, undefined);
+  assert.equal(p.root[1].note, 'cube(3);'); // commented-out code stays a note
+  // written as one line and read back the same
+  const again = importScad(generate(p).text).project;
+  assert.equal(again.root[0].name, 'slot for the switch lever');
+});

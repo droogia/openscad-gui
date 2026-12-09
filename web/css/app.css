@@ -136,6 +136,8 @@ body.resizing, body.resizing * { user-select: none !important; }
 .row .eye.off { opacity: .35; }
 .row .icon { width: 1.3em; text-align: center; color: var(--cyan); font-family: var(--mono); }
 .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* View → Object types in the tree: the type, then the name / comment in grey (same size: readable at 4K) */
+.row .name .cmt { color: var(--dim); font-style: italic; }
 .row .tag { font-size: .78em; padding: 0 5px; border-radius: 3px; border: 1px solid var(--line); color: var(--dim); }
 .row .tag.sub { color: var(--red); border-color: #6b2a2a; }
 .row .tag.base { color: var(--amber); border-color: #6b5320; }

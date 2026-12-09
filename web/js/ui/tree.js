@@ -36,7 +36,7 @@ export function renderTree(el, app) {
     keep = new Set(); hits = new Set();
     const rec = (list, up) => {
       for (const n of list) {
-        const text = `${n.name} ${n.type}`.toLowerCase();
+        const text = `${n.name} ${n.type} ${typeWord(n)}`.toLowerCase();
         if (words.every((w) => text.includes(w))) { hits.add(n.id); keep.add(n.id); for (const a of up) keep.add(a); }
         if (n.children) rec(n.children, [...up, n.id]);
       }
@@ -44,6 +44,18 @@ export function renderTree(el, app) {
     rec([...project.root, ...(project.modules || [])], []);
     if (!keep.size) { el.append(h('div', { class: 'empty-hint', text: `No object matches “${app.treeFilter}”.` })); return; }
   }
+  // the type of an object: for code the statement it starts with, for a library shape
+  // its module; a name that is only the type (and a number) is the default one
+  const typeWord = (n) => {
+    if (n.type === 'code') { const w = /^[!#%*\s]*([A-Za-z_$][\w$]*)/.exec(n.code || ''); return w ? w[1] : 'Code'; }
+    if (n.type === 'libcall' && n.module) return `${n.module}()`;
+    return M.TYPE_LABEL[n.type] || n.type;
+  };
+  const isDefault = (n) => {
+    const words = [M.TYPE_LABEL[n.type], typeWord(n), typeWord(n).replace(/\(\)$/, '')].filter(Boolean);
+    return words.some((w) => new RegExp(`^${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( \\d+)?$`).test(n.name));
+  };
+  const showTypes = app.prefs.treeTypes !== false;
   const nameEl = (n) => {
     if (!hits || !hits.has(n.id)) return n.name;
     const low = n.name.toLowerCase();
@@ -79,7 +91,8 @@ export function renderTree(el, app) {
     }
     const info = scene.nodes.get(n.id);
     const inactive = n.condition && n.visible && info && !info.visible && (!info.up || info.up.visible);
-    const name = h('span', { class: 'name', title: `${n.name} (${n.type})${n.condition ? `\nShown when ${print(n.condition)}${inactive ? ' — not now' : ''}` : ''}` }, nameEl(n));
+    const label = showTypes && !isDefault(n) ? [h('span', { class: 'kind', text: typeWord(n) }), ' ', h('span', { class: 'cmt' }, nameEl(n))] : nameEl(n);
+    const name = h('span', { class: 'name', title: `${n.name} (${typeWord(n)})${n.condition ? `\nShown when ${print(n.condition)}${inactive ? ' — not now' : ''}` : ''}` }, label);
     const row = h('div', {
       class: `row${sel ? ' sel' : ''}${app.primary === n.id ? ' primary' : ''}${n.visible ? '' : ' hidden'}${errIds.has(n.id) ? ' err' : ''}${hits && !hits.has(n.id) ? ' dim' : ''}${inactive ? ' inactive' : ''}`,
       'data-id': n.id,
