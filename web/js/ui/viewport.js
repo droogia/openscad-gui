@@ -23,6 +23,32 @@ export function setGhostOpacity(v) {
   STYLE.subtract.opacity = Math.min(0.9, Math.max(0.05, +v || 0.28));
 }
 
+const OVERHANG = 0xff8c1a;
+
+/**
+ * Overhangs: a colour per vertex (the geometry is not indexed: three per triangle), the
+ * base colour or orange where the face looks down more steeply than `angle` degrees from
+ * the vertical (faces lying on the bed, Z ≈ 0, excepted). `m`: the mesh's world matrix.
+ */
+function overhangColors(geom, m, base, angle) {
+  const pos = geom.getAttribute('position').array;
+  const out = new Float32Array(pos.length);
+  const b = new THREE.Color(base), o = new THREE.Color(OVERHANG);
+  const limit = Math.sin((Math.min(Math.max(angle, 0), 89.9) * Math.PI) / 180);
+  const flip = G.det3(m) < 0 ? -1 : 1;
+  for (let i = 0; i < pos.length; i += 9) {
+    const p = [0, 3, 6].map((k) => G.applyPoint(m, [pos[i + k], pos[i + k + 1], pos[i + k + 2]]));
+    const u = [0, 1, 2].map((k) => p[1][k] - p[0][k]), v = [0, 1, 2].map((k) => p[2][k] - p[0][k]);
+    const nx = u[1] * v[2] - u[2] * v[1], ny = u[2] * v[0] - u[0] * v[2], nz = u[0] * v[1] - u[1] * v[0];
+    const len = Math.hypot(nx, ny, nz) || 1;
+    const down = (-nz * flip) / len;
+    const onBed = p.every((q) => Math.abs(q[2]) < 0.02);
+    const c = down > limit && !onBed ? o : b;
+    for (let k = 0; k < 3; k++) { out[i + k * 3] = c.r; out[i + k * 3 + 1] = c.g; out[i + k * 3 + 2] = c.b; }
+  }
+  geom.setAttribute('color', new THREE.Float32BufferAttribute(out, 3));
+}
+
 /** The OpenSCAD color() of an object or of a container around it, as a three.js color (or null). */
 function colorOf(info) {
   for (let x = info; x; x = x.up) {
@@ -210,9 +236,16 @@ export class Viewport {
     }
     // real booleans: the result of each difference / intersection is drawn as one solid;
     // the solid parts inside stay (invisible) for picking, snapping and measuring
+    // isolate (H): only the chosen objects and what is inside them
+    const iso = this.isolate && this.isolate.size ? this.isolate : null;
+    const shown = (info) => {
+      if (!iso) return true;
+      for (let u = info; u; u = u.up) if (iso.has(u.node.id) || (u.chain || []).some((c) => iso.has(c))) return true;
+      return false;
+    };
     const covered = new Set();
     for (const [root, res] of evaluated.csg || []) {
-      if (res.error || !res.mesh) continue;
+      if (res.error || !res.mesh || !shown(root)) continue;
       for (const m of res.members) if (m.role !== 'subtract') covered.add(m);
       const sel = selected.has(root.node.id) || (root.chain || []).some((c) => selected.has(c));
       this.models.add(this.resultHolder(root, res.mesh, sel));
@@ -220,7 +253,7 @@ export class Viewport {
     // every instance (loops repeat their children); holders keeps the first one of each
     // object, the template that gizmos preview
     for (const info of evaluated.instances) {
-      if (!info.mesh || !info.visible) continue;
+      if (!info.mesh || !info.visible || !shown(info)) continue;
       const id = info.node.id;
       // OpenSCAD modifiers: # highlight (violet), % background (pale dashed edges only)
       let modifier = null;
@@ -246,6 +279,11 @@ export class Viewport {
         clippingPlanes: this.clipPlanes(),
       });
       if (hidden || background) { mat.colorWrite = false; mat.depthWrite = false; } // drawn by the boolean result / only its edges
+      else if (this.overhang && this.overhang.on && !transparent) {
+        overhangColors(flat, info.world, mat.color.getHex(), this.overhang.angle);
+        mat.vertexColors = true;
+        mat.color.set(0xffffff);
+      }
       const mesh = new THREE.Mesh(flat, mat);
       mesh.userData.id = id;
       mesh.renderOrder = transparent ? 2 : 0;
@@ -299,6 +337,11 @@ export class Viewport {
       emissive: sel ? 0x2f8a1c : 0x000000, emissiveIntensity: sel ? 0.55 : 1,
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, clippingPlanes: this.clipPlanes(),
     });
+    if (this.overhang && this.overhang.on) {
+      overhangColors(flat, G.identity(), mat.color.getHex(), this.overhang.angle);
+      mat.vertexColors = true;
+      mat.color.set(0xffffff);
+    }
     const mesh = new THREE.Mesh(flat, mat);
     mesh.raycast = () => {}; // clicks reach the parts inside
     const edges = new THREE.LineSegments(new THREE.EdgesGeometry(flat, 25),
@@ -858,7 +901,8 @@ export class Viewport {
     }
     this.showReadout(mode === 'axis'
       ? 'Axis snap: click one of the dashed centre lines of the selected object, or a round part of it (its own axis), or a face (the axis through that part’s centre) — Esc to cancel'
-      : 'Face snap: click a face of the selected object (Esc to cancel)');
+      : mode === 'flat' ? 'Lay flat: click the face of the selected object that should rest on the bed (Esc to cancel)'
+        : 'Face snap: click a face of the selected object (Esc to cancel)');
     this.render();
   }
 
@@ -991,6 +1035,11 @@ export class Viewport {
     const med = st.mode === 'axis' ? this.medianUnderPointer() : null;
     const f = med !== null ? st.medians[med] : this.faceUnderPointer();
     if (!f) return;
+    if (st.mode === 'flat') {
+      this.stopFaceSnap();
+      this.onFaceSnap(f, null, 'flat');
+      return;
+    }
     if (!st.first && st.mode === 'axis') {
       st.first = f;
       this.clearFaces();

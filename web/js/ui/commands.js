@@ -9,10 +9,12 @@ import { applyManual, newProject, open, openRecent, save } from './files.js';
 import { preferences, renderMessages, setPref } from './layout.js';
 import { addLibShape, saveAsLibraryShape } from './libraries.js';
 import { addPrimitive, copySelection, pasteClipboard, deleteSelection, dropToBed, duplicateSelection, originToCentre, originAtPoint, makeFitting, keyNudge, moveSelection, regularPrismDialog, unwrapSelection, wrapSelection } from './objects.js';
-import { check, exportModel, launch, render, renderedText } from './openscad.js';
+import { check, exportModel, exportSelection, launch, render, renderedText } from './openscad.js';
+import { openPalette } from './palette.js';
+import { renderTree, renameSelected } from './tree.js';
 import { patternDialog } from './patterns.js';
 import { $, APP_VERSION, app } from './state.js';
-import { faceSnap, measure, setSection, stopFaceSnap, stopMeasure } from './tools.js';
+import { faceSnap, layFlat, measure, setSection, stopFaceSnap, stopMeasure } from './tools.js';
 
 // ---------------------------------------------------------------- menus
 
@@ -27,12 +29,18 @@ export function menus() {
       { cmd: 'saveAs', label: 'Save As…', key: 'Ctrl+Shift+S' },
       '-',
       { cmd: 'export', icon: '⇪', label: 'Export STL / 3MF…', desktop: true },
+      { cmd: 'exportSelection', icon: '⇪', label: 'Export selection…', desktop: true, detail: 'only the selected objects' },
       '-',
       { cmd: 'prefs', icon: '⚙', label: 'Preferences…' },
     ] },
     { title: 'Edit', items: [
       { cmd: 'undo', icon: '↶', label: 'Undo', key: 'Ctrl+Z' },
       { cmd: 'redo', icon: '↷', label: 'Redo', key: 'Ctrl+Y' },
+      { label: 'Undo history', icon: '🕘', sub: () => historyItems() },
+      '-',
+      { cmd: 'palette', icon: '⌕', label: 'Command palette…', key: 'Ctrl+K', detail: 'any command or object by name' },
+      { cmd: 'renameSelected', label: 'Rename', key: 'F2' },
+      { cmd: 'filterObjects', label: 'Filter objects', key: 'Ctrl+F' },
       '-',
       { cmd: 'cut', icon: '✂', label: 'Cut', key: 'Ctrl+X' },
       { cmd: 'copy', icon: '⎘', label: 'Copy', key: 'Ctrl+C', detail: 'with its parameters' },
@@ -84,6 +92,7 @@ export function menus() {
       { cmd: 'faceSnap', icon: '⧉', label: 'Face snap', key: 'S' },
       { cmd: 'axisSnap', icon: '⊙', label: 'Axis snap', key: 'A', detail: 'coaxial; X/Y/Z: origin axis' },
       { cmd: 'dropToBed', icon: '⤓', label: 'Drop to bed', key: 'B', detail: 'lowest point at Z = 0' },
+      { cmd: 'layFlat', icon: '⊥', label: 'Lay flat on a face', key: 'L', detail: 'click the face to rest on the bed' },
       { cmd: 'originCentre', icon: '⊕', label: 'Origin to the centre', detail: 'of a group: it turns in place' },
       { cmd: 'originPoint', icon: '⊹', label: 'Origin at a point…', detail: 'click where it should turn' },
       { cmd: 'makeFit', icon: '⇲', label: 'Add clearance (fit)', detail: 'holes: r + fit, size + 2·fit' },
@@ -101,6 +110,8 @@ export function menus() {
       { cmd: 'toggleGrid', label: 'Grid', check: () => app.viewport.grid.visible },
       { cmd: 'toggleBed', label: 'Printer bed', detail: `${app.prefs.bed.x} × ${app.prefs.bed.y} × ${app.prefs.bed.z} mm`, check: () => app.prefs.bed.show },
       { cmd: 'toggleCsg', label: 'Real booleans', detail: 'differences as OpenSCAD makes them', check: () => app.prefs.csgPreview },
+      { cmd: 'toggleOverhang', label: 'Overhangs', detail: `steeper than ${app.prefs.overhangAngle ?? 45}° (Preferences)`, check: () => !!app.prefs.overhangShow },
+      { cmd: 'isolate', label: 'Isolate the selection', key: 'H', detail: 'show only it; H again: all', check: () => !!app.viewport.isolate },
       '-',
       { heading: 'Section' },
       { cmd: 'sectionOff', label: 'No section', check: () => !app.viewport.section },
@@ -118,6 +129,7 @@ export function menus() {
       { cmd: 'render', icon: '▶', label: 'Render', key: 'F5', desktop: true, hint: 'OpenSCAD renders the model from the viewport camera' },
       { cmd: 'check', icon: '✓', label: 'Check', desktop: true },
       { cmd: 'export', icon: '⇪', label: 'Export STL / 3MF…', desktop: true },
+      { cmd: 'exportSelection', icon: '⇪', label: 'Export selection…', desktop: true, detail: 'only the selected objects' },
     ] },
     { title: 'Library', items: [
       { cmd: 'libraries', icon: '⚙', label: 'Include files…', hint: 'The .scad files included in every project' },
@@ -143,13 +155,19 @@ export function activeTab() { return document.querySelector('.tab.active')?.data
 export function shortcutsDialog() {
   const rows = [
     ['Ctrl+N / Ctrl+O / Ctrl+S', 'New, open, save (Ctrl+Shift+S: save as)'],
-    ['Ctrl+Z / Ctrl+Y', 'Undo, redo'],
+    ['Ctrl+K', 'Command palette: any command or object by name'],
+    ['Ctrl+Z / Ctrl+Y', 'Undo, redo (Edit → Undo history: several steps at once)'],
+    ['Ctrl+F', 'Filter the object tree (Esc: clear)'],
+    ['F2', 'Rename the selected object'],
+    ['H', 'Isolate the selection in the viewport (again or Esc: show all)'],
+    ['L', 'Lay flat: click the face to rest on the bed'],
+    ['B', 'Drop to bed'],
     ['Ctrl+C / Ctrl+X / Ctrl+V', 'Copy, cut, paste objects (with their parameters; also between projects)'],
     ['Ctrl+D / Ctrl+Shift+D', 'Duplicate, linked copy'],
     ['Arrows, Page Up / Down', 'Move the selection (Shift: ×10)'],
     ['Ctrl+G', 'Group'],
     ['Del', 'Delete'],
-    ['Esc', 'Deselect; stop face / axis snap or measuring; close a menu'],
+    ['Esc', 'Deselect; stop face / axis snap, lay flat or measuring; end isolate; close a menu'],
     ['T / R', 'Move / rotate gizmo (again: hide it)'],
     ['S', 'Face snap'],
     ['A', 'Axis snap'],
@@ -245,7 +263,47 @@ export const COMMANDS = {
   },
   rescanLibraries: () => app.scanLibraries && app.scanLibraries(true),
   saveLibShape: () => saveAsLibraryShape(),
+  layFlat: () => layFlat(),
+  exportSelection: () => exportSelection(),
+  toggleOverhang: () => setPref('overhangShow', !app.prefs.overhangShow),
+  isolate: () => isolate(),
+  palette: () => openPalette(),
+  renameSelected: () => renameSelected(app),
+  filterObjects: () => { const f = $('tree-filter'); f.focus(); f.select(); },
+  undoTo: (item) => undo(item.steps),
+  redoTo: (item) => redo(item.steps),
 };
+
+/** Edit → Undo history: the last steps, newest first; a click goes back (or forward) to it. */
+function historyItems() {
+  const H = app.history;
+  const past = H.labels.slice(-15).reverse(), future = H.futureLabels.slice(-10).reverse();
+  if (!past.length && !future.length) return [{ heading: 'Nothing to undo yet' }];
+  const items = [];
+  if (future.length) {
+    items.push({ heading: 'Redo (newest last)' });
+    future.slice().reverse().forEach((label, k, all) => items.push({ cmd: 'redoTo', steps: all.length - k, icon: '↷', label, detail: `${all.length - k} step${all.length - k === 1 ? '' : 's'}` }));
+    items.push('-');
+  }
+  items.push({ heading: 'Undo (newest first)' });
+  past.forEach((label, k) => items.push({ cmd: 'undoTo', steps: k + 1, icon: '↶', label, detail: k ? `${k + 1} steps back` : 'last step' }));
+  if (H.labels.length > past.length) items.push({ heading: `… ${H.labels.length - past.length} older` });
+  return items;
+}
+
+/** View → Isolate (H): only the selected objects in the viewport; H again shows all. */
+export function isolate(off = false) {
+  const vp = app.viewport;
+  if (vp.isolate || off) vp.isolate = null;
+  else if (app.selection.length) vp.isolate = new Set(M.topmost(app.project, app.selection));
+  let b = $('iso-banner');
+  if (vp.isolate) {
+    if (!b) { b = h('div', { id: 'iso-banner', title: 'Click (or H, Esc) to show everything again', onclick: () => isolate(true) }); $('viewport').append(b); }
+    const n = vp.isolate.size;
+    b.textContent = `Isolated: ${n === 1 ? `“${M.find(app.project, [...vp.isolate][0])?.node.name}”` : `${n} objects`} — H or Esc: show all`;
+  } else if (b) b.remove();
+  app.refresh();
+}
 
 /** Run a command (menus, buttons, keys) if it is available now. */
 app.run = function run(cmd, item) {
@@ -279,7 +337,10 @@ export function bindUi() {
     if (ctrl && k === 's') return run(e.shiftKey ? 'saveAs' : 'save');
     if (ctrl && k === 'o') return run('open');
     if (ctrl && k === 'n') return run('new');
+    if (ctrl && k === 'k' && !document.querySelector('.modal-bg')) return run('palette');
+    if (ctrl && k === 'f' && !document.querySelector('.modal-bg')) return run('filterObjects');
     if (typing || document.querySelector('.modal-bg')) return;
+    if (e.key === 'F2') return run('renameSelected');
     if (ctrl && k === 'z') return run(e.shiftKey ? 'redo' : 'undo');
     if (ctrl && k === 'y') return run('redo');
     if (ctrl && k === 'd') return run(e.shiftKey ? 'linkedCopy' : 'duplicate');
@@ -288,12 +349,14 @@ export function bindUi() {
     if (ctrl && !e.shiftKey && k === 'x') return run('cut');
     if (ctrl && !e.shiftKey && k === 'v') return run('paste');
     if (e.key === 'Delete') return run('delete');
-    if (e.key === 'Escape') { if (app.viewport.measureState) stopMeasure(); else if (app.viewport.snapState) stopFaceSnap(); else app.select([]); return; }
+    if (e.key === 'Escape') { if (app.viewport.measureState) stopMeasure(); else if (app.viewport.snapState) stopFaceSnap(); else if (app.viewport.isolate) isolate(true); else app.select([]); return; }
     if (!ctrl && 'xyz'.includes(k) && k.length === 1 && app.viewport.snapState?.mode === 'axis') {
       if (!app.viewport.axisSnapToOrigin('xyz'.indexOf(k))) app.message('info', 'Axis snap: first click the selected object, then press X, Y or Z.');
       return;
     }
     if (!ctrl && k === 'b') return run('dropToBed');
+    if (!ctrl && k === 'l') return run('layFlat');
+    if (!ctrl && k === 'h') return run('isolate');
     const nudge = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [1, 1], ArrowDown: [1, -1], PageUp: [2, 1], PageDown: [2, -1] }[e.key];
     if (nudge && !ctrl && app.selection.length && !e.target.closest?.('#tree')) { e.preventDefault(); keyNudge(nudge[0], nudge[1], e.shiftKey); return; }
     if (!ctrl && k === 'm') { measure(); return; }
@@ -303,6 +366,20 @@ export function bindUi() {
     if (!ctrl && k === 't') gizmoCommand('move');
     if (!ctrl && k === 'r') gizmoCommand('rotate');
   });
+
+  // the object tree's filter
+  const filter = $('tree-filter'), clear = $('tree-filter-clear');
+  const setFilter = (v) => { app.treeFilter = v; clear.hidden = !v; renderTree($('tree'), app); };
+  filter.addEventListener('input', () => setFilter(filter.value.trim()));
+  filter.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { filter.value = ''; setFilter(''); filter.blur(); }
+    if (e.key === 'Enter') {
+      // Enter: select the first match
+      const first = document.querySelector('#tree .row:not(.dim)');
+      if (first) app.select([Number(first.dataset.id)]);
+    }
+  });
+  clear.addEventListener('click', () => { filter.value = ''; setFilter(''); });
 
   window.addEventListener('beforeunload', (e) => {
     if (app.file.dirty && !B.isDesktop) { e.preventDefault(); e.returnValue = ''; }

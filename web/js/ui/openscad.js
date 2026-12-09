@@ -1,5 +1,6 @@
 // OpenSCAD: detection, check, render, export, launch.
 
+import * as M from '../core/model.js';
 import { generate } from '../core/codegen.js';
 import { parseOutput, parseVersion } from '../core/messages.js';
 import * as B from './backend.js';
@@ -56,10 +57,10 @@ export function renderJob() {
 }
 
 /** Write the current source to a temporary file for a command-line run. */
-export async function writeTemp(name) {
+export async function writeTemp(name, project = null) {
   const path = await tempPath(name);
   // the temporary file lives elsewhere: imported files get absolute paths
-  const text = app.manual ? app.manual.text : generate(app.project, {
+  const text = app.manual && !project ? app.manual.text : generate(project || app.project, {
     title: `${app.file.name}.scad`, version: APP_VERSION, importPath: (f) => importAbs(f) || f, includes: libIncludes(),
   }).text;
   await B.writeText(path, absoluteFiles(text));
@@ -154,16 +155,25 @@ export async function render() {
   }
 }
 
-export async function exportModel() {
+/** Export only the selected objects (each where it is in the model). */
+export async function exportSelection() {
+  if (!app.selection.length) { app.message('warning', 'Export selection: select the objects to export first.'); return; }
+  if (app.manual) { app.message('warning', 'Export selection: not while the source is edited by hand.'); return; }
+  const names = M.topmost(app.project, app.selection).map((id) => M.find(app.project, id)?.node.name).filter(Boolean);
+  const base = names.length === 1 ? `${app.file.name}-${names[0]}` : `${app.file.name}-selection`;
+  await exportModel({ project: M.selectionProject(app.project, app.selection), name: base.replace(/[^\w.-]+/g, '_'), what: names.length === 1 ? `“${names[0]}”` : `${names.length} objects` });
+}
+
+export async function exportModel(opts = {}) {
   if (!needOpenscad()) return;
   try {
-    let path = await B.saveDialog(`${app.file.name}.stl`, [
+    let path = await B.saveDialog(`${opts.name || app.file.name}.stl`, [
       { name: 'STL', extensions: ['stl'] }, { name: '3MF', extensions: ['3mf'] },
       { name: 'OFF', extensions: ['off'] }, { name: 'AMF', extensions: ['amf'] },
     ], 'Export');
     if (!path) return;
     if (!/\.(stl|3mf|off|amf)$/i.test(path)) path += '.stl';
-    const file = await writeTemp(`${app.file.name.replace(/[^\w.-]+/g, '_')}-export.scad`);
+    const file = await writeTemp(`${app.file.name.replace(/[^\w.-]+/g, '_')}-export.scad`, opts.project || null);
     const args = ['-o', path];
     if (/\.stl$/i.test(path) && app.prefs.binaryStl) args.push('--export-format', 'binstl');
     args.push(file);
@@ -171,7 +181,7 @@ export async function exportModel() {
     if (out.cancelled) return;
     for (const m of parseOutput(out.stderr)) if (m.level !== 'info') app.message(m.level, `Export: ${m.text}`);
     if (out.code !== 0) app.message('error', `Export failed (exit code ${out.code}).`);
-    else app.message('ok', `Exported ${path}`);
+    else app.message('ok', `Exported ${opts.what ? `${opts.what} to ` : ''}${path}`);
   } catch (e) {
     app.message('error', `Export: ${e.message || e}`);
   }

@@ -561,3 +561,29 @@ export function axisSnapDelta(a, b, tolDeg = 3) {
   const along = d[0] * u[0] + d[1] * u[1] + d[2] * u[2];
   return d.map((v, k) => v - along * u[k]);
 }
+
+/**
+ * The rotation (4×4, column-major) that turns the unit direction `a` onto the unit
+ * direction `b`, about the axis perpendicular to both (half a turn when they are opposite).
+ */
+export function rotationBetween(a, b) {
+  const norm = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
+  a = norm(a); b = norm(b);
+  const c = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  let R; // row-major 3×3
+  if (c < -0.9999999) {
+    // opposite: half a turn about any axis perpendicular to a
+    const ref = Math.abs(a[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const u = norm([a[1] * ref[2] - a[2] * ref[1], a[2] * ref[0] - a[0] * ref[2], a[0] * ref[1] - a[1] * ref[0]]);
+    R = [0, 1, 2].map((i) => [0, 1, 2].map((j) => 2 * u[i] * u[j] - (i === j ? 1 : 0)));
+  } else {
+    const v = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const K = [[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]];
+    const K2 = [0, 1, 2].map((i) => [0, 1, 2].map((j) => K[i][0] * K[0][j] + K[i][1] * K[1][j] + K[i][2] * K[2][j]));
+    const f = 1 / (1 + c);
+    R = [0, 1, 2].map((i) => [0, 1, 2].map((j) => (i === j ? 1 : 0) + K[i][j] + K2[i][j] * f));
+  }
+  const m = identity();
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) m[j * 4 + i] = R[i][j];
+  return m;
+}

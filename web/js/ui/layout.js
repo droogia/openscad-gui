@@ -20,7 +20,13 @@ export function applyPrefs() {
   }
   applyLayout();
 
-  if (app.viewport) app.viewport.snapTolerance = p.snapTolerance;
+  if (app.viewport) {
+    app.viewport.snapTolerance = p.snapTolerance;
+    const ov = { on: !!p.overhangShow, angle: p.overhangAngle ?? 45 };
+    const was = app.viewport.overhang;
+    app.viewport.overhang = ov;
+    if (was && (was.on !== ov.on || was.angle !== ov.angle) && app.refresh) app.refresh();
+  }
   setGhostOpacity(p.ghostOpacity);
   const ghost = document.getElementById('ghost-op');
   if (ghost && !ghost.dataset.bound) {
@@ -121,6 +127,7 @@ export async function preferences() {
     const autoCheck = cb(p.autoCheck), autoWrite = cb(p.autoWrite), bin = cb(p.binaryStl), param = cb(p.parametricSnap);
     const bed = p.bed || DEFAULT_PREFS.bed;
     const bx = num(bed.x, 1), by = num(bed.y, 1), bz = num(bed.z, 1), bshow = cb(bed.show), csg = cb(p.csgPreview);
+    const ovA = num(p.overhangAngle ?? 45, 1), ovShow = cb(!!p.overhangShow);
     form.append(
       h('label', { text: 'OpenSCAD executable' }), pathRow,
       h('div', { class: 'hint', text: 'Empty: look next to this program first, then in the usual places. On Windows choose openscad.exe; openscad.com next to it is used for command-line runs.' }),
@@ -136,6 +143,8 @@ export async function preferences() {
       h('label', { text: 'Printer bed (mm)' }), h('div', { class: 'xyz' }, bx, by, bz),
       h('label', { text: '' }), h('label', {}, bshow, ' show it (X × Y, height Z; centred on the origin, red when the model does not fit)'),
       h('label', { text: 'Real booleans' }), h('label', {}, csg, ' show differences and intersections as OpenSCAD makes them'),
+      h('label', { text: 'Overhangs (°)' }), h('div', { class: 'wide' }, ovA, h('label', {}, ovShow, ' show them (View → Overhangs)')),
+      h('div', { class: 'hint', text: 'Faces that look down more steeply than this angle from the vertical are tinted orange: they would need supports (slicers usually use 45°–55°).' }),
       h('label', { text: 'UI text size (px)' }), ui,
       h('label', { text: 'Check with OpenSCAD' }), h('label', {}, autoCheck, ' after every change'),
       h('label', { text: 'Automatic save' }), h('label', {}, autoWrite, ' write the project files after every change (once saved)'),
@@ -151,6 +160,7 @@ export async function preferences() {
       autoCheck: autoCheck.checked, autoWrite: autoWrite.checked, binaryStl: bin.checked, parametricSnap: param.checked,
       bed: { show: bshow.checked, x: Math.max(Number(bx.value) || 340, 1), y: Math.max(Number(by.value) || 320, 1), z: Math.max(Number(bz.value) || 340, 1) },
       csgPreview: csg.checked,
+      overhangAngle: Math.min(Math.max(Number(ovA.value) || 45, 1), 89), overhangShow: ovShow.checked,
     });
   }, 'Save');
   if (!r) return;
@@ -208,6 +218,8 @@ export function cmdState() {
     moveUp: !locked && !!f, moveDown: !locked && !!f, moveOut: !locked && !!(f && f.parent),
     moveIn: !locked && !!(f && f.index > 0 && f.list[f.index - 1].children),
     launch: scad, render: scad, check: scad, export: scad,
+    layFlat: !locked && sel === 1, exportSelection: scad && sel > 0 && !locked, isolate: sel > 0 || !!(app.viewport && app.viewport.isolate),
+    renameSelected: !locked && sel === 1, undoTo: !locked, redoTo: !locked,
     faceSnap: !locked && sel === 1, axisSnap: !locked && sel === 1, dropToBed: !locked && sel > 0, saveLibShape: !locked && sel === 1, originCentre: !locked && sel === 1, originPoint: !locked && sel === 1, makeFit: !locked && sel > 0, openRecent: true, toggleReopen: true, desktopInfo: true, copy: sel > 0 && !locked, cut: sel > 0 && !locked, paste: !locked, measure: true,
   };
 }

@@ -22,7 +22,7 @@ import { applyPrefs, bindGutters, renderMessages, updateButtons, updateTitle } f
 import { libIncludes, libMesh } from './libraries.js';
 import { detectOpenscad, scheduleCheck } from './openscad.js';
 import { $, APP_VERSION, DEFAULT_PREFS, app } from './state.js';
-import { changed, finishAxisSnap, finishFaceSnap, showMeasure } from './tools.js';
+import { changed, finishAxisSnap, finishFaceSnap, finishLayFlat, showMeasure } from './tools.js';
 
 
 // ---------------------------------------------------------------- real booleans (Manifold)
@@ -148,17 +148,15 @@ export function pickTarget(hitId, drill, chain = []) {
 
 // ---------------------------------------------------------------- undo / redo
 
-export function undo() {
+export function undo(steps = 1) {
   if (!app.history.past.length) return;
-  app.history.future.push(JSON.stringify(app.project));
-  app.project = JSON.parse(app.history.past.pop());
+  for (let k = 0; k < steps && app.history.past.length; k++) app.project = app.history.undo(app.project);
   changed();
 }
 
-export function redo() {
+export function redo(steps = 1) {
   if (!app.history.future.length) return;
-  app.history.past.push(JSON.stringify(app.project));
-  app.project = JSON.parse(app.history.future.pop());
+  for (let k = 0; k < steps && app.history.future.length; k++) app.project = app.history.redo(app.project);
   changed();
 }
 
@@ -209,7 +207,7 @@ export async function start() {
       }
       return app.applyChanges(deltas[0].key.startsWith('rotate') ? 'Rotate' : 'Move', [{ id, deltas }]);
     },
-    onFaceSnap: (a, b) => finishFaceSnap(a, b),
+    onFaceSnap: (a, b, mode) => (mode === 'flat' ? finishLayFlat(a) : finishFaceSnap(a, b)),
     onAxisSnap: (a, b) => finishAxisSnap(a, b),
     onMeasure: (a, b) => showMeasure(a, b),
     onBoxSelect: (rect) => boxSelect(rect),

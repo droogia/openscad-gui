@@ -338,3 +338,29 @@ e) Modifiers `#` and `%`: `node.modifier`, written before the object's first sta
    booleans, as OpenSCAD leaves them out of the model.
 f) The red ghosts' transparency: a small slider in the view tools (preference
    `ghostOpacity`); it changes the materials in place, without rebuilding the scene.
+
+## 18. Quality of life — v001.16
+
+a) **Lay flat** (`tools.js` layFlat / finishLayFlat): the face snap's picking with mode
+   `flat`. In the parent's frame, `G.rotationBetween` turns the face normal onto −Z
+   (half a turn about a perpendicular axis when it already faces up); the result is
+   R = Q · rotate(current), written as euler angles (the simpler of the two equivalent
+   sets). The object's meshes, moved by W_new · W_old⁻¹, give the lowest point; one
+   change sets the rotation and moves the object down to Z = 0. Not inside loops or
+   shapes (one placement for several copies).
+b) **Overhangs**: a colour per vertex (white material colour) on solid meshes and boolean
+   results; a triangle is orange when its world normal points down by more than
+   sin(angle) and it does not lie on the bed (|z| < 0.02).
+c) **Export selection** (`M.selectionProject`): a copy of the project whose top level is,
+   for each selected object, the chain of containers around it: groups, loops, mirrors
+   and scales keep their kind; booleans and hulls become plain groups with their
+   placement; the object itself is kept whole. The normal export runs on it.
+d) **Command palette** (`palette.js`): built from `menus()` (submenus included: recent
+   files, library shapes, …) and the object tree; every typed word must match the label,
+   the menu path or the detail, label matches first; disabled commands are shown dimmed.
+e) **Isolate**: `viewport.isolate` (a set of node ids); an instance is drawn when it or a
+   container around it is in the set; boolean results only for isolated roots.
+f) **Undo history**: `History` keeps a label per step (`labels`, `futureLabels`); the
+   Edit menu lists them and undoes / redoes several steps at once.
+g) **Tree filter** and **F2 rename** (`tree.js`): the filter keeps the matching objects
+   and the containers around them, opened; F2 opens the rename field of the selected row.

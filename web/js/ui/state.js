@@ -2,9 +2,11 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v001.15';
+export const APP_VERSION = 'v001.16';
 export const DEFAULT_PREFS = {
   ghostOpacity: 0.28,  // the red ghosts of subtracted parts
+  overhangShow: false, // View → Overhangs
+  overhangAngle: 45,   // from the vertical
   openscadPath: '',
   translateStep: 1,
   rotateStep: 15,

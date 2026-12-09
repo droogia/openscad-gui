@@ -1055,24 +1055,30 @@ export function applyChanges(p, changes, policy = 'all') {
 // ---------------------------------------------------------------- undo / redo (spec §11)
 
 export class History {
-  constructor(limit = 200) { this.past = []; this.future = []; this.limit = limit; }
-  /** Call with the state *before* a change. */
-  record(state) {
-    this.past.push(JSON.stringify(state));
-    if (this.past.length > this.limit) this.past.shift();
+  constructor(limit = 200) { this.past = []; this.future = []; this.labels = []; this.futureLabels = []; this.limit = limit; }
+  /** A change was made: `before` is the project as JSON before it, `label` its name. */
+  push(before, label = 'Change') {
+    this.past.push(before);
+    this.labels.push(label);
+    if (this.past.length > this.limit) { this.past.shift(); this.labels.shift(); }
     this.future = [];
+    this.futureLabels = [];
   }
+  /** Call with the state *before* a change. */
+  record(state, label) { this.push(JSON.stringify(state), label); }
   undo(current) {
     if (!this.past.length) return null;
     this.future.push(JSON.stringify(current));
+    this.futureLabels.push(this.labels.pop());
     return JSON.parse(this.past.pop());
   }
   redo(current) {
     if (!this.future.length) return null;
     this.past.push(JSON.stringify(current));
+    this.labels.push(this.futureLabels.pop());
     return JSON.parse(this.future.pop());
   }
-  clear() { this.past = []; this.future = []; }
+  clear() { this.past = []; this.future = []; this.labels = []; this.futureLabels = []; }
 }
 
 /**
@@ -1188,4 +1194,39 @@ export function pasteClip(p, clip, list, index = list.length) {
   }
   list.splice(index, 0, ...c.nodes);
   return { ids, renamed };
+}
+
+// ---------------------------------------------------------------- export of a selection
+
+const PLACING = new Set(['group', 'for', 'mirror', 'scale', 'module']);
+
+/**
+ * A copy of the project with only the objects `ids` (and what is inside them), each still
+ * where it is in the model: the containers around it keep their placement (groups,
+ * loops, mirrors, scales) or become plain groups (booleans, hulls); the rest is left out.
+ * Parameters, shapes, the file's definitions and includes are kept.
+ */
+export function selectionProject(p, ids) {
+  const q = JSON.parse(JSON.stringify(p));
+  const chains = [];
+  for (const id of topmost(q, ids)) {
+    const path = pathTo(q, id);
+    if (!path.length) continue;
+    let node = JSON.parse(JSON.stringify(path[path.length - 1]));
+    node.visible = true;
+    delete node.modifier;
+    for (let k = path.length - 2; k >= 0; k--) {
+      const a = path[k];
+      const wrap = JSON.parse(JSON.stringify({ ...a, children: [] }));
+      if (!PLACING.has(a.type)) { wrap.type = 'group'; for (const key of Object.keys(wrap)) if (!['id', 'type', 'name', 'visible', 'translate', 'rotate', 'children', 'color'].includes(key)) delete wrap[key]; }
+      if (a.type === 'module') { wrap.type = 'group'; wrap.translate = [num(0), num(0), num(0)]; wrap.rotate = [num(0), num(0), num(0)]; }
+      wrap.visible = true;
+      delete wrap.modifier;
+      wrap.children = [node];
+      node = wrap;
+    }
+    chains.push(node);
+  }
+  q.root = chains;
+  return q;
 }

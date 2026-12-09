@@ -87,6 +87,65 @@ export function faceSnap(mode = 'face') {
   syncToolButtons();
 }
 
+/** Lay flat (L): click a face of the selected object; it turns to rest on that face on the bed. */
+export function layFlat() {
+  if (app.viewport.snapState) { const was = app.viewport.snapState.mode; stopFaceSnap(); if (was === 'flat') return; }
+  if (app.viewport.measureState) stopMeasure();
+  if (app.selection.length !== 1 || app.manual) { app.message('warning', 'Lay flat: select the one object to turn first.'); return; }
+  const info = app.scene.nodes.get(app.selection[0]);
+  if (!info || !info.visible) { app.message('warning', 'Lay flat: the selected object is hidden.'); return; }
+  if (lockedMessage(info.node.id, 'Lay flat')) return;
+  const around = M.pathTo(app.project, info.node.id).slice(0, -1);
+  if (around.some((a) => a.type === 'for' || a.type === 'module')) {
+    app.message('warning', 'Lay flat: the object is inside a loop or a shape; lay the loop or the linked copy flat instead.');
+    return;
+  }
+  snapId = info.node.id;
+  app.viewport.startFaceSnap([...M.walk([info.node])].map(({ node }) => node.id), 'flat');
+  syncToolButtons();
+}
+
+/**
+ * The clicked face turns to face down (the smallest turn), about the object's own origin;
+ * then the object drops so that its lowest point is at Z = 0. Its rotation becomes numbers.
+ */
+export function finishLayFlat(f) {
+  syncToolButtons();
+  const info = app.scene.nodes.get(snapId);
+  if (!info) return;
+  const n = f.face.normal;
+  // in the parent's frame: the turn that brings the face's normal to −Z (of the world)
+  const P = info.parent;
+  const Pinv = G.invert(P);
+  const norm = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
+  const nP = norm(G.applyDir(Pinv, n)), downP = norm(G.applyDir(Pinv, [0, 0, -1]));
+  const Q = G.rotationBetween(nP, downP);
+  const R = G.multiply(Q, G.rotationXYZ(info.r));
+  // the same rotation has two sets of angles: (x, y, z) and (x ± 180, 180 − y, z ± 180); keep the simpler
+  const wrap = (v) => { let r = ((v + 180) % 360 + 360) % 360 - 180; if (r <= -180 + 1e-9) r += 360; return r; };
+  const e1 = G.eulerFromMatrix(R).map(wrap);
+  const e2 = [wrap(e1[0] + 180), wrap(180 - e1[1]), wrap(e1[2] + 180)];
+  const cost = (e) => e.reduce((s, v) => s + Math.abs(v), 0);
+  const eul = (cost(e2) < cost(e1) - 1e-6 ? e2 : e1).map((v) => { const r = Math.round(v * 1e4) / 1e4; return Math.abs(r) < 1e-9 ? 0 : r; });
+  // where the object goes: the lowest point after the turn rests on the bed
+  const D = G.multiply(G.multiply(P, G.nodeMatrix(info.t, eul)), G.invert(info.world));
+  let low = Infinity;
+  for (const inst of app.scene.instances) {
+    if (!inst.mesh || !inst.visible || inst.role === 'subtract' || inst.role === 'intersect') continue;
+    let inside = false;
+    for (let u = inst; u; u = u.up) if (u === info) { inside = true; break; }
+    if (!inside) continue;
+    const W = G.multiply(D, inst.world), pos = inst.mesh.positions;
+    for (let i = 0; i < pos.length; i += 3) low = Math.min(low, G.applyPoint(W, [pos[i], pos[i + 1], pos[i + 2]])[2]);
+  }
+  const deltas = Number.isFinite(low) ? M.worldMoveDeltas(app.scene, snapId, [0, 0, -low]) : [];
+  const sets = ['x', 'y', 'z'].map((a, k) => ({ key: `rotate.${a}`, expr: num(eul[k]) }));
+  const name = info.node.name;
+  app.applyChanges('Lay flat', [{ id: snapId, sets, deltas }]).then((ok) => {
+    if (ok) app.message('ok', `Lay flat: “${name}” rests on the clicked face on the bed (rotation ${eul.map((v) => +v.toFixed(2)).join(', ')}).`);
+  });
+}
+
 export function stopFaceSnap() {
   app.viewport.stopFaceSnap();
   syncToolButtons();
@@ -173,9 +232,7 @@ app.commit = function commit(label, fn) {
     return false;
   }
   if (JSON.stringify(app.project) === before) { app.refresh(); return false; }
-  app.history.past.push(before);
-  if (app.history.past.length > app.history.limit) app.history.past.shift();
-  app.history.future = [];
+  app.history.push(before, label);
   changed();
   return true;
 };

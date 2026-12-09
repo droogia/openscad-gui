@@ -28,7 +28,31 @@ export function renderTree(el, app) {
     return;
   }
 
-  const build = (list, parent) => h('ul', {}, list.map((n, i) => {
+  // the filter: the matching objects and the groups around them (opened)
+  const words = String(app.treeFilter || '').toLowerCase().split(/\s+/).filter(Boolean);
+  let keep = null, hits = null;
+  if (words.length) {
+    keep = new Set(); hits = new Set();
+    const rec = (list, up) => {
+      for (const n of list) {
+        const text = `${n.name} ${n.type}`.toLowerCase();
+        if (words.every((w) => text.includes(w))) { hits.add(n.id); keep.add(n.id); for (const a of up) keep.add(a); }
+        if (n.children) rec(n.children, [...up, n.id]);
+      }
+    };
+    rec([...project.root, ...(project.modules || [])], []);
+    if (!keep.size) { el.append(h('div', { class: 'empty-hint', text: `No object matches “${app.treeFilter}”.` })); return; }
+  }
+  const nameEl = (n) => {
+    if (!hits || !hits.has(n.id)) return n.name;
+    const low = n.name.toLowerCase();
+    const w = words.find((x) => low.includes(x));
+    if (!w) return n.name;
+    const i = low.indexOf(w);
+    return [n.name.slice(0, i), h('mark', { text: n.name.slice(i, i + w.length) }), n.name.slice(i + w.length)];
+  };
+  const build = (list, parent) => h('ul', {}, list.filter((n) => !keep || keep.has(n.id)).map((n) => {
+    const i = list.indexOf(n);
     const sel = selection.includes(n.id);
     let tag = null;
     if (n.type === 'for') tag = h('span', { class: 'tag loop', text: n.variable, title: `Loop variable ${n.variable}` });
@@ -40,9 +64,9 @@ export function renderTree(el, app) {
       tag = h('span', { class: 'tag link', text: `${k} cop${k === 1 ? 'y' : 'ies'}`, title: 'Linked copies of this shape' });
     }
     else if (parent && parent.type === 'difference') tag = i === 0 ? h('span', { class: 'tag base', text: 'base' }) : h('span', { class: 'tag sub', text: '−' });
-    const name = h('span', { class: 'name', text: n.name, title: `${n.name} (${n.type})` });
+    const name = h('span', { class: 'name', title: `${n.name} (${n.type})` }, nameEl(n));
     const row = h('div', {
-      class: `row${sel ? ' sel' : ''}${app.primary === n.id ? ' primary' : ''}${n.visible ? '' : ' hidden'}${errIds.has(n.id) ? ' err' : ''}`,
+      class: `row${sel ? ' sel' : ''}${app.primary === n.id ? ' primary' : ''}${n.visible ? '' : ' hidden'}${errIds.has(n.id) ? ' err' : ''}${hits && !hits.has(n.id) ? ' dim' : ''}`,
       'data-id': n.id,
       onclick: (e) => app.select([n.id], { toggle: e.ctrlKey || e.metaKey, range: e.shiftKey }),
       ondblclick: () => rename(row, name, n, app),
@@ -86,7 +110,7 @@ export function renderTree(el, app) {
       class: 'lock', text: '🔒', title: 'Locked: the parts move only together. Click to unlock.',
       onclick: (e) => { e.stopPropagation(); app.commit('Unlock', () => { n.locked = false; }); },
     }) : null);
-    return h('li', {}, row, n.children && !collapsed.has(n.id) ? build(n.children, n) : null);
+    return h('li', {}, row, n.children && (keep || !collapsed.has(n.id)) ? build(n.children, n) : null);
   }));
   const tree = build(project.root, null);
   tree.className = 'tree';
@@ -108,6 +132,16 @@ export function renderTree(el, app) {
     app.moveTo(ids, null, 'inside');
   };
   el.querySelector('.row.primary')?.scrollIntoView({ block: 'nearest' });
+}
+
+/** F2: rename the selected object in the tree. */
+export function renameSelected(app) {
+  if (app.primary == null || app.manual) return;
+  const row = document.querySelector(`#tree .row[data-id="${app.primary}"]`);
+  const f = M.find(app.project, app.primary);
+  if (!row || !f) return;
+  row.scrollIntoView({ block: 'nearest' });
+  rename(row, row.querySelector('.name'), f.node, app);
 }
 
 function rename(row, nameEl, n, app) {

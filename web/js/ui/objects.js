@@ -245,9 +245,7 @@ app.nudge = async function nudge(id, key, delta, fromPointer = false) {
   };
   const finish = () => {
     if (!steps) return;
-    app.history.past.push(before);
-    if (app.history.past.length > app.history.limit) app.history.past.shift();
-    app.history.future = [];
+    app.history.push(before, `${kind}${steps > 1 ? ` ×${steps}` : ''}`);
     changed();
   };
   if (!step() || !held) { finish(); return; }
