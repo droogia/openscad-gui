@@ -12,7 +12,7 @@ The browser version can build, save and open projects. Launching OpenSCAD, rende
 checking and exporting need the desktop application (below), because a web page cannot
 start programs.
 
-Status: **v001.13** — all planned milestones, plus menus, section view, libraries (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
+Status: **v001.14** — all planned milestones, plus menus, section view, libraries, opening OpenSCAD files written by hand (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
 
 ## What the generated code looks like
 
@@ -246,11 +246,44 @@ If the offset is also used elsewhere you are asked whether to move all its users
 only this object. Rename an offset to make it a normal parameter.
 
 **Files.** A project is two files side by side: `name.scad` (plain OpenSCAD) and
-`name.scadgui.json` (the object tree). Open either of them. If the `.scad` was changed
-by hand since it was saved, you choose whether the tree or the edited code wins. A
-`.scad` without its `.scadgui.json` opens as plain code. Once saved, the files are
+`name.scadgui.json` (the object tree). Open either of them. Once saved, the files are
 written again after every change (Preferences → Automatic save), so OpenSCAD can follow
 along: in OpenSCAD enable **Design → Automatic Reload and Preview**.
+
+**OpenSCAD files written by hand.** Any `.scad` file can be opened, also one written
+without the GUI or edited outside it after it was saved:
+
+a) what the GUI knows becomes objects of the tree: cube, sphere, cylinder (cones, `d =`),
+   `translate` / `rotate`, union, difference, intersection, hull, minkowski, `mirror`,
+   `scale`, `for` loops over a range or a ± pair, text, extruded polygons, revolved
+   profiles and tori, imported STL files (with their scale), `{ … }` blocks (groups),
+   `*` (hidden);
+b) numbers at the top of the file (`width = 40;`) become parameters, with their
+   Customizer comments (`// [20:100]`) and descriptions; `$fn` becomes the quality;
+c) modules written in the file:
+   c.1) a module with no arguments made only of known objects becomes a **shape**, and
+        its calls **linked copies**;
+   c.2) any other module or function is kept word for word as a library of the file
+        (**Library → This file**, also in **Add → Library shape**): its calls become
+        library shapes with editable arguments;
+   c.3) the files it includes by a relative path are read too (desktop): their modules
+        are library shapes as well;
+d) anything else (`color()`, `offset()`, `projection()`, `if`, your own module with
+   children, …) becomes an **OpenSCAD code** object: kept as written, drawn by OpenSCAD
+   in the viewport (like an imported STL; a 2D result as a thin plate), movable and
+   turnable like any object, its code editable in its properties (**Edit code…**);
+   **Add → OpenSCAD code** makes a new one;
+e) other definitions (strings, lists, `$fa`, `echo`, an `include` in the middle of the
+   file) are kept as written, in their order, before the objects;
+f) the comment right above a statement is the object's name (a longer one its note);
+   the comments at the top and at the end of the file are kept.
+
+Saving rewrites the `.scad` in the GUI's layout (comments kept) and adds its
+`.scadgui.json`. If a saved project's `.scad` was edited outside the GUI, the edited file
+wins: the tree is read again from it (locked groups and other GUI-only settings are kept
+by object name). A file with a syntax error opens as manual source: fix it, then **Edit →
+Apply manual edits (rebuild the tree)**, which also turns any hand-edited source back
+into a tree.
 
 **Open in OpenSCAD** starts OpenSCAD on the project. **Export…** writes STL, 3MF, OFF or
 AMF through OpenSCAD.
@@ -287,7 +320,7 @@ them.
 
 Download `openscad-gui.exe` from the
 [Releases](https://github.com/droogia/openscad-gui/releases) page: every new version
-(`v001.13`, …) is built and published there automatically. It is a single portable
+(`v001.14`, …) is built and published there automatically. It is a single portable
 program, no installation: put it in the OpenSCAD folder, next to `openscad.exe`. It
 then finds OpenSCAD by itself and keeps its preferences next to it, in
 `openscad-gui-preferences.json` (if that folder cannot be written, they go to the
@@ -325,7 +358,9 @@ The tests cover expressions, parameters, offsets, code generation, project files
 acceptance test of the specification (§17). When `openscad` is on the PATH (or in the
 `OPENSCAD` environment variable) they also export models with OpenSCAD and check that
 its geometry matches the viewport's: rotation order and the facets of cylinders and
-spheres.
+spheres. The import tests read hand-written files and GUI-generated code back into a
+tree (the generated code must come back identical), and with OpenSCAD compare the
+geometry of a hand-written file with the code generated from it.
 
 ## Repository layout
 

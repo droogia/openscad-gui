@@ -1,6 +1,7 @@
 // Properties of the selected object (spec §5.2, §9.2).
 
-import { h } from './dom.js';
+import { h, formDialog } from './dom.js';
+import { parseScad, ScadSyntaxError } from '../core/scadparse.js';
 import { print, num, parse } from '../core/expr.js';
 import * as M from '../core/model.js';
 
@@ -193,6 +194,7 @@ export function renderProps(el, app) {
     scaleSection(box, app, n, info);
   }
   if (n.type === 'libcall') libSection(box, app, n);
+  if (n.type === 'code') codeSection(box, app, n);
   if (n.type === 'for') loopSection(box, app, n);
 
   // ---- placement
@@ -488,6 +490,35 @@ function libSection(box, app, n) {
   }
   const st = app.libStatus ? app.libStatus(n) : '';
   if (st) box.append(h('div', { class: 'note', text: st }));
+}
+
+// OpenSCAD code kept as it was written (from an opened file): shown, edited in a dialog
+function codeSection(box, app, n) {
+  box.append(h('h4', {}, 'OpenSCAD code ', h('small', { text: '— kept as written: OpenSCAD draws it' })));
+  box.append(h('pre', { class: 'codeview', text: n.code }));
+  box.append(h('div', { class: 'prop flags' }, h('label'), h('span', {},
+    h('button', { onclick: () => editCode(app, n), title: 'Change the code (Ctrl+Enter: OK)' }, 'Edit code…'))));
+  const st = app.libStatus ? app.libStatus(n) : '';
+  if (st) box.append(h('div', { class: 'note', text: st }));
+  box.append(h('div', { class: 'note', text: 'It can use the parameters and the modules of the file. Moving or turning it here adds a translate / rotate around it.' }));
+}
+
+export async function editCode(app, n) {
+  const code = await formDialog(`Code of “${n.name}”`, (form) => {
+    const ta = h('textarea', { class: 'libcode', rows: 20, spellcheck: 'false' });
+    ta.value = n.code;
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab') { e.preventDefault(); ta.setRangeText('    ', ta.selectionStart, ta.selectionEnd, 'end'); }
+    });
+    form.append(h('div', { class: 'hint', text: 'One or more OpenSCAD statements. Ctrl+Enter: OK.' }), ta);
+    setTimeout(() => ta.focus(), 0);
+    return () => {
+      try { parseScad(ta.value); } catch (e) { return { error: e instanceof ScadSyntaxError ? `Syntax error: ${e.message}` : String(e.message || e) }; }
+      return ta.value.replace(/\s+$/, '');
+    };
+  });
+  if (code == null || code === n.code) return;
+  app.commit(`Edit code of ${n.name}`, () => { n.code = code; });
 }
 
 // any OpenSCAD text

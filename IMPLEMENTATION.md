@@ -279,3 +279,39 @@ c) **Fonts**: the Rust command `list_fonts` reads the name tables (family and st
    IDs 1 and 2, as fontconfig) of the font files in the system font folders
    (ttf-parser); the browser uses `queryLocalFonts` when allowed, else a fixed list.
 d) **Recent files**: in the preferences (`recent`, `reopenLast`).
+
+## 16. Reading OpenSCAD files written by hand — v001.14
+
+a) **Parser** (`core/scadparse.js`): a tokenizer (names may start with a digit, as in
+   OpenSCAD) and a statement parser that keeps every statement's source span. Expressions
+   are not parsed here: each argument is kept as text with its span. Comments are
+   attached as `lead` (between the previous statement and this one), `trail` (same
+   line), file `header` (up to the last blank line before the first statement) and
+   `footer`.
+b) **Conversion** (`core/scadimport.js`), in order:
+   b.1) top level sorted into includes, assignments, module/function definitions,
+        objects; an `include` after other statements stays in place (with the
+        definitions), since what it defines may depend on what comes before;
+   b.2) parameters: numeric assignments whose names all resolve to other candidates or
+        to numeric library values (iterated until stable); the rest, `$` variables and
+        `echo`/`assert`, go to `project.defs` verbatim;
+   b.3) modules: parameterless ones made only of convertible statements → project
+        shapes; the others → `project.localLib` verbatim;
+   b.4) statements → nodes; transforms fold into the node (`translate` + `rotate` in the
+        GUI's order), a `for` takes the transforms directly inside it, the pattern
+        `for (m = [0, 1]) mirror([m, 0, 0])` is a mirror that keeps the original;
+        anything that does not convert (an `Opaque` exception) → a `code` node holding
+        the statement's text.
+c) **Code nodes**: rendered like library shapes, by OpenSCAD in the background, with the
+   includes, the parameters they need (also through the file's definitions and
+   modules), `defs` and `localLib`; relative `include`, `import` and `surface` paths are
+   made absolute for the temporary file. A 2D result is rendered again inside
+   `linear_extrude(0.5, center = true)`.
+d) **Code generation**: a plain group is a bare block `{ … }` (no geometry of its own)
+   so that it is read back as a group; the file's header and footer comments, its
+   definitions and its modules are written back.
+e) **Round trip**: generate → read → generate gives the same text (test in
+   `tests/import.test.js`). Checked against OpenSCAD on the 48 example files shipped
+   with OpenSCAD and 212 files of MCAD, Mendel90, PrusaMendel, obiscad and threads-scad:
+   the original and the regenerated code export the same geometry (volume and bounds;
+   SVG for 2D; echo output for files with no geometry).

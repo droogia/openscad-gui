@@ -28,6 +28,8 @@ export function highlight(line) {
 export function renderSource(el, app) {
   const mode = document.getElementById('source-mode');
   const btn = document.getElementById('manual-btn');
+  const apply = document.getElementById('apply-btn');
+  if (apply) apply.hidden = !app.manual;
   if (app.manual) {
     mode.textContent = 'MANUAL';
     mode.className = 'badge manual';

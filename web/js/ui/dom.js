@@ -85,7 +85,8 @@ export function formDialog(title, build, okLabel = 'OK') {
           h('button', { onclick: () => done(null) }, 'Cancel'),
           h('button', { class: 'primary', onclick: ok }, okLabel))));
     bg.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') { e.preventDefault(); ok(); }
+      // Enter confirms; in a multi-line text box it starts a new line (Ctrl+Enter confirms)
+      if (e.key === 'Enter' && e.target.tagName !== 'BUTTON' && (e.target.tagName !== 'TEXTAREA' || e.ctrlKey)) { e.preventDefault(); ok(); }
       if (e.key === 'Escape') { e.stopPropagation(); done(null); }
     });
     root().append(bg);

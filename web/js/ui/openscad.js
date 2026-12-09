@@ -9,7 +9,7 @@ import { showTab } from './commands.js';
 import { save, writeFiles } from './files.js';
 import { importAbs } from './imports.js';
 import { renderMessages, updateButtons } from './layout.js';
-import { libIncludes } from './libraries.js';
+import { absoluteFiles, libIncludes } from './libraries.js';
 import { $, APP_VERSION, app } from './state.js';
 
 // ---------------------------------------------------------------- OpenSCAD
@@ -62,7 +62,7 @@ export async function writeTemp(name) {
   const text = app.manual ? app.manual.text : generate(app.project, {
     title: `${app.file.name}.scad`, version: APP_VERSION, importPath: (f) => importAbs(f) || f, includes: libIncludes(),
   }).text;
-  await B.writeText(path, text);
+  await B.writeText(path, absoluteFiles(text));
   return path;
 }
 

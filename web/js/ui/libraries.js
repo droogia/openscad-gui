@@ -5,7 +5,7 @@ import { num, references, print } from '../core/expr.js';
 import { setExternal, dependencyOrder } from '../core/params.js';
 import { statementOf, moduleSource } from '../core/codegen.js';
 import { formatNumber } from '../core/expr.js';
-import { hashText } from '../core/project.js';
+import { hashText, dirName } from '../core/project.js';
 import * as B from './backend.js';
 import { formDialog, h, info, promptText } from './dom.js';
 import * as G from '../core/geometry.js';
@@ -64,6 +64,7 @@ app.scanLibraries = async function scanLibraries(report = false) {
       return { path, name: baseFile(path), error: String(e.message || e) };
     }
   }));
+  app.syncLocalLib(false);
   const values = new Map();
   for (const l of app.libs) for (const c of l.scan ? l.scan.constants : []) values.set(c.name, c.value);
   setExternal(values);
@@ -78,13 +79,29 @@ app.scanLibraries = async function scanLibraries(report = false) {
   app.refresh();
 };
 
+/**
+ * The modules and functions written in the opened .scad file itself (kept as they are):
+ * a library of this project only, listed as “This file”, with no include line.
+ */
+app.syncLocalLib = function syncLocalLib(sync = true) {
+  app.libs = app.libs.filter((l) => !l.local);
+  // the files the project's .scad includes by itself (read when it was opened)
+  const own = new Set([...(app.project.includesExtra || []).map((i) => i.path), ...[...String(app.project.defs || '').matchAll(/\b(?:include|use)\s*<([^>]+)>/g)].map((m) => m[1])]);
+  for (const l of [...(app.extraLibs || [])].reverse()) if (own.has(l.path)) app.libs.unshift(l);
+  const text = app.project && app.project.localLib;
+  if (text && text.trim()) {
+    try { app.libs.unshift({ path: '', name: 'This file', local: true, scan: scanLibrary(text) }); } catch { /* nothing to offer */ }
+  }
+  if (sync) syncLibNodes();
+};
+
 export const short = (t, n) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
 app.libraryMenu = function libraryMenu() {
   if (!app.libs.length) return [{ heading: 'No include files: Library → Include files…' }];
   return app.libs.map((l) => ({
-    icon: '📄', label: l.name, detail: l.scan ? `${l.scan.modules.length} shapes · ${l.scan.constants.filter((c) => !c.hidden).length} values` : 'cannot be read',
-    hint: l.path,
+    icon: l.local ? '✎' : '📄', label: l.name, detail: l.scan ? `${l.scan.modules.length} shapes · ${l.scan.constants.filter((c) => !c.hidden).length} values` : 'cannot be read',
+    hint: l.own ? `Included by the project's .scad file itself: ${l.path}` : l.local ? 'The modules written in the opened .scad file itself (kept as they are)' : l.path,
     sub: () => {
       if (!l.scan) return [{ heading: `Cannot read: ${l.error}` }];
       const items = [];
@@ -205,10 +222,44 @@ export const libCache = new Map(); // text hash → 'pending' | { mesh } | { err
 export const libQueue = [];
 export let libBusy = false, libRefreshTimer = null;
 
-/** The OpenSCAD text that renders one library shape alone (only what it needs). */
+// The background renders are written to the temporary folder: paths relative to the
+// project's .scad file (the opened file's own includes, import("x.stl") in kept code) are
+// made absolute. An include found next to the project is used from there; otherwise it is
+// left as it is, for OpenSCAD to find in its library folders.
+app.includeAbs = new Map(); // relative include path → absolute path
+
+/** After opening or saving: which of the file's own includes are next to it. */
+app.resolveIncludes = async function resolveIncludes() {
+  app.includeAbs = new Map();
+  const dir = app.file.scadPath ? dirName(app.file.scadPath) : null;
+  if (!B.isDesktop || !dir) return;
+  const inDefs = [...`${app.project.defs || ''}\n${app.manual ? app.manual.text : ''}`.matchAll(/\b(?:include|use)\s*<([^>]+)>/g)].map((m) => ({ path: m[1] }));
+  for (const inc of [...(app.project.includesExtra || []), ...inDefs]) {
+    if (/^([A-Za-z]:[\\/]|[\\/])/.test(inc.path) || app.includeAbs.has(inc.path)) continue;
+    try { if (await B.exists(dir + inc.path)) app.includeAbs.set(inc.path, (dir + inc.path).replace(/\\/g, '/')); } catch { /* keep it relative */ }
+  }
+  libCache.clear();
+};
+
+/** include <x.scad>, import("x.stl"), surface(file = "x.png") in kept code: relative paths made absolute. */
+export function absoluteFiles(text) {
+  const dir = app.file.scadPath ? dirName(app.file.scadPath).replace(/\\/g, '/') : null;
+  if (!dir) return text;
+  text = text.replace(/\b(include|use)(\s*)<([^>]+)>/g, (all, kw, sp, path) => (app.includeAbs.has(path) ? `${kw}${sp}<${app.includeAbs.get(path)}>` : all));
+  return text.replace(/\b(import|surface)(\s*\(\s*(?:file\s*=\s*)?)"([^"]+)"/g, (all, fn, mid, file) =>
+    (/^([A-Za-z]:[\\/]|[\\/])/.test(file) ? all : `${fn}${mid}"${dir}${file}"`));
+}
+
+/**
+ * The OpenSCAD text that renders one library shape, or one block of kept code, alone:
+ * the includes, the parameters it needs (directly or through the file's own definitions
+ * and modules), the definitions and modules of the opened file, then the statement.
+ */
 export function libScad(n, scope) {
   const p = app.project;
   const lines = libIncludes().map((i) => `include <${String(i.path).replace(/\\/g, '/')}>`);
+  for (const inc of p.includesExtra || []) lines.push(`${inc.kind} <${app.includeAbs.get(inc.path) || inc.path}>`);
+  const own = [p.defs, p.localLib].filter((t) => t && t.trim()).join('\n');
   // the parameters it uses, and the ones those use
   const byName = new Map(p.params.map((q) => [q.name, q]));
   const need = new Set();
@@ -218,27 +269,44 @@ export function libScad(n, scope) {
     for (const r of references(byName.get(name).expr)) visit(r);
   };
   for (const r of M.nodeRefs(n)) visit(r);
+  if (own) for (const r of M.rawRefs(own)) visit(r);
   for (const q of dependencyOrder(p.params)) if (need.has(q.name)) lines.push(`${q.name} = ${print(q.expr)};`);
   if (p.fn) lines.push(`$fn = ${print(p.fn)};`);
+  if (own) lines.push(absoluteFiles(own));
   if (scope) for (const [k, v] of Object.entries(scope)) if (M.nodeRefs(n).has(k)) lines.push(`${k} = ${v};`);
-  lines.push(...statementOf(n));
+  const st = statementOf(n);
+  lines.push(...(n.type === 'code' ? absoluteFiles(st.join('\n')).split('\n') : st));
   return lines.join('\n') + '\n';
 }
 
 export function libMesh(n, scope) {
   if (!B.isDesktop) return {};                         // browser: a placeholder, no error
-  if (!app.openscad.exe) return { error: 'OpenSCAD was not found: the shape cannot be drawn' };
+  if (!app.openscad.exe) return { error: `OpenSCAD was not found: the ${n.type === 'code' ? 'code' : 'shape'} cannot be drawn` };
+  const want = (text) => {
+    const key = hashText(text);
+    const c = libCache.get(key);
+    if (!c) {
+      libCache.set(key, 'pending');
+      libQueue.push({ key, text });
+      pumpLibQueue();
+      return null;
+    }
+    return c === 'pending' ? null : c;
+  };
   const text = libScad(n, scope);
-  const key = hashText(text);
-  const c = libCache.get(key);
-  if (!c) {
-    libCache.set(key, 'pending');
-    libQueue.push({ key, text });
-    pumpLibQueue();
-    return null;
+  const c = want(text);
+  if (!c) return null;
+  if (c.is2D && n.type === 'code') {
+    // the statement alone is 2D: draw it as a thin plate
+    const k = statementOf(n).length;
+    const body = text.split('\n');
+    const head = body.slice(0, body.length - 1 - k).join('\n');
+    const c2 = want(`${head}\nlinear_extrude(height = 0.5, center = true) {\n${body.slice(body.length - 1 - k).join('\n')}}\n`);
+    if (!c2) return null;
+    return c2.mesh ? Object.assign(c2.mesh, { flat: true }) : { error: c2.error || 'a 2D result that cannot be drawn' };
   }
-  if (c === 'pending') return null;
   if (c.is2D) return { error: `${n.module}() makes a 2D shape: tick “2D shape: extrude”`, is2D: true };
+  if (c.empty) return { error: 'this code makes no geometry', empty: true };
   return c.mesh || { error: c.error };
 }
 
@@ -254,6 +322,7 @@ export async function pumpLibQueue() {
     const out = await B.runOpenscad(app.openscad.exe, ['-o', stl, '--export-format', 'binstl', scad], `lib${key}`);
     const msg = `${out.stderr}\n${out.stdout}`;
     if (/not a 3D object|top level object is a 2D/i.test(msg)) libCache.set(key, { is2D: true });
+    else if (/top level object is empty/i.test(msg)) libCache.set(key, { empty: true });
     else if (out.code !== 0) {
       const err = (msg.split('\n').find((l) => /ERROR/.test(l)) || `OpenSCAD exit code ${out.code}`).replace(/^ERROR:\s*/, '');
       libCache.set(key, { error: err });

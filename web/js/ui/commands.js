@@ -5,7 +5,7 @@ import * as B from './backend.js';
 import { formDialog, h, info } from './dom.js';
 import { renderDeps } from './depview.js';
 import { currentText, redo, toggleManual, undo } from './app.js';
-import { newProject, open, openRecent, save } from './files.js';
+import { applyManual, newProject, open, openRecent, save } from './files.js';
 import { preferences, renderMessages, setPref } from './layout.js';
 import { addLibShape, saveAsLibraryShape } from './libraries.js';
 import { addPrimitive, copySelection, pasteClipboard, deleteSelection, dropToBed, duplicateSelection, originToCentre, originAtPoint, makeFitting, keyNudge, moveSelection, regularPrismDialog, unwrapSelection, wrapSelection } from './objects.js';
@@ -44,6 +44,7 @@ export function menus() {
       '-',
       { cmd: 'copySource', label: 'Copy the SCAD source' },
       { cmd: 'toggleManual', label: app.manual ? 'Discard manual edits' : 'Edit the source manually…' },
+      { cmd: 'applyManual', label: 'Apply manual edits (rebuild the tree)', enabled: !!app.manual, hint: 'Read the edited source into an object tree again' },
     ] },
     { title: 'Add', items: [
       { cmd: 'addCube', icon: '▣', label: 'Cube' },
@@ -58,6 +59,7 @@ export function menus() {
       '-',
       { cmd: 'addImport', icon: '⇩', label: 'Import STL…' },
       { label: 'Library shape', icon: '❏', sub: () => libraryItems('modules'), hint: 'Modules of the configured include files' },
+      { cmd: 'addCode', icon: '{}', label: 'OpenSCAD code', detail: 'any statements', hint: 'A block of OpenSCAD code, drawn by OpenSCAD' },
     ] },
     { title: 'Combine', items: [
       { cmd: 'wrapUnion', icon: '∪', label: 'Union' },
@@ -189,6 +191,8 @@ export const COMMANDS = {
   addCube: () => addPrimitive('cube'), addCylinder: () => addPrimitive('cylinder'), addSphere: () => addPrimitive('sphere'),
   addTorus: () => addPrimitive('torus'), addPrism: () => addPrimitive('prism'), addRegular: () => regularPrismDialog(), addRevolve: () => addPrimitive('revolve'),
   addText: () => addPrimitive('text'),
+  addCode: () => { const n = addPrimitive('code'); if (n) app.editCode(n); },
+  applyManual,
   addImport: async () => { const n = addPrimitive('import'); if (n && !(await app.chooseImport(n))) app.message('info', 'Choose the STL file in the properties (Browse…).'); },
   wrapUnion: () => wrapSelection('union'), wrapDifference: () => wrapSelection('difference'),
   wrapIntersection: () => wrapSelection('intersection'), wrapGroup: () => wrapSelection('group'),

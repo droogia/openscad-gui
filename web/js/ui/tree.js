@@ -3,7 +3,7 @@
 import { h } from './dom.js';
 import * as M from '../core/model.js';
 
-const ICON = { cube: '▣', cylinder: '⌭', sphere: '◯', torus: '◎', prism: '⬠', revolve: '⏚', text: 'T', import: '⇩', group: '⊞', union: '∪', difference: '∖', intersection: '∩', for: '∀', hull: '⬡', minkowski: '⊕', mirror: '⇋', scale: '⤢', module: '❖', instance: '⧈', libcall: '❏' };
+const ICON = { cube: '▣', cylinder: '⌭', sphere: '◯', torus: '◎', prism: '⬠', revolve: '⏚', text: 'T', import: '⇩', group: '⊞', union: '∪', difference: '∖', intersection: '∩', for: '∀', hull: '⬡', minkowski: '⊕', mirror: '⇋', scale: '⤢', module: '❖', instance: '⧈', libcall: '❏', code: '{}' };
 const collapsed = new Set();
 let dragIds = null;
 

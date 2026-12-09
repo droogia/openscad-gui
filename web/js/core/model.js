@@ -16,14 +16,14 @@ import { validateName, evaluateParams, lookupIn, dependencyOrder } from './param
 import * as G from './geometry.js';
 
 export const FORMAT = 1;
-export const PRIMITIVES = ['cube', 'cylinder', 'sphere', 'torus', 'prism', 'revolve', 'text', 'import', 'libcall'];
+export const PRIMITIVES = ['cube', 'cylinder', 'sphere', 'torus', 'prism', 'revolve', 'text', 'import', 'libcall', 'code'];
 export const CONTAINERS = ['group', 'union', 'difference', 'intersection', 'for', 'hull', 'minkowski', 'mirror', 'scale'];
 /** Containers whose type can be switched in the properties (they have no fields of their own). */
 export const SWITCHABLE = ['group', 'union', 'difference', 'intersection', 'hull', 'minkowski'];
 export const LOOP_LIMIT = 500; // iterations drawn per loop
 export const TYPE_LABEL = {
   cube: 'Cube', cylinder: 'Cylinder', sphere: 'Sphere', torus: 'Torus', prism: 'Prism', revolve: 'Revolved',
-  text: 'Text', import: 'Imported STL', libcall: 'Library shape', group: 'Group',
+  text: 'Text', import: 'Imported STL', libcall: 'Library shape', code: 'Code', group: 'Group',
   union: 'Union', difference: 'Difference', intersection: 'Intersection', for: 'For',
   hull: 'Hull', minkowski: 'Minkowski', mirror: 'Mirror', scale: 'Scale', module: 'Shape', instance: 'Linked copy',
 };
@@ -60,6 +60,8 @@ export function makeNode(p, type) {
     // of each argument given (any OpenSCAD value: numbers, vectors, strings…);
     // extrude: height for a 2D module (linear_extrude), or null
     case 'libcall': Object.assign(n, { module: '', file: '', args: {}, extrude: null, center: true }); break;
+    // OpenSCAD code kept as it is (from an opened file): drawn by OpenSCAD
+    case 'code': Object.assign(n, { code: 'cube(10);' }); break;
     // mirror([1, 0, 0]) across the plane through the origin; keep: also the original
     case 'mirror': Object.assign(n, { axis: 'x', keep: true, children: [] }); break;
     case 'scale': Object.assign(n, { factor: [num(1), num(1), num(1)], children: [] }); break;
@@ -69,6 +71,8 @@ export function makeNode(p, type) {
       // use the variable); the children are the template
       Object.assign(n, { variable: 'i', mode: 'range', start: num(0), end: num(3), step: num(1), value: num(10), children: [] });
       break;
+    // a linked copy of a project shape (module: the shape's id)
+    case 'instance': n.module = null; break;
     default: n.children = [];
   }
   // a locked group moves only as a whole: its parts cannot be moved or turned on their own
@@ -325,6 +329,7 @@ export function nodeRefs(n) {
   const out = new Set();
   for (const s of activeSlots(n)) for (const r of references(s.get())) out.add(r);
   if (n.type === 'libcall') for (const v of Object.values(n.args)) for (const r of rawRefs(v)) out.add(r);
+  if (n.type === 'code') for (const r of rawRefs(n.code)) out.add(r);
   return out;
 }
 
@@ -336,6 +341,7 @@ export function usages(p, name) {
   for (const { node } of walk(trees(p))) {
     const keys = activeSlots(node).filter((s) => references(s.get()).has(name)).map((s) => s.key);
     if (node.type === 'libcall') for (const [k, v] of Object.entries(node.args)) if (!argParts(v) && rawRefs(v).has(name)) keys.push(`arg.${k}`);
+    if (node.type === 'code' && rawRefs(node.code).has(name)) keys.push('code');
     if (keys.length) nodes.push({ node, keys });
   }
   const params = p.params.filter((q) => references(q.expr).has(name)).map((q) => q.name);
@@ -363,6 +369,7 @@ export function renameParam(p, from, to) {
   for (const { node } of walk(trees(p))) {
     for (const s of slots(node)) s.set(rename(s.get(), from, to));
     if (node.type === 'libcall') for (const k of Object.keys(node.args)) node.args[k] = renameRaw(node.args[k], from, to);
+    if (node.type === 'code') node.code = renameRaw(node.code, from, to);
   }
 }
 
@@ -860,6 +867,12 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
         info.placeholder = !(m && m.positions);
         info.pending = m === null && !!n.module;
         if (n.extrude) val(n, 'extrude', n.extrude, 1);
+      } else if (n.type === 'code') {
+        const m = libMesh(n, scope);
+        if (m && m.error) report(n.id, 'code', m.error);
+        info.mesh = m && m.positions ? m : G.cubeMesh([10, 10, 10], true);
+        info.placeholder = !(m && m.positions);
+        info.pending = m === null;
       } else if (n.type === 'import') {
         const m = n.file ? importMesh(n) : null;
         if (m && m.error) report(n.id, 'file', m.error);

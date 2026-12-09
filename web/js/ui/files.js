@@ -8,6 +8,9 @@ import { currentText } from './app.js';
 import { updateTitle } from './layout.js';
 import { scheduleCheck } from './openscad.js';
 import { $, app } from './state.js';
+import { importScad } from '../core/scadimport.js';
+import { ScadSyntaxError } from '../core/scadparse.js';
+import { scanLibrary } from '../core/library.js';
 
 // ---------------------------------------------------------------- files
 
@@ -32,7 +35,10 @@ export function loadProject(project, file, manual = null) {
   app.file = { ...file, dirty: false };
   app.messages = [];
   $('source').replaceChildren();
+  app.includeAbs = new Map();
+  if (app.syncLocalLib) app.syncLocalLib();
   app.refresh();
+  if (app.resolveIncludes) app.resolveIncludes().then(() => app.refresh());
   app.viewport.setView('iso');
   scheduleCheck();
 }
@@ -68,13 +74,15 @@ export async function openPath(path) {
   if (!hasJson) {
     if (/\.json$/i.test(path)) throw new Error(`${path} not found`);
     const text = await B.readText(scadPath);
-    loadProject(M.newProject(), { name: base, scadPath, jsonPath: null }, { text, noModel: true });
-    app.message('warning', `${base}.scad has no .scadgui.json next to it: it is shown as plain code (no object tree).`);
+    await scanOwnIncludes(text, dir);
+    openScadText(text, { name: base, scadPath, jsonPath: `${dir}${base}.scadgui.json` });
+    rememberRecent(scadPath);
     return;
   }
   const d = deserialize(await B.readText(jsonPath));
   if (d.scad) scadPath = `${dir}${d.scad}`;
   const scadText = (await B.exists(scadPath)) ? await B.readText(scadPath) : null;
+  await scanOwnIncludes(scadText || '', dir);
   await finishOpen(d, scadText, { name: base, scadPath, jsonPath });
   rememberRecent(scadPath);
 }
@@ -121,8 +129,8 @@ export async function openBrowser() {
   const scads = files.filter((f) => /\.scad$/i.test(f.name));
   if (!json) {
     const s = scads[0];
-    loadProject(M.newProject(), { name: baseName(s.name), scadPath: null, jsonPath: null }, { text: s.text, noModel: true });
-    app.message('warning', `${s.name} was opened without its .scadgui.json: it is shown as plain code. Select both files to get the object tree.`);
+    app.extraLibs = [];
+    openScadText(s.text, { name: baseName(s.name), scadPath: null, jsonPath: null });
     return;
   }
   const d = deserialize(json.text);
@@ -132,23 +140,117 @@ export async function openBrowser() {
 
 export async function finishOpen(d, scadText, file) {
   if (scadText != null && hashText(scadText) !== d.scadHash) {
-    const r = await ask('The .scad file was edited outside OpenSCAD GUI',
-      `${file.name}.scad no longer matches the code generated from the object tree.\n\nKeep the object tree (the hand edits are replaced when you save), or open the edited code as manual source (the tree stays locked until you discard the manual edits)?`,
-      [
-        { label: 'Use the object tree', value: 'model' },
-        { label: 'Keep the edited code', value: 'manual', primary: true },
-      ]);
-    if (r === 'manual') {
+    // edited outside the GUI: the edited code wins, read back into an object tree
+    let r;
+    try { r = readScad(scadText); } catch (e) {
       loadProject(d.project, file, { text: scadText, noModel: false });
-      app.file.dirty = false;
-      app.message('warning', `${file.name}.scad contains hand edits: source in manual mode.`);
+      app.message('warning', `${file.name}.scad was edited outside OpenSCAD GUI and ${syntaxText(e)}: it is shown as manual source. Fix it and use “Apply manual edits”, or “Discard manual edits” to return to the saved object tree.`);
       return;
     }
-    if (r !== 'model') return;
+    keepSettings(d.project, r.project);
+    loadProject(r.project, file);
+    app.message('warning', `${file.name}.scad was edited outside OpenSCAD GUI: the object tree was read again from it. ${reportText(r.report)}`);
+    for (const w of r.report.warnings) app.message('warning', w);
+    return;
   }
   loadProject(d.project, file);
   if (scadText == null) app.message('warning', `${file.name}.scad was not found: it is written again when you save.`);
   app.message('ok', `Opened ${file.name}.`);
+}
+
+// ---- OpenSCAD files written by hand (or edited outside the GUI)
+
+/** importScad with the include files configured in the preferences and the file's own. */
+export function readScad(text) {
+  const libModules = new Map();
+  for (const l of [...app.libs.filter((x) => !x.local), ...(app.extraLibs || [])]) {
+    if (!l.scan) continue;
+    for (const m of l.scan.modules) if (!libModules.has(m.name)) libModules.set(m.name, { params: m.params.map((q) => q.name), file: l.path });
+  }
+  return importScad(text, { libModules, libPaths: app.prefs.libraries || [] });
+}
+
+/**
+ * The files the opened .scad includes by a path relative to it (desktop): read, so that
+ * their modules become library shapes. They stay the file's own includes (not added to
+ * the preferences).
+ */
+export async function scanOwnIncludes(text, dir) {
+  app.extraLibs = [];
+  if (!B.isDesktop || !dir) return;
+  const configured = new Set((app.prefs.libraries || []).map((x) => x.replace(/\\/g, '/').toLowerCase()));
+  const seen = new Set();
+  for (const m of text.matchAll(/^\s*(?:include|use)\s*<([^>]+)>/gm)) {
+    const rel = m[1];
+    if (seen.has(rel) || configured.has(rel.replace(/\\/g, '/').toLowerCase()) || /^([A-Za-z]:[\\/]|[\\/])/.test(rel)) continue;
+    seen.add(rel);
+    try {
+      if (!(await B.exists(dir + rel))) continue;
+      app.extraLibs.push({ path: rel, name: `${rel} (included by the file)`, local: true, own: true, scan: scanLibrary(await B.readText(dir + rel)) });
+    } catch { /* not readable: its calls stay code */ }
+  }
+}
+
+const syntaxText = (e) => (e instanceof ScadSyntaxError ? `has a syntax error (${e.message})` : `could not be read (${e.message || e})`);
+
+/** One line about what was read. */
+export function reportText(r) {
+  const parts = [`${r.objects} object${r.objects === 1 ? '' : 's'}`];
+  if (r.code) parts.push(`${r.code} kept as code`);
+  if (r.params) parts.push(`${r.params} parameter${r.params === 1 ? '' : 's'}`);
+  if (r.shapes) parts.push(`${r.shapes} shape${r.shapes === 1 ? '' : 's'} with linked copies`);
+  if (r.modules) parts.push(`${r.modules} module${r.modules === 1 ? '' : 's'}/function${r.modules === 1 ? '' : 's'} of the file`);
+  if (r.defs) parts.push(`${r.defs} other definition${r.defs === 1 ? '' : 's'}`);
+  return `Read: ${parts.join(', ')}.`;
+}
+
+/** A plain .scad file (no .scadgui.json): read into an object tree. */
+export function openScadText(text, file) {
+  let r;
+  try { r = readScad(text); } catch (e) {
+    loadProject(M.newProject(), { ...file, jsonPath: null }, { text, noModel: true });
+    app.message('warning', `${file.name}.scad ${syntaxText(e)}: it is shown as plain code. Fix it and use “Apply manual edits” to build the object tree.`);
+    return;
+  }
+  loadProject(r.project, file);
+  app.message('ok', `Opened ${file.name}.scad (written without OpenSCAD GUI). ${reportText(r.report)} Saving rewrites it in the GUI's layout, comments included, and adds ${file.name}.scadgui.json.`);
+  for (const w of r.report.warnings) app.message('warning', w);
+}
+
+/**
+ * After reading an edited file again: what only the object tree knew (locked groups,
+ * library-shape hints, the project's settings) is carried over by object name and type.
+ */
+function keepSettings(old, now) {
+  for (const k of Object.keys(old)) if (!(k in now)) now[k] = old[k];
+  const byKey = new Map();
+  for (const { node } of M.walk(M.trees(old))) byKey.set(`${node.type}\u0000${node.name}`, node);
+  for (const { node } of M.walk(M.trees(now))) {
+    const o = byKey.get(`${node.type}\u0000${node.name}`);
+    if (!o) continue;
+    if ('locked' in o && 'locked' in node) node.locked = o.locked;
+    if (node.type === 'libcall' && o.like && !node.like) node.like = o.like;
+    if (node.type === 'import' && o.uniform != null && node.scale && node.scale.every((e) => JSON.stringify(e) === JSON.stringify(node.scale[0]))) node.uniform = o.uniform;
+  }
+}
+
+/** Manual source → object tree again (the edited code is read like an opened file). */
+export async function applyManual() {
+  if (!app.manual) return;
+  if (app.file.scadPath) await scanOwnIncludes(app.manual.text, dirName(app.file.scadPath));
+  let r;
+  try { r = readScad(app.manual.text); } catch (e) {
+    app.message('error', `The source ${syntaxText(e)}: the object tree was not rebuilt.`);
+    return;
+  }
+  const keep = app.file;
+  const old = app.manual.noModel ? null : app.project;
+  if (old) keepSettings(old, r.project);
+  loadProject(r.project, { ...keep, jsonPath: keep.jsonPath || (keep.scadPath ? keep.scadPath.replace(/\.scad$/i, '.scadgui.json') : null) });
+  app.file.dirty = true;
+  updateTitle();
+  app.message('ok', `Object tree rebuilt from the source. ${reportText(r.report)}`);
+  for (const w of r.report.warnings) app.message('warning', w);
 }
 
 export async function save(as) {
@@ -163,6 +265,7 @@ export async function save(as) {
       app.file.jsonPath = path.replace(/\.scad$/i, '.scadgui.json');
       if (app.manual) app.manual.noModel = false;
       app.refresh();
+      if (app.resolveIncludes) app.resolveIncludes().then(() => app.refresh());
     }
     await writeFiles();
     rememberRecent(app.file.scadPath);

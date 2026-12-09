@@ -8,7 +8,7 @@ import * as B from './backend.js';
 import { h, info, ask } from './dom.js';
 import { Viewport } from './viewport.js';
 import { renderTree } from './tree.js';
-import { renderProps } from './props.js';
+import { renderProps, editCode } from './props.js';
 import { renderParams } from './params-panel.js';
 import { renderSource } from './source-panel.js';
 import { renderDeps } from './depview.js';
@@ -110,6 +110,7 @@ export function lockedMessage(id, what) {
   return true;
 }
 app.lockedMessage = lockedMessage;
+app.editCode = (n) => editCode(app, n);
 
 export function pickTarget(hitId, drill, chain = []) {
   // the clicked object's path: through the linked copies it is reached by, the path
