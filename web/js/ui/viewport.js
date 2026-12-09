@@ -191,6 +191,7 @@ export class Viewport {
       if (x.userData.ghost === 'face') x.material.opacity = o;
       if (x.userData.ghost === 'edge') x.material.opacity = Math.min(0.8, 0.2 + o);
     });
+    this.render(); // the view is drawn on demand: show it now, not at the next interaction
   }
 
   update(evaluated, selection, gizmo = null) {
