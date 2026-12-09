@@ -118,7 +118,7 @@ export function renderStatus(text, cls = '') {
 
 export async function render() {
   if (!B.isDesktop) { renderStatus('Rendering needs the desktop application (OpenSCAD cannot be started from a web page).', 'bad'); app.desktopDialog?.('Render with OpenSCAD'); return; }
-  if (!needOpenscad()) { renderStatus('OpenSCAD was not found: Edit → Preferences → OpenSCAD executable.', 'bad'); return; }
+  if (!needOpenscad()) { renderStatus('OpenSCAD was not found: File → Preferences → OpenSCAD executable.', 'bad'); return; }
   const source = app.manual ? app.manual.text : app.gen.text;
   renderStatus('OpenSCAD is rendering… (Esc in Messages or the status bar cancels)', 'busy');
   try {

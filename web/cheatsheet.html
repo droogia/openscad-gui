@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenSCAD GUI — cheatsheet</title>
+<style>
+  :root {
+    --bg: #0b0d0c; --panel: #141816; --line: #2b352f; --text: #d7e0da; --dim: #8fa198;
+    --acid: #39ff14; --key: #ffd166;
+    --mono: Consolas, "Cascadia Mono", "DejaVu Sans Mono", "Courier New", monospace;
+  }
+  * { box-sizing: border-box; }
+  html { font-size: 17px; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: "Segoe UI", system-ui, sans-serif; line-height: 1.35; }
+  header { display: flex; align-items: baseline; gap: 1em; padding: .7em 1.2em; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 1; }
+  header h1 { margin: 0; font: 600 1.25rem var(--mono); color: var(--acid); letter-spacing: .04em; }
+  header .ver { font: italic .95rem var(--mono); color: var(--dim); }
+  header .tools { margin-left: auto; display: flex; gap: .5em; }
+  button { font: inherit; color: var(--text); background: #1a1f1c; border: 1px solid var(--line); border-radius: 3px; padding: .25em .8em; cursor: pointer; }
+  button:hover { border-color: var(--acid); color: var(--acid); }
+  main { columns: 24em auto; column-gap: 1.6em; padding: 1em 1.2em 2em; }
+  section { break-inside: avoid; margin: 0 0 1.1em; padding: .6em .8em .7em; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
+  h2 { margin: 0 0 .45em; font: 600 .95rem var(--mono); color: var(--acid); text-transform: uppercase; letter-spacing: .06em; }
+  table { width: 100%; border-collapse: collapse; }
+  td { vertical-align: top; padding: .17em 0; }
+  td:first-child { white-space: nowrap; padding-right: .8em; width: 1%; }
+  kbd, code { font-family: var(--mono); font-size: .92em; }
+  kbd { color: var(--key); }
+  code { color: #9fe7ff; }
+  p { margin: .3em 0; }
+  ul { margin: .2em 0; padding-left: 1.1em; }
+  li { margin: .12em 0; }
+  .sw { display: inline-block; width: 1.05em; height: 1.05em; border-radius: 2px; vertical-align: -.15em; margin-right: .45em; border: 1px solid rgba(255, 255, 255, .25); }
+  .dash { background: repeating-linear-gradient(90deg, #c8d0d4 0 4px, transparent 4px 7px); height: 2px; border: 0; vertical-align: .25em; }
+  .tag { font: .85em var(--mono); padding: 0 .35em; border-radius: 3px; border: 1px solid; }
+  .small { color: var(--dim); font-size: .9em; }
+  footer { padding: 0 1.2em 1.5em; color: var(--dim); font-size: .9em; }
+  footer a { color: var(--acid); }
+
+  /* paper: white, A4 landscape, three columns */
+  @media print {
+    @page { size: A4 landscape; margin: 9mm; }
+    html { font-size: 7.6pt; }
+    body { background: #fff; color: #000; }
+    header { position: static; background: #fff; border-bottom: 1px solid #000; padding: 0 0 .4em; }
+    header h1 { color: #000; }
+    header .ver, .small, footer { color: #444; }
+    header .tools { display: none; }
+    main { columns: 3; column-gap: 1.2em; padding: .6em 0 0; }
+    section { background: #fff; border: 1px solid #999; padding: .4em .55em .5em; margin-bottom: .7em; }
+    h2 { color: #000; }
+    kbd { color: #000; font-weight: 700; }
+    code { color: #000; }
+    .sw { border-color: #555; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .dash { background: repeating-linear-gradient(90deg, #555 0 4px, transparent 4px 7px); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    footer { padding: .4em 0 0; }
+    footer a { color: #000; }
+  }
+</style>
+<script type="module" src="js/cheatsheet.js"></script>
+</head>
+<body>
+<header>
+  <h1>&gt; OpenSCAD GUI_ cheatsheet</h1>
+  <span class="ver" id="ver"></span>
+  <span class="tools">
+    <button id="print" title="Print (A4 landscape, white)">🖨 Print</button>
+  </span>
+</header>
+
+<main>
+  <!-- the shortcut tables are filled in from js/ui/shortcuts.js -->
+  <div id="shortcuts"></div>
+
+  <section>
+    <h2>Viewport colours</h2>
+    <table>
+      <tr><td><span class="sw" style="background:#b7c3c8"></span>Grey</td><td>Solid objects (or their <code>color()</code>)</td></tr>
+      <tr><td><span class="sw" style="background:#39ff14"></span>Green</td><td>Selected; a face snap face that is parallel</td></tr>
+      <tr><td><span class="sw" style="background:#ff4040;opacity:.6"></span>Red ghost</td><td>Subtracted by a difference (transparency: the slider at the end of the view bar)</td></tr>
+      <tr><td><span class="sw" style="background:#3ec8ff;opacity:.6"></span>Cyan ghost</td><td>A part of an intersection</td></tr>
+      <tr><td><span class="sw" style="background:#c8d0d4;opacity:.35"></span>Pale ghost</td><td>A part inside a hull or a minkowski</td></tr>
+      <tr><td><span class="sw" style="background:#8a8a8a;opacity:.6"></span>Grey ghost</td><td>Placeholder: a library shape or code still being drawn by OpenSCAD</td></tr>
+      <tr><td><span class="sw" style="background:#b050ff"></span>Violet</td><td><code>#</code> highlight modifier</td></tr>
+      <tr><td><span class="sw dash"></span>Dashed</td><td><code>%</code> background modifier (left out of the model)</td></tr>
+      <tr><td><span class="sw" style="background:#ff8c1a"></span>Orange</td><td>Overhangs (View → Overhangs)</td></tr>
+      <tr><td><span class="sw" style="background:#ffb347"></span>Orange line</td><td>Printer bed outline; red when the model does not fit</td></tr>
+      <tr><td><span class="sw" style="background:#ff5050"></span>Red face</td><td>Face snap: the face is not parallel to the first one</td></tr>
+      <tr><td>X Y Z</td><td><span style="color:#ff5555">red</span>, <span style="color:#55dd55">green</span>, <span style="color:#5599ff">blue</span> (axes, gizmo, centre lines)</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>Tools</h2>
+    <table>
+      <tr><td>Face snap <kbd>S</kbd></td><td>Two faces on one plane (against or flush); Center also centres them</td></tr>
+      <tr><td>Axis snap <kbd>A</kbd></td><td>Share an axis: a peg into a hole; X / Y / Z: an origin axis</td></tr>
+      <tr><td>Lay flat <kbd>L</kbd></td><td>The clicked face rests on the bed</td></tr>
+      <tr><td>Drop to bed <kbd>B</kbd></td><td>Lowest point at Z = 0</td></tr>
+      <tr><td>Align</td><td>Properties → Align: min / centre / max on X, Y, Z</td></tr>
+      <tr><td>Measure <kbd>M</kbd></td><td>Two points; corners snap</td></tr>
+      <tr><td>Isolate <kbd>H</kbd></td><td>Only the selection in the viewport</td></tr>
+      <tr><td>Section</td><td>View → Cut along X / Y / Z</td></tr>
+      <tr><td>Origin</td><td>Tools → Origin to the centre / at a point (where a group turns)</td></tr>
+      <tr><td>Add clearance</td><td>Holes grow by a <code>fit</code> parameter (r + fit, size + 2·fit)</td></tr>
+      <tr><td>Pattern…</td><td>Combine → rows, grids, circles, mirrored pairs</td></tr>
+    </table>
+    <p class="small">Snapping, Align and Drop to bed write expressions from the other object's parameters when they can (Preferences → Parametric snapping).</p>
+  </section>
+
+  <section>
+    <h2>Values in every field</h2>
+    <table>
+      <tr><td><code>12.5</code></td><td>A number</td></tr>
+      <tr><td><code>wall</code></td><td>A parameter, a loop variable or a library value</td></tr>
+      <tr><td><code>size - 2 * wall</code></td><td>An expression: <code>+ - * / % ^</code> and parentheses</td></tr>
+      <tr><td>Functions</td><td><code>sin cos tan asin acos atan atan2 sqrt abs sign floor ceil round exp ln log pow min max</code>, constant <code>PI</code> (angles in degrees)</td></tr>
+      <tr><td><b>P</b></td><td>Turns the value into a named parameter</td></tr>
+      <tr><td>Arrows</td><td>− + ← → ↙ ↗ ↓ ↑ ↻ ↺: one step (Shift ×10, 90°); on an expression they add a named offset (<code>offset001</code>)</td></tr>
+    </table>
+    <p class="small">A name that does not exist yet is offered for creation. A shared offset asks whether to move all its users.</p>
+  </section>
+
+  <section>
+    <h2>Object tree</h2>
+    <table>
+      <tr><td><span class="tag" style="color:#ffb347">base</span> <span class="tag" style="color:#ff6060">−</span></td><td>In a difference: the first child is the base, the others are subtracted (▲ ▼ change the order)</td></tr>
+      <tr><td><span class="tag" style="color:#5fd4ff">i</span></td><td>A loop and its variable</td></tr>
+      <tr><td><span class="tag" style="color:#5fd4ff">2 copies</span></td><td>A shape and its linked copies (change it once, all follow)</td></tr>
+      <tr><td>🔒</td><td>Locked group: its parts move only together (click to unlock)</td></tr>
+      <tr><td>◉ ○</td><td>Visible / hidden</td></tr>
+      <tr><td>Drag</td><td>Reorder; drop on the middle of a group's row to put it inside</td></tr>
+      <tr><td>⇥ In · ⇤ Out</td><td>Into the group just above · out of its group</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>Objects and operations</h2>
+    <ul>
+      <li><b>Add</b>: cube, cylinder / cone, sphere, torus, regular prism, prism (any outline), revolved profile, text, imported STL, library shape, OpenSCAD code.</li>
+      <li><b>Combine</b>: union, difference (first = base), intersection, hull, minkowski, group, loop, pattern, mirror (optionally keeping the original), scale.</li>
+      <li><b>Properties</b>: sizes, translation, rotation (X, then Y, then Z, about the object's own origin), Color, Modifier (<code>#</code> / <code>%</code>), <code>$fn</code>, Visible, Locked.</li>
+      <li><b>Loops</b>: a range <code>[from : step : to]</code>, a pair <code>[-d, d]</code> or a list <code>[a, b, c]</code>.</li>
+      <li><b>Linked copies</b> (Ctrl+Shift+D): one shape, many placements.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Opening an OpenSCAD file</h2>
+    <p>Any <code>.scad</code> opens, also one written by hand:</p>
+    <ul>
+      <li><b>Objects</b>: cube, sphere, cylinder, translate, rotate, the booleans, hull, minkowski, mirror, scale, <code>for</code>, text and polygon extrusions, revolutions and tori, STL imports, <code>{ }</code> blocks, <code>color()</code>, <code>* # %</code>.</li>
+      <li><b>Parameters</b>: numbers at the top, with Customizer comments; <code>$fn</code>: the quality.</li>
+      <li><b>Modules</b>: without arguments → shapes with linked copies; the others → <b>Library → This file</b> (library shapes).</li>
+      <li><b>Code objects</b>: anything else, kept as written and drawn by OpenSCAD (Edit code… in its properties).</li>
+      <li><b>Comments</b>: the one above a statement names the object.</li>
+    </ul>
+    <p class="small">Saving rewrites it in the GUI's layout (comments kept); the first time, the original is kept as <code>name.scad.bak</code>.</p>
+  </section>
+
+  <section>
+    <h2>Project files</h2>
+    <table>
+      <tr><td><code>name.scad</code></td><td>Plain OpenSCAD, readable; OpenSCAD can follow it (Automatic Reload)</td></tr>
+      <tr><td><code>name.scadgui.json</code></td><td>The object tree, next to it</td></tr>
+      <tr><td><code>name.scad.bak</code></td><td>A hand-written file as it was, before the first rewrite</td></tr>
+      <tr><td>Edited outside</td><td>The edited <code>.scad</code> wins: the tree is read again from it</td></tr>
+      <tr><td>Manual edit</td><td>Edit manually in the source panel; Apply edits rebuilds the tree</td></tr>
+      <tr><td>Export</td><td>File → Export STL / 3MF…; Export selection… for only the selected objects</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>Library comments (<code>@gui</code>)</h2>
+    <p>Comment lines just above a module in an include file:</p>
+    <table>
+      <tr><td><code>@gui label TEXT</code></td><td>Name in the menus</td></tr>
+      <tr><td><code>@gui icon C</code></td><td>Menu icon (one character)</td></tr>
+      <tr><td><code>@gui new ARGS</code></td><td>Arguments of a new object</td></tr>
+      <tr><td><code>@gui like cube</code></td><td>Behaves like cube / cylinder / sphere (handles, snapping)</td></tr>
+      <tr><td><code>@gui arg N TYPE</code></td><td><code>number xyz vector bool text choice:A|B set:A|B raw</code></td></tr>
+      <tr><td><code>@gui 2d</code></td><td>A 2D shape: new objects are extruded</td></tr>
+      <tr><td><code>@gui hide</code></td><td>Not in the menus</td></tr>
+    </table>
+    <p class="small">Library → Include files… adds the files; Library → Save selection as library shape writes a module with its comments.</p>
+  </section>
+</main>
+
+<footer>
+  More: the README and docs/GUI-COMMENTS.md in the repository —
+  <a href="https://github.com/droogia/openscad-gui">github.com/droogia/openscad-gui</a> ·
+  Live: <a href="https://droogia.github.io/openscad-gui/">droogia.github.io/openscad-gui</a>
+</footer>
+</body>
+</html>

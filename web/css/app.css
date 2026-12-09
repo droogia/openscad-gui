@@ -444,3 +444,6 @@ pre.codeview { font-family: var(--mono); font-size: .92em; white-space: pre; ove
 /* isolate banner */
 #iso-banner { position: absolute; left: 50%; transform: translateX(-50%); top: .6em; z-index: 3; padding: .3em .9em; border-radius: 3px;
   background: rgba(20, 24, 26, .9); border: 1px solid #ffb347; color: #ffb347; cursor: pointer; }
+
+/* cheatsheet buttons, next to Open in OpenSCAD */
+.mb-sheet { margin-left: 6px; white-space: nowrap; }

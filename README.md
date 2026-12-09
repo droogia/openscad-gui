@@ -8,11 +8,13 @@ and exports the geometry.
 
 Live (browser mode) at  https://droogia.github.io/openscad-gui/
 
+Cheatsheet (shortcuts, tools, colours, files) at  https://droogia.github.io/openscad-gui/web/cheatsheet.html
+
 The browser version can build, save and open projects. Launching OpenSCAD, rendering,
 checking and exporting need the desktop application (below), because a web page cannot
 start programs.
 
-Status: **v001.16** — all planned milestones, plus menus, section view, libraries, opening OpenSCAD files written by hand (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
+Status: **v002.0 — stable.** All planned milestones, plus menus, section view, libraries, opening OpenSCAD files written by hand, printing aids (lay flat, overhangs, export of a selection) and a cheatsheet (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
 
 ## What the generated code looks like
 
@@ -48,9 +50,9 @@ Every object is rotated about its own origin first and translated afterwards
 
 | Area | What it does |
 |---|---|
-| **Menu bar** (top) | File, Edit, Add, Combine, Tools, View, OpenSCAD, Library, Help; **↗ Open in OpenSCAD** (F6) on the right. Every command is there with its icon and shortcut. The framed box next to the menus is not a menu: it shows the selected object (icon, name, type and main sizes); the file name is on the right. Commands that need the desktop application are shown greyed out in the browser. **Ctrl+K** opens the **command palette**: type a few letters of any command (or of an object's name) and press Enter. **Edit → Undo history** lists the last steps by name: click one to go back (or forward) several steps at once. |
+| **Menu bar** (top) | File, Edit, Add, Combine, Tools, View, OpenSCAD, Library, Help; on the right **↗ Open in OpenSCAD** (F6), **📖 OpenSCAD** (the OpenSCAD language cheatsheet in the browser; the address is in Preferences) and **📖 GUI** (this program's cheatsheet, in a window of its own: keys, mouse, tools, viewport colours, values, files, `@gui` comments; 🖨 Print gives two A4 landscape pages). Every command is there with its icon and shortcut. The framed box next to the menus is not a menu: it shows the selected object (icon, name, type and main sizes); the file name is on the right. Commands that need the desktop application are shown greyed out in the browser. **Ctrl+K** opens the **command palette**: type a few letters of any command (or of an object's name) and press Enter. **Edit → Undo history** lists the last steps by name: click one to go back (or forward) several steps at once. |
 | **Objects** (left, top) | The model tree. Click to select, Ctrl+click to add to the selection, Shift+click for a range, double-click or F2 to rename, ◉ to hide/show. The **filter** field above it (Ctrl+F) shows only the objects whose name or type contains the text, with the groups around them; Enter selects the first match, Esc clears it. Drag objects to reorder them or to move them into or out of groups and operations (drop on the middle of a group's row to put it inside). ▲ ▼ reorder, ⇥ In moves an object into the group or operation just above it, ⇤ Out moves it out. |
-| **Properties** (left, bottom) | Size, translation and rotation of the selected object. Every field takes a number, a parameter name or an expression (`base_height + 2`); a name that does not exist yet is offered for creation. The arrow buttons change the value by one step: − + for sizes, ← → ↙ ↗ ↓ ↑ to move along X, Y, Z, ↻ ↺ to rotate. Hold them to repeat (one undo step per hold); Shift gives ×10 for sizes and moves, 90° for rotations. Rotation angles from the arrows, the gizmo and typed numbers stay within ±360 (375 → 15). **P** turns the value into a named parameter. **Align** moves objects so that their min, center or max along X, Y or Z match the last one selected (or, with one object, the origin: Z ⤓ puts it on the print bed). The World readout shows where the object really is. |
+| **Properties** (left, bottom) | Size, translation and rotation of the selected object, and per type: radius / diameter, Centered, `$fn` (with `$fa` / `$fs` when an opened file has them), the loop's variable and values, the points of a prism, the text and font, the arguments of a library shape, **Edit code…** for OpenSCAD code objects. For every object: **Color** (OpenSCAD `color()`), **Modifier** (`#` highlight, `%` background), Visible and, for groups, Locked. Every field takes a number, a parameter name or an expression (`base_height + 2`); a name that does not exist yet is offered for creation. The arrow buttons change the value by one step: − + for sizes, ← → ↙ ↗ ↓ ↑ to move along X, Y, Z, ↻ ↺ to rotate. Hold them to repeat (one undo step per hold); Shift gives ×10 for sizes and moves, 90° for rotations. Rotation angles from the arrows, the gizmo and typed numbers stay within ±360 (375 → 15). **P** turns the value into a named parameter. **Align** moves objects so that their min, center or max along X, Y or Z match the last one selected (or, with one object, the origin: Z ⤓ puts it on the print bed). The World readout shows where the object really is. |
 | **Viewport** (centre) | The bar under the tabs: gizmo (Move, Rotate, and Snap for their steps), click tools (Face snap with its Center option, Axis snap, Measure: one at a time; the gizmo comes back when they end), view (Fit, Persp/Ortho, Grid); options that do not apply at the moment are dimmed. Orbit with the left mouse button, pan with the right one, zoom with the wheel. Click an object to select it: objects in a group, operation or loop are selected as a whole (the top-level one), so moving, rotating and duplicating act on the whole group. Double-click to go one level inside; once inside, clicks select at that level until you click elsewhere. The tree always selects exactly what you click. **✥ Move** (T) and **⟳ Rotate** (R) show a gizmo on the selected object (the move arrows in the middle of the object, the rotation rings at its own origin, the point OpenSCAD turns it around): drag an arrow or a plane to move it, a ring to turn it. The rings are a gimbal of OpenSCAD's `rotate([x, y, z])`, so each one changes exactly one angle. A drag is one undo step and follows the same offset rules as the arrow buttons. **Snap** makes moves land on multiples of the translation step and turns go by the rotation step. **⧉ Face** snap (S): click a face of the selected object, then a face of another one; the object moves (without turning) so that the two faces lie on the same plane, resting against each other or flush. The face under the pointer is shown in green when it is parallel, red when it is not. **Center** also centres the first face on the second. **⊙ Axis** snap (A): click the selected object, then another one: the first moves across (not along) the axis so that both share it, e.g. a peg into a hole. Round parts (cylinders, regular prisms, tori, revolved profiles, library shapes like a cylinder) use their own axis; other parts the line through their centre, across the clicked face. The two axes must be parallel. The selected object's three centre lines (through the middle of its box, along X, Y and Z) are drawn dashed: clicking near one of them uses it as the object's axis, whatever it is (a group, a box, …). After the first click, X, Y or Z puts it on that axis through the origin instead. **⤓ Drop to bed** (B, Tools menu): the selected objects move along Z so that their lowest point is at Z = 0 (parametric when it can be). **⊥ Lay flat** (L, Tools menu): click a face of the selected object: it turns (the smallest turn, about its own origin) so that this face rests on the bed, then drops to Z = 0; its rotation becomes numbers. **Isolate** (H, View menu): only the selected objects stay in the viewport (H again, Esc or a click on the banner shows everything). **Overhangs** (View menu): faces that look down more steeply than 45° from the vertical (Preferences) are tinted orange, where a print would need supports; faces lying on the bed are not. Face snap and Align are **parametric** when they can be: for primitives turned by multiples of 90° (not inside loops or turned groups) they write an expression from the other object's parameters, e.g. a peg on a plate gets Z = `base_height / 2 + peg_h / 2`, so it follows when the plate changes; otherwise they write numbers (Preferences → Parametric snapping). The **view cube** in the corner turns with the view: click a face, an edge or a corner to look from there, drag it to turn the view. Fit (F), perspective/orthographic, grid. **Real booleans**: differences and intersections are shown as OpenSCAD makes them (the Manifold geometry library, also used by recent OpenSCAD versions), live while you edit; the subtracted objects stay visible as red ghosts and the parts inside can still be clicked, snapped and measured (View → Real booleans turns it off). The small slider at the end of the view bar sets how transparent the red ghosts are. **Printer bed** (View → Printer bed; size in Preferences, default 340 × 320 × 340 mm): its outline, centred on the origin, turns red when the model does not fit. |
 | **OpenSCAD render** (centre tab) | The model as OpenSCAD renders it (the real geometry: differences, hulls, library shapes, text), seen from the viewport camera. Press **⟳ Render with OpenSCAD** in the tab or F5; coming back to the tab after a change renders again. Turn the view in the Viewport tab. Desktop application only. |
 | **Messages** (centre, bottom) | Errors and warnings. OpenSCAD is asked to check the source after every change; click a message to select its object. |
@@ -105,7 +107,8 @@ name and a different expression comes in renamed (`h_2`). Pasted objects go righ
 the selected one (in its group), or at the end.
 
 **Keyboard.** The arrow keys move the selection by the translation step along X (←
-→) and Y (↑ ↓), Page Up / Page Down along Z; Shift: ×10.
+→) and Y (↑ ↓), Page Up / Page Down along Z; Shift: ×10. All the shortcuts are below and
+in the cheatsheet.
 
 **Locked groups.** A Group is **Locked** when it is made (tick box in its properties,
 🔒 in the tree; click it to unlock): its parts move and turn only together. The
@@ -304,13 +307,35 @@ start-up (it can be turned off in the same submenu).
 each shown in its own face, with their styles and a preview of the text (in the
 browser, where fonts cannot be listed, a list of common fonts).
 
-**Shortcuts.** Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+Z undo,
-Ctrl+Y redo, Ctrl+D duplicate, Ctrl+Shift+D linked copy, Ctrl+G group, Del delete, Esc deselect (or cancel face
-snap), F fit, F5 render, F6 open in OpenSCAD, B drop to bed, T move gizmo, R rotate gizmo (press again to hide it), S face snap, A axis snap, M measure, arrows / Page Up / Page Down move the selection.
+**Shortcuts** (also Help → Keyboard shortcuts and the 📖 GUI cheatsheet):
 
-**Preferences** (Edit → Preferences): OpenSCAD location (found automatically in the usual places),
-translation and rotation steps (arrow buttons and gizmo snap), grid spacing (drawn grid
-only, independent of the snap), face snap tolerance, UI text size, automatic check and save, binary STL.
+| Keys | Action |
+|---|---|
+| Ctrl+N / Ctrl+O / Ctrl+S | New, open, save (Ctrl+Shift+S: save as) |
+| Ctrl+Z / Ctrl+Y | Undo, redo (Edit → Undo history: several steps at once) |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy, cut, paste objects (with their parameters) |
+| Ctrl+D / Ctrl+Shift+D | Duplicate, linked copy |
+| Ctrl+G, Del | Group, delete |
+| F2 | Rename the selected object |
+| Ctrl+K | Command palette |
+| Ctrl+F | Filter the object tree |
+| T / R | Move / rotate gizmo (again: hide it) |
+| S / A | Face snap / axis snap |
+| L / B | Lay flat on a face / drop to bed |
+| M | Measure |
+| H | Isolate the selection (again or Esc: show all) |
+| F | Fit all |
+| F5 / F6 | Render with OpenSCAD / open in OpenSCAD |
+| Arrows, Page Up / Down | Move the selection (Shift: ×10) |
+| Esc | Stop a tool, end isolate, deselect, close a menu |
+
+**Preferences** (File → Preferences): OpenSCAD location (found automatically in the usual
+places), translation and rotation steps (arrow buttons and gizmo snap), grid spacing
+(drawn grid only, independent of the snap), face snap tolerance, parametric snapping,
+printer bed size and outline, real booleans, overhang angle (and showing overhangs), UI
+text size, automatic check and save, binary STL, the address of the OpenSCAD cheatsheet
+(**Default** restores it). The transparency of the red ghosts (the slider in the view bar)
+is remembered too.
 
 ## OpenSCAD
 
@@ -329,7 +354,7 @@ them.
 
 Download `openscad-gui.exe` from the
 [Releases](https://github.com/droogia/openscad-gui/releases) page: every new version
-(`v001.16`, …) is built and published there automatically. It is a single portable
+(`v002.0`, …) is built and published there automatically. It is a single portable
 program, no installation: put it in the OpenSCAD folder, next to `openscad.exe`. It
 then finds OpenSCAD by itself and keeps its preferences next to it, in
 `openscad-gui-preferences.json` (if that folder cannot be written, they go to the
@@ -369,13 +394,15 @@ acceptance test of the specification (§17). When `openscad` is on the PATH (or 
 its geometry matches the viewport's: rotation order and the facets of cylinders and
 spheres. The import tests read hand-written files and GUI-generated code back into a
 tree (the generated code must come back identical), and with OpenSCAD compare the
-geometry of a hand-written file with the code generated from it.
+geometry of a hand-written file with the code generated from it. Further tests cover lay
+flat's rotation, the export of a selection and the undo history.
 
 ## Repository layout
 
 | Path | Content |
 |---|---|
 | `web/openscad-gui.html` | The application page (desktop window and GitHub Pages) |
+| `web/cheatsheet.html` | The cheatsheet (its own window in the desktop application) |
 | `web/js/core/` | Model, expressions, code generator — no UI, unit tested |
 | `web/js/ui/` | Panels, viewport, commands |
 | `web/vendor/three/` | three.js r187 (MIT) |

@@ -128,6 +128,8 @@ export async function preferences() {
     const bed = p.bed || DEFAULT_PREFS.bed;
     const bx = num(bed.x, 1), by = num(bed.y, 1), bz = num(bed.z, 1), bshow = cb(bed.show), csg = cb(p.csgPreview);
     const ovA = num(p.overhangAngle ?? 45, 1), ovShow = cb(!!p.overhangShow);
+    const sheet = h('input', { type: 'text', value: p.cheatsheetUrl || DEFAULT_PREFS.cheatsheetUrl, spellcheck: 'false' });
+    const sheetRow = h('div', { class: 'wide' }, sheet, h('button', { type: 'button', title: 'Back to the default address', onclick: () => { sheet.value = DEFAULT_PREFS.cheatsheetUrl; } }, 'Default'));
     form.append(
       h('label', { text: 'OpenSCAD executable' }), pathRow,
       h('div', { class: 'hint', text: 'Empty: look next to this program first, then in the usual places. On Windows choose openscad.exe; openscad.com next to it is used for command-line runs.' }),
@@ -149,6 +151,8 @@ export async function preferences() {
       h('label', { text: 'Check with OpenSCAD' }), h('label', {}, autoCheck, ' after every change'),
       h('label', { text: 'Automatic save' }), h('label', {}, autoWrite, ' write the project files after every change (once saved)'),
       h('label', { text: 'STL export' }), h('label', {}, bin, ' binary STL (smaller files)'),
+      h('label', { text: 'OpenSCAD cheatsheet' }), sheetRow,
+      h('div', { class: 'hint', text: 'The address the 📖 OpenSCAD button opens: e.g. the cheatsheet of the OpenSCAD version you use.' }),
     );
     return () => ({
       openscadPath: path.value.trim(),
@@ -161,6 +165,7 @@ export async function preferences() {
       bed: { show: bshow.checked, x: Math.max(Number(bx.value) || 340, 1), y: Math.max(Number(by.value) || 320, 1), z: Math.max(Number(bz.value) || 340, 1) },
       csgPreview: csg.checked,
       overhangAngle: Math.min(Math.max(Number(ovA.value) || 45, 1), 89), overhangShow: ovShow.checked,
+      cheatsheetUrl: /^https?:\/\//.test(sheet.value.trim()) ? sheet.value.trim() : DEFAULT_PREFS.cheatsheetUrl,
     });
   }, 'Save');
   if (!r) return;
@@ -262,7 +267,7 @@ export function renderOpenscadButton() {
   if (!B.isDesktop) { b.disabled = false; b.title = 'Needs the desktop application: click for how to get it'; return; }
   const ok = app.enabled('launch');
   b.disabled = !ok;
-  b.title = !B.isDesktop ? 'Available in the desktop application' : !app.openscad?.exe ? 'OpenSCAD was not found (Edit → Preferences)' : 'Open the project in OpenSCAD (F6); it follows every change when Design → Automatic Reload and Preview is on';
+  b.title = !B.isDesktop ? 'Available in the desktop application' : !app.openscad?.exe ? 'OpenSCAD was not found (File → Preferences)' : 'Open the project in OpenSCAD (F6); it follows every change when Design → Automatic Reload and Preview is on';
 }
 
 export function renderInfo() {

@@ -120,6 +120,48 @@ fn save_prefs(app: tauri::AppHandle, text: String) -> Result<(), String> {
     std::fs::write(prefs_path(&app)?, text).map_err(|e| e.to_string())
 }
 
+/// Open a web address in the system's browser (only http and https addresses).
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("only http and https addresses are opened".into());
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let w = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let (op, target) = (w("open"), w(&url));
+        let r = unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), target.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+        if (r as isize) <= 32 {
+            return Err(format!("the browser could not be started (error {})", r as isize));
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        std::process::Command::new(opener).arg(&url).spawn().map(|_| ()).map_err(|e| e.to_string())
+    }
+}
+
+/// The OpenSCAD GUI cheatsheet in a window of its own (shown again if it is open).
+#[tauri::command]
+fn open_cheatsheet(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("cheatsheet") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        return w.set_focus().map_err(|e| e.to_string());
+    }
+    tauri::WebviewWindowBuilder::new(&app, "cheatsheet", tauri::WebviewUrl::App("cheatsheet.html".into()))
+        .title("OpenSCAD GUI — cheatsheet")
+        .inner_size(1500.0, 1000.0)
+        .min_inner_size(700.0, 500.0)
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// Development aid: with OPENSCAD_GUI_SELFTEST=script.js the script runs in the page
 /// after start-up and reports through this command, which prints and quits.
 #[tauri::command]
@@ -136,6 +178,12 @@ fn main() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // the main window closed: the program ends (also the cheatsheet window)
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.app_handle().exit(0);
+            }
+        })
         .manage(openscad::Jobs::default())
         .setup(|app| {
             if let Ok(path) = std::env::var("OPENSCAD_GUI_SELFTEST") {
@@ -158,6 +206,8 @@ fn main() {
             prefs_location,
             save_prefs,
             selftest_report,
+            open_url,
+            open_cheatsheet,
             openscad::find_openscad,
             openscad::openscad_version,
             openscad::run_openscad,

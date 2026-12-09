@@ -11,7 +11,7 @@ decisions taken. The specification remains the reference; this file explains *ho
 | Desktop shell | **Tauri 2** (Rust) | HTML/JS UI with a small Rust backend for what a browser cannot do: launching OpenSCAD, reading its stderr, real file paths, preferences. Uses the system WebView (WebView2 on Windows 10/11), so the executable is small. |
 | UI | Plain HTML + ES modules, no bundler, no framework | Readable, no npm build step. |
 | 3D viewport | three.js (vendored in `web/vendor/three`) | Orbit/pan/zoom, perspective/orthographic cameras, transform gizmos. |
-| Boolean display | No geometry engine (spec §14, §17.3) | The viewport is an interaction preview. A `difference()` base is drawn solid, subtractive objects as translucent red ghosts (like OpenSCAD's `#`), `intersection()` operands translucent. OpenSCAD itself is the authoritative geometry: the **OpenSCAD render** tab shows a PNG rendered by OpenSCAD from the current source and camera. |
+| Boolean display | Manifold (WASM, vendored) since v001.6 — see §14 | At first (spec §14, §17.3) the viewport had no geometry engine: a `difference()` base drawn solid, subtractive objects as translucent red ghosts. Since v001.6 differences and intersections are computed with Manifold, the kernel of recent OpenSCAD versions; the subtracted objects stay as red ghosts. OpenSCAD remains the authoritative geometry: the **OpenSCAD render** tab shows a PNG rendered by OpenSCAD from the current source and camera. |
 | SCAD view | Own lightweight highlighter | Avoids bundling a code-editor library. |
 | Tests | `node --test` (built into Node ≥ 22) | The core modules have no DOM or three.js dependency, so they are tested directly. |
 
@@ -364,3 +364,22 @@ f) **Undo history**: `History` keeps a label per step (`labels`, `futureLabels`)
    Edit menu lists them and undoes / redoes several steps at once.
 g) **Tree filter** and **F2 rename** (`tree.js`): the filter keeps the matching objects
    and the containers around them, opened; F2 opens the rename field of the selected row.
+
+## 19. Cheatsheets; stable release — v002.0
+
+a) **📖 OpenSCAD**: opens `prefs.cheatsheetUrl` (default: the OpenSCAD cheatsheet of the
+   2026.03.01 snapshot) with the `open_url` command, which hands http/https addresses to
+   the system (ShellExecute on Windows, xdg-open / open elsewhere) and refuses anything
+   else. Every `http` link clicked in the desktop app goes the same way (the app's window
+   is not a browser). In the browser: a new tab.
+b) **📖 GUI**: `web/cheatsheet.html`, a static page. The desktop app opens it in a second
+   window (`open_cheatsheet`: a WebviewWindow labelled `cheatsheet`, focused again when
+   it is already open); closing the main window ends the program, cheatsheet included.
+   In the browser it opens in a tab, and it has its own address on GitHub Pages.
+c) The shortcut tables come from `ui/shortcuts.js`, the same list as Help → Keyboard
+   shortcuts. The rest is written in the page. A print stylesheet makes it white, A4
+   landscape, three columns (two pages).
+d) **v002.0** marks the first stable release, following the versioning of the author's
+   other projects (a new major number for a stable state): the project files, the
+   preferences and the `.scad` layout are now kept compatible from one version to the
+   next, unless a release says otherwise.

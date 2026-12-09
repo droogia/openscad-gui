@@ -11,9 +11,10 @@ import { addLibShape, saveAsLibraryShape } from './libraries.js';
 import { addPrimitive, copySelection, pasteClipboard, deleteSelection, dropToBed, duplicateSelection, originToCentre, originAtPoint, makeFitting, keyNudge, moveSelection, regularPrismDialog, unwrapSelection, wrapSelection } from './objects.js';
 import { check, exportModel, exportSelection, launch, render, renderedText } from './openscad.js';
 import { openPalette } from './palette.js';
+import { SHORTCUTS } from './shortcuts.js';
 import { renderTree, renameSelected } from './tree.js';
 import { patternDialog } from './patterns.js';
-import { $, APP_VERSION, app } from './state.js';
+import { $, APP_VERSION, DEFAULT_PREFS, app } from './state.js';
 import { faceSnap, layFlat, measure, setSection, stopFaceSnap, stopMeasure } from './tools.js';
 
 // ---------------------------------------------------------------- menus
@@ -139,6 +140,8 @@ export function menus() {
       ...libraryMenu(),
     ] },
     { title: 'Help', items: [
+      { cmd: 'guiCheatsheet', icon: '📖', label: 'OpenSCAD GUI cheatsheet', detail: 'in a window of its own' },
+      { cmd: 'scadCheatsheet', icon: '📖', label: 'OpenSCAD cheatsheet', detail: 'the language, in the browser' },
       { cmd: 'shortcuts', icon: '⌨', label: 'Keyboard shortcuts' },
       { cmd: 'desktopInfo', icon: '⬇', label: B.isDesktop ? 'Downloads (new versions, OpenSCAD)…' : 'Desktop version…', detail: B.isDesktop ? '' : 'what needs it, how to install' },
       { cmd: 'about', icon: 'ⓘ', label: 'About' },
@@ -153,31 +156,7 @@ export function libraryItems(kind) { return app.libraryItems ? app.libraryItems(
 export function activeTab() { return document.querySelector('.tab.active')?.dataset.tab; }
 
 export function shortcutsDialog() {
-  const rows = [
-    ['Ctrl+N / Ctrl+O / Ctrl+S', 'New, open, save (Ctrl+Shift+S: save as)'],
-    ['Ctrl+K', 'Command palette: any command or object by name'],
-    ['Ctrl+Z / Ctrl+Y', 'Undo, redo (Edit → Undo history: several steps at once)'],
-    ['Ctrl+F', 'Filter the object tree (Esc: clear)'],
-    ['F2', 'Rename the selected object'],
-    ['H', 'Isolate the selection in the viewport (again or Esc: show all)'],
-    ['L', 'Lay flat: click the face to rest on the bed'],
-    ['B', 'Drop to bed'],
-    ['Ctrl+C / Ctrl+X / Ctrl+V', 'Copy, cut, paste objects (with their parameters; also between projects)'],
-    ['Ctrl+D / Ctrl+Shift+D', 'Duplicate, linked copy'],
-    ['Arrows, Page Up / Down', 'Move the selection (Shift: ×10)'],
-    ['Ctrl+G', 'Group'],
-    ['Del', 'Delete'],
-    ['Esc', 'Deselect; stop face / axis snap, lay flat or measuring; end isolate; close a menu'],
-    ['T / R', 'Move / rotate gizmo (again: hide it)'],
-    ['S', 'Face snap'],
-    ['A', 'Axis snap'],
-    ['M', 'Measure'],
-    ['F', 'Fit all'],
-    ['F5', 'Render with OpenSCAD'],
-    ['F6', 'Open in OpenSCAD'],
-    ['Double-click', 'In the viewport: go into a group (not a locked one); in the tree: rename'],
-    ['Shift + arrow button', 'Moves and sizes ×10, rotations 90°'],
-  ];
+  const rows = SHORTCUTS.flatMap((g) => g.rows);
   formDialog('Keyboard shortcuts', (form) => {
     for (const [k, v] of rows) form.append(h('label', { text: k }), h('span', { text: v }));
     return () => true;
@@ -264,6 +243,8 @@ export const COMMANDS = {
   rescanLibraries: () => app.scanLibraries && app.scanLibraries(true),
   saveLibShape: () => saveAsLibraryShape(),
   layFlat: () => layFlat(),
+  guiCheatsheet: () => B.openCheatsheet().catch((e) => app.message('error', `Cheatsheet: ${e.message || e}`)),
+  scadCheatsheet: () => B.openUrl(app.prefs.cheatsheetUrl || DEFAULT_PREFS.cheatsheetUrl).catch((e) => app.message('error', `OpenSCAD cheatsheet: ${e.message || e}`)),
   exportSelection: () => exportSelection(),
   toggleOverhang: () => setPref('overhangShow', !app.prefs.overhangShow),
   isolate: () => isolate(),
@@ -313,6 +294,17 @@ app.run = function run(cmd, item) {
 
 export function bindUi() {
   $('mb-openscad').addEventListener('click', () => (B.isDesktop ? app.run('launch') : app.desktopDialog('Open in OpenSCAD')));
+  $('mb-scadsheet').addEventListener('click', () => app.run('scadCheatsheet'));
+  $('mb-guisheet').addEventListener('click', () => app.run('guiCheatsheet'));
+  // desktop: web links open in the system's browser (the app's window is not a browser)
+  if (B.isDesktop) {
+    document.addEventListener('click', (e) => {
+      const a = e.target.closest('a[href^="http"]');
+      if (!a) return;
+      e.preventDefault();
+      B.openUrl(a.href).catch((err) => app.message('error', `Link: ${err.message || err}`));
+    }, true);
+  }
   $('render-btn').addEventListener('click', () => render());
   const VIEW_CMD = {
     fit: 'fit', proj: 'toggleProj', grid: 'toggleGrid', 'gizmo-move': 'gizmoMove', 'gizmo-rotate': 'gizmoRotate',

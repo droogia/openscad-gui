@@ -2,10 +2,11 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v001.16';
+export const APP_VERSION = 'v002.0';
 export const DEFAULT_PREFS = {
   ghostOpacity: 0.28,  // the red ghosts of subtracted parts
   overhangShow: false, // View → Overhangs
+  cheatsheetUrl: 'https://openscad.org/cheatsheet/snapshot.html?version=2026.03.01',
   overhangAngle: 45,   // from the vertical
   openscadPath: '',
   translateStep: 1,

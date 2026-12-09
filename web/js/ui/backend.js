@@ -104,3 +104,18 @@ export function onCloseRequested(handler) {
 export const prefsLocation = () => invoke('prefs_location');
 
 export const listFonts = () => invoke('list_fonts');
+
+// ---------------------------------------------------------------- links and windows
+
+/** A web address in the system's browser (desktop), or in a new tab (browser). */
+export async function openUrl(url) {
+  if (isDesktop) return invoke('open_url', { url });
+  window.open(url, '_blank', 'noopener');
+}
+
+/** The OpenSCAD GUI cheatsheet: a window of its own (desktop) or a new tab (browser). */
+export async function openCheatsheet() {
+  if (isDesktop) return invoke('open_cheatsheet');
+  const w = window.open('cheatsheet.html', 'openscad-gui-cheatsheet');
+  if (w) w.focus();
+}
