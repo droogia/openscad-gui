@@ -325,10 +325,10 @@ export function libMesh(n, scope) {
     const head = body.slice(0, body.length - 1 - k).join('\n');
     const c2 = want(`${head}\nlinear_extrude(height = 0.5, center = true) {\n${body.slice(body.length - 1 - k).join('\n')}}\n`);
     if (!c2) return null;
-    return c2.mesh ? Object.assign(c2.mesh, { flat: true }) : { error: c2.error || 'a 2D result that cannot be drawn' };
+    return c2.mesh ? Object.assign(c2.mesh, { flat: true }) : c2.empty ? { empty: true } : { error: c2.error || 'a 2D result that cannot be drawn' };
   }
   if (c.is2D) return { error: `${n.module}() makes a 2D shape: tick “2D shape: extrude”`, is2D: true };
-  if (c.empty) return { error: 'this code makes no geometry', empty: true };
+  if (c.empty) return { empty: true }; // no geometry: nothing to draw (as in OpenSCAD), not an error
   return c.mesh || { error: c.error };
 }
 

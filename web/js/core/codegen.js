@@ -155,8 +155,11 @@ function emit(n, indent, out, comment, extraT = null) {
   // an operand of a difference / intersection: a group must stay one object there
   const operand = CTX.operand;
   CTX.operand = false;
-  if (comment && n.note) for (const l of String(n.note).split('\n')) out(`${indent}// ${l}`.trimEnd(), n.id);
-  if (comment) out(`${indent}// ${n.name.replace(/\n/g, ' ')}${n.visible ? '' : ' (hidden)'}`, n.id);
+  // the comments above: the note, then the name; a comment the code already holds
+  // (a code block that keeps its own comments) is not written twice
+  const inCode = (l) => n.type === 'code' && !!l.trim() && new RegExp(`//\\s*${l.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm').test(n.code || '');
+  if (comment && n.note) for (const l of String(n.note).split('\n')) if (!inCode(l)) out(`${indent}// ${l}`.trimEnd(), n.id);
+  if (comment && !(n.visible && inCode(n.name))) out(`${indent}// ${n.name.replace(/\n/g, ' ')}${n.visible ? '' : ' (hidden)'}`, n.id);
   // a condition: if (…) around the object
   if (n.condition) {
     const inner = { ...n };

@@ -5,6 +5,7 @@
 import * as G from './geometry.js';
 
 const CSG_TYPES = new Set(['difference', 'intersection']);
+const isOperand = (c) => c.visible && c.modifier !== '%';
 
 /** Inside a % (background) object: not part of the model, as in OpenSCAD. */
 export function isBackground(inst) {
@@ -61,16 +62,31 @@ export function computeCsg(scene, wasm) {
     };
     const build = (inst) => {
       if (inst.node.modifier === '%') return null; // drawn on its own, as a background ghost
+      if (inst.placeholder) return null; // not drawn yet: shown on its own, never cuts or adds
       members.add(inst);
       if (!inst.visible) return null;
       if (inst.mesh) return leaf(inst); // primitives, hulls, library shapes, imports
-      const parts = (kids.get(inst) || []).map(build);
-      if (inst.node.type === 'difference') {
-        if (!parts[0]) return null;
-        const rest = parts.slice(1).filter(Boolean);
-        return rest.length ? keep(parts[0].subtract(keep(Manifold.union(rest)))) : parts[0];
+      // the operands are the child objects: every copy a loop (or a mirror) makes of a
+      // child is part of one operand, their union, as in OpenSCAD
+      const mine = kids.get(inst) || [];
+      const parts = [];
+      for (const ch of inst.node.children || []) {
+        const copies = mine.filter((k) => k.node === ch);
+        const got = copies.map(build).filter(Boolean);
+        // in the model: not hidden (*), not background (%), not under a false condition
+        const present = isOperand(ch) && (copies.length ? copies.some((k) => !k.inactive) : ch.type === 'for');
+        parts.push({ present, m: got.length > 1 ? keep(Manifold.union(got)) : got[0] || null });
       }
-      const some = parts.filter(Boolean);
+      // children of a linked copy's shape (not in inst.node.children)
+      const others = mine.filter((k) => !(inst.node.children || []).includes(k.node)).map(build).filter(Boolean);
+      if (inst.node.type === 'difference') {
+        // the base is the first child in the model, even when it makes nothing
+        const b = parts.findIndex((x) => x.present);
+        if (b < 0 || !parts[b].m) return null;
+        const rest = parts.slice(b + 1).map((x) => x.m).filter(Boolean);
+        return rest.length ? keep(parts[b].m.subtract(keep(Manifold.union(rest)))) : parts[b].m;
+      }
+      const some = parts.map((x) => x.m).filter(Boolean).concat(others);
       if (!some.length) return null;
       if (inst.node.type === 'intersection') return some.reduce((a, b) => keep(a.intersect(b)));
       return some.length === 1 ? some[0] : keep(Manifold.union(some));

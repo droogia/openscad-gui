@@ -429,3 +429,31 @@ e) **Reading** (`scadparse.js`, `scadimport.js`): a comment at the end of a line
 f) **Project format 2**: the format number changed (groups, sets, conditions, global
    `$fa` / `$fs`). A file of another format is not converted: the project opens from its
    `.scad` instead.
+
+## 21. Booleans as OpenSCAD, fixes from real files — v002.3
+
+a) **Base of a difference**: the first child that is in the model — not hidden (`*`),
+   not background (`%`), its condition true in the scope of the difference
+   (`M.isOperand` + the condition). The roles (`evaluateScene`), the real booleans
+   (`csg.js`), the bounds and the tree's *base* / *−* tags use the same rule. A base
+   that makes nothing (empty code, a loop with no values) empties the difference, as
+   OpenSCAD 2021 does.
+b) **Operands are child objects**: `computeCsg` groups the instances under a boolean by
+   the child node they come from; the copies of a loop (or of a mirror keeping the
+   original) are unioned into one operand before the difference / intersection.
+c) **Placeholders** (library shapes and code not drawn yet, or in the browser) are not
+   operands: they are drawn on their own, grey, and never cut or add.
+d) **Empty results**: OpenSCAD's "top level object is empty" is `{ empty: true }`: no
+   mesh, no placeholder, no error. Objects under a false condition (`info.inactive`,
+   inherited by what is inside) are not sent to OpenSCAD.
+e) **Reading**: the GUI's own section headings (`// Definitions`, `// Modules and
+   functions of this file`) are dropped from the leads, also before raw definitions;
+   a comment that a code block already holds is not written again as its name or note,
+   and a note line equal to the name is dropped (round trips are stable: 262 of 265
+   corpus files give the same text on the second pass, against 28 before). A
+   commented-out line of code above a parameter is not its description: it goes to the
+   file's header comment. The file's own includes are read whatever the form of their
+   path (relative or absolute), except those configured in the preferences.
+f) **Not supported (unchanged)**: vectors and indexing (`p = c ? [..] : [..]; p[0]`) and
+   assignments inside blocks keep the objects that use them as code. Writing one
+   parameter per value (`ht = grid ? 0 : 1.3;`) makes them objects.

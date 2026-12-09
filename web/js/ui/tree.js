@@ -53,9 +53,17 @@ export function renderTree(el, app) {
     return [n.name.slice(0, i), h('mark', { text: n.name.slice(i, i + w.length) }), n.name.slice(i + w.length)];
   };
   const build = (list, parent) => h('ul', {}, list.filter((n) => !keep || keep.has(n.id)).map((n) => {
-    const i = list.indexOf(n);
     const sel = selection.includes(n.id);
     let tag = null;
+    // base / − of a difference: the base is the first child in the model (OpenSCAD skips
+    // hidden (*) and background (%) children, and those under a false condition)
+    let role = null;
+    if (parent && parent.type === 'difference') {
+      const own = (c) => { const x = scene.nodes.get(c.id); return !!(x && x.inactive && !(x.up && x.up.inactive)); };
+      const base = parent.children.find((c) => M.isOperand(c) && !own(c));
+      role = n === base ? h('span', { class: 'tag base', text: 'base' })
+        : M.isOperand(n) && !own(n) ? h('span', { class: 'tag sub', text: '−' }) : null;
+    }
     if (n.type === 'for') tag = h('span', { class: 'tag loop', text: n.variable, title: `Loop variable ${n.variable}` });
     else if (n.type === 'instance') {
       const def = (project.modules || []).find((m) => m.id === n.module);
@@ -64,7 +72,7 @@ export function renderTree(el, app) {
       const k = M.instancesOf(project, n.id).length;
       tag = h('span', { class: 'tag link', text: `${k} cop${k === 1 ? 'y' : 'ies'}`, title: 'Linked copies of this shape' });
     }
-    else if (parent && parent.type === 'difference') tag = i === 0 ? h('span', { class: 'tag base', text: 'base' }) : h('span', { class: 'tag sub', text: '−' });
+    if (role) tag = tag ? [role, tag] : role;
     if (n.condition) {
       const c = print(n.condition);
       tag = [h('span', { class: 'tag cond', text: 'if', title: `Shown when ${c}` }), tag];

@@ -14,7 +14,7 @@ The browser version can build, save and open projects. Launching OpenSCAD, rende
 checking and exporting need the desktop application (below), because a web page cannot
 start programs.
 
-Status: **v002.2.** All planned milestones, plus menus, section view, libraries, opening OpenSCAD files written by hand, printing aids (lay flat, overhangs, export of a selection), a cheatsheet, OpenSCAD parameter sets, text choices and conditions (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
+Status: **v002.3.** All planned milestones, plus menus, section view, libraries, opening OpenSCAD files written by hand, printing aids (lay flat, overhangs, export of a selection), a cheatsheet, OpenSCAD parameter sets, text choices and conditions (see [IMPLEMENTATION.md](IMPLEMENTATION.md)).
 
 ## What the generated code looks like
 
@@ -120,7 +120,10 @@ difference can be placed; tick Locked to freeze them too.
 
 **Combining objects.** Select objects that are in the same group and press Union,
 Difference, Intersection or Group. For Difference the first object in the tree is the
-base, the others are subtracted; ▲ ▼ change which one is first. Adding an object while
+base, the others are subtracted; ▲ ▼ change which one is first. As in OpenSCAD, a
+hidden object (`*`), a background one (`%`) or one whose condition is false is skipped:
+the next one is the base (the tree's *base* / *−* tags follow). A loop (or a mirror that
+keeps the original) is **one** operand, the union of its copies. Adding an object while
 a group or operation is selected puts it inside.
 
 **Shapes** (Add menu): Cube, Cylinder, Sphere, *Regular prism…* (3 or more sides,
@@ -176,8 +179,10 @@ b) **Modules** become shapes: *Add → Library shape* or the file's submenu in t
    numbers, parameters, vectors, strings). The comment above a module is shown as its
    help. A module that makes a 2D shape gets *2D shape: extrude* (`linear_extrude`).
    The viewport shows the real shape, drawn by OpenSCAD in the background (a grey box
-   while it is being drawn, and in the browser); it can be moved, rotated, snapped and
-   combined like any other object.
+   while it is being drawn, and in the browser; the grey box never cuts or adds in a
+   difference); it can be moved, rotated, snapped and combined like any other object.
+   A call that makes nothing (e.g. `section(0, 0, 0)`) draws nothing, as in OpenSCAD:
+   it is not an error. Under a false condition it is not drawn by OpenSCAD at all.
 c) **Functions** are listed for reference (they can be used in hand-written code).
 d) **`@gui` comments** in a library tell this program how to present its modules:
    name and icon in the menus, the arguments of a new object, how each argument is
@@ -275,8 +280,8 @@ c) modules written in the file:
    c.2) any other module or function is kept word for word as a library of the file
         (**Library → This file**, also in **Add → Library shape**): its calls become
         library shapes with editable arguments;
-   c.3) the files it includes by a relative path are read too (desktop), and the files
-        those include: their modules are library shapes as well, their numbers known
+   c.3) the files it includes are read too (desktop; by a relative or an absolute path,
+        except the include files already in the preferences), and the files those include: their modules are library shapes as well, their numbers known
         values (Library → *Included by the project file* when there are many);
 d) anything else (`offset()`, `projection()`, `if`, your own module with
    children, …) becomes an **OpenSCAD code** object: kept as written, drawn by OpenSCAD

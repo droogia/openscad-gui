@@ -81,7 +81,7 @@
       <tr><td><span class="sw" style="background:#ff4040;opacity:.6"></span>Red ghost</td><td>Subtracted by a difference (transparency: the slider at the end of the view bar)</td></tr>
       <tr><td><span class="sw" style="background:#3ec8ff;opacity:.6"></span>Cyan ghost</td><td>A part of an intersection</td></tr>
       <tr><td><span class="sw" style="background:#c8d0d4;opacity:.35"></span>Pale ghost</td><td>A part inside a hull or a minkowski</td></tr>
-      <tr><td><span class="sw" style="background:#8a8a8a;opacity:.6"></span>Grey ghost</td><td>Placeholder: a library shape or code still being drawn by OpenSCAD</td></tr>
+      <tr><td><span class="sw" style="background:#8a8a8a;opacity:.6"></span>Grey ghost</td><td>Placeholder: a library shape or code still being drawn by OpenSCAD (never cuts or adds)</td></tr>
       <tr><td><span class="sw" style="background:#b050ff"></span>Violet</td><td><code>#</code> highlight modifier</td></tr>
       <tr><td><span class="sw dash"></span>Dashed</td><td><code>%</code> background modifier (left out of the model)</td></tr>
       <tr><td><span class="sw" style="background:#ff8c1a"></span>Orange</td><td>Overhangs (View → Overhangs)</td></tr>
@@ -126,7 +126,7 @@
   <section>
     <h2>Object tree</h2>
     <table>
-      <tr><td><span class="tag" style="color:#ffb347">base</span> <span class="tag" style="color:#ff6060">−</span></td><td>In a difference: the first child is the base, the others are subtracted (▲ ▼ change the order)</td></tr>
+      <tr><td><span class="tag" style="color:#ffb347">base</span> <span class="tag" style="color:#ff6060">−</span></td><td>In a difference: the first child in the model is the base (hidden, % and false-condition children are skipped), the others are subtracted (▲ ▼ change the order); a loop is one operand</td></tr>
       <tr><td><span class="tag" style="color:#5fd4ff">i</span></td><td>A loop and its variable</td></tr>
       <tr><td><span class="tag" style="color:#5fd4ff">2 copies</span></td><td>A shape and its linked copies (change it once, all follow)</td></tr>
       <tr><td>🔒</td><td>Locked group: its parts move only together (click to unlock)</td></tr>

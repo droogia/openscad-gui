@@ -860,6 +860,9 @@ export function loopValues(n, ev) {
  * local mesh (primitives), role ('solid' | 'subtract' | 'intersect'), visibility and
  * the loop values in effect (`scope`); `up` is the instance it is inside (null at the top).
  */
+/** A child that OpenSCAD counts as an operand of a boolean (not hidden with *, not %). */
+export const isOperand = (c) => c.visible && c.modifier !== '%';
+
 export function evaluateScene(p, { importMesh = () => null, libMesh = () => null } = {}) {
   const evaluated = evaluateParams(effectiveParams(p));
   const errors = [], seen = new Set();
@@ -880,13 +883,15 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
     const val = (node, key, e, fallback = 0) => {
       try { return ev(e); } catch (err) { report(node.id, key, err.message); return fallback; }
     };
+    const condition = (n) => {
+      if (!n.condition) return true;
+      try { return truthy(evaluate(n.condition, scope ? (nm) => (nm in scope ? scope[nm] : lookupIn(evaluated)(nm)) : lookupIn(evaluated))); }
+      catch (err) { report(n.id, 'condition', err.message); return true; }
+    };
     list.forEach((n) => {
       // a condition (if) that is false: the object is not in the model
-      let active = true;
-      if (n.condition) {
-        try { active = truthy(evaluate(n.condition, scope ? (nm) => (nm in scope ? scope[nm] : lookupIn(evaluated)(nm)) : lookupIn(evaluated))); }
-        catch (err) { report(n.id, 'condition', err.message); }
-      }
+      const active = condition(n);
+      const inactive = !active || !!(up && up.inactive);
       const visible = shown && n.visible && active;
       if (n.type === 'for') {
         let values = [];
@@ -897,7 +902,7 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
         }
         if (!values.length) {
           // still give the loop a place, for the gizmo and the properties
-          const info = { node: n, t: [0, 0, 0], r: [0, 0, 0], local: G.identity(), world: parentM, parent: parentM, role, visible, mesh: null, scope, chain, up };
+          const info = { node: n, t: [0, 0, 0], r: [0, 0, 0], local: G.identity(), world: parentM, parent: parentM, role, visible, inactive, mesh: null, scope, chain, up };
           if (!out.has(n.id)) out.set(n.id, info);
           return;
         }
@@ -909,7 +914,7 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
           const r = n.rotate.map((e, k) => vi(`rotate.${'xyz'[k]}`, e));
           const local = G.nodeMatrix(t, r);
           const world = G.multiply(parentM, local);
-          const info = { node: n, t, r, local, world, parent: parentM, role, visible, mesh: null, scope: inner, chain, up };
+          const info = { node: n, t, r, local, world, parent: parentM, role, visible, inactive, mesh: null, scope: inner, chain, up };
           if (!out.has(n.id)) out.set(n.id, info);
           instances.push(info);
           rec(n.children, world, role, visible, inner, chain, depth, info);
@@ -920,7 +925,7 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
       const r = n.rotate.map((e, k) => val(n, `rotate.${'xyz'[k]}`, e));
       const local = G.nodeMatrix(t, r);
       const world = G.multiply(parentM, local);
-      const info = { node: n, t, r, local, world, parent: parentM, role, visible, mesh: null, scope, chain, up };
+      const info = { node: n, t, r, local, world, parent: parentM, role, visible, inactive, mesh: null, scope, chain, up };
       if (n.type === 'instance') {
         // a linked copy: the shape's objects, placed by this node (modules do not see
         // loop variables, so the scope starts empty)
@@ -969,7 +974,8 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
         info.approximate = true;
       } else if (n.type === 'libcall') {
         // the mesh comes from OpenSCAD (rendered in the background by the application)
-        const m = n.module ? libMesh(n, scope) : null;
+        // not rendered under a false condition (it is not in the model)
+        const m = n.module && !inactive ? libMesh(n, scope) : null;
         if (m && m.error) report(n.id, 'module', m.error);
         for (const s of activeSlots(n)) if (s.key.startsWith('arg.')) val(n, s.key, s.get());
         // until OpenSCAD has drawn it, the primitive it behaves like (or a 10 mm box)
@@ -982,16 +988,25 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
             if (like.type === 'cylinder') stand = G.cylinderMesh(Math.max(ev(like.h), 1e-6), Math.max(ev(like.r1), 0), Math.max(ev(like.r2), 0), like.center, globalFn || 32);
           } catch { stand = null; }
         }
-        info.mesh = m && m.positions ? m : stand || G.cubeMesh([10, 10, 10], true);
-        info.placeholder = !(m && m.positions);
-        info.pending = m === null && !!n.module;
+        if (m && m.empty) {
+          info.mesh = null; // drawn by OpenSCAD: no geometry (e.g. a call that makes nothing)
+        } else if (inactive) {
+          info.mesh = null;
+        } else {
+          info.mesh = m && m.positions ? m : stand || G.cubeMesh([10, 10, 10], true);
+          info.placeholder = !(m && m.positions);
+          info.pending = m === null && !!n.module;
+        }
         if (n.extrude) val(n, 'extrude', n.extrude, 1);
       } else if (n.type === 'code') {
-        const m = libMesh(n, scope);
+        const m = inactive ? null : libMesh(n, scope);
         if (m && m.error) report(n.id, 'code', m.error);
-        info.mesh = m && m.positions ? m : G.cubeMesh([10, 10, 10], true);
-        info.placeholder = !(m && m.positions);
-        info.pending = m === null;
+        if (m && m.empty) info.mesh = null; // the code makes no geometry: nothing to draw
+        else if (!inactive) {
+          info.mesh = m && m.positions ? m : G.cubeMesh([10, 10, 10], true);
+          info.placeholder = !(m && m.positions);
+          info.pending = m === null;
+        }
       } else if (n.type === 'import') {
         const m = n.file ? importMesh(n) : null;
         if (m && m.error) report(n.id, 'file', m.error);
@@ -1035,9 +1050,12 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
           const only = n.children.find((c) => c.visible);
           report(n.id, 'children', `“${n.name}” has only one object${only.children ? ` (“${only.name}” counts as one: a group is a single object)` : ''}: nothing is ${n.type === 'difference' ? 'subtracted' : 'intersected'}`);
         }
+        // the base of a difference is its first child that is in the model: OpenSCAD
+        // skips hidden (*), background (%) children and those under a false condition
+        const base = n.type === 'difference' ? n.children.findIndex((c) => isOperand(c) && condition(c)) : -1;
         n.children.forEach((ch, ci) => {
           let childRole = role;
-          if (n.type === 'difference' && ci > 0) childRole = 'subtract';
+          if (n.type === 'difference' && ci !== base) childRole = 'subtract';
           else if (n.type === 'intersection') childRole = role === 'subtract' ? 'subtract' : 'intersect';
           rec([ch], world, childRole, visible, scope, chain, depth, info);
         });
@@ -1066,7 +1084,10 @@ export function worldBounds(scene, node) {
   if (node.type === 'module') return null;
   const kids = (node.children || []).map((c) => worldBounds(scene, c)).filter(Boolean);
   if (!kids.length) return null;
-  if (node.type === 'difference') return worldBounds(scene, node.children[0]);
+  if (node.type === 'difference') {
+    const base = node.children.find((c) => isOperand(c) && !(scene.nodes.get(c.id) || {}).inactive);
+    return base ? worldBounds(scene, base) : null;
+  }
   if (node.type === 'for' || node.type === 'mirror' || node.type === 'scale') {
     // every copy (iterations, mirror images) of every shape inside
     const ids = new Set([...walk(node.children)].map(({ node: x }) => x.id));

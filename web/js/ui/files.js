@@ -223,8 +223,10 @@ export async function scanOwnIncludes(text, dir) {
   const visit = async (src, from, root, depth) => {
     for (const m of src.matchAll(/^\s*(include|use)\s*<([^>]+)>/gm)) {
       const [, kind, rel] = m;
-      if (absolute(rel) || configured.has(rel.replace(/\\/g, '/').toLowerCase())) continue;
-      const full = from + rel;
+      // the configured include files are read already; the file's own are read whatever
+      // the form of their path (relative to the file including them, or absolute)
+      if (configured.has(rel.replace(/\\/g, '/').toLowerCase())) continue;
+      const full = absolute(rel) ? rel : from + rel;
       if (seen.has(full)) continue;
       seen.add(full);
       try {
