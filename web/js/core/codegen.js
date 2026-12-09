@@ -150,7 +150,7 @@ function emit(n, indent, out, comment, extraT = null) {
 
   if (n.type === 'for') {
     // for (...) then the per-iteration translate / rotate, then the template
-    const heads = [`for (${n.variable} = ${loopRange(n)})`];
+    const heads = [...(n.color ? [`color(${n.color})`] : []), `for (${n.variable} = ${loopRange(n)})`];
     const kids = n.children;
     // a loop that only translates, around a single object: one translate, summed
     const fold = kids.length === 1 && isZeroVec(n.rotate) && !isZeroVec(T);
@@ -172,6 +172,7 @@ function emit(n, indent, out, comment, extraT = null) {
 
   // transform statements, outermost first: translate, then rotate (spec §5.1)
   const heads = [];
+  if (n.color) heads.push(`color(${n.color})`);
   if (!isZeroVec(T)) heads.push(`translate(${vec(T)})`);
   if (!isZeroVec(n.rotate)) heads.push(`rotate(${vec(n.rotate)})`);
 

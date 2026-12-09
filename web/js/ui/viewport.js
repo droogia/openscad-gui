@@ -16,6 +16,24 @@ const STYLE = {
 };
 const SELECTED_EDGE = 0x39ff14;
 
+/** The OpenSCAD color() of an object or of a container around it, as a three.js color (or null). */
+function colorOf(info) {
+  for (let x = info; x; x = x.up) {
+    const t = x.node && x.node.color;
+    if (!t) continue;
+    const s = /^\s*"([^"]+)"/.exec(t);
+    if (s) {
+      const name = s[1].trim().toLowerCase();
+      if (!name.startsWith('#') && !(name in THREE.Color.NAMES)) return null;
+      try { return new THREE.Color().setStyle(name, THREE.SRGBColorSpace); } catch { return null; }
+    }
+    const v = /^\s*\[\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/.exec(t);
+    if (v) return new THREE.Color().setRGB(+v[1], +v[2], +v[3], THREE.SRGBColorSpace);
+    return null;
+  }
+  return null;
+}
+
 const VIEWS = {
   iso: [1, -1, 0.8],
   top: [0, -0.0001, 1],
@@ -197,8 +215,9 @@ export class Viewport {
       flat.computeVertexNormals();
       geom.dispose();
       const transparent = style.opacity < 1;
+      const tint = style === STYLE.solid && !hidden ? colorOf(info) : null;
       const mat = new THREE.MeshStandardMaterial({
-        color: style.color, roughness: 0.75, metalness: 0.05, flatShading: true,
+        color: tint || style.color, roughness: 0.75, metalness: 0.05, flatShading: true,
         transparent, opacity: style.opacity, depthWrite: !transparent, side: THREE.DoubleSide,
         emissive: sel ? 0x2f8a1c : 0x000000, emissiveIntensity: sel ? 0.55 : 1,
         polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
@@ -248,7 +267,7 @@ export class Viewport {
     flat.computeVertexNormals();
     geom.dispose();
     const mat = new THREE.MeshStandardMaterial({
-      color: STYLE.solid.color, roughness: 0.75, metalness: 0.05, flatShading: true, side: THREE.DoubleSide,
+      color: colorOf(root) || STYLE.solid.color, roughness: 0.75, metalness: 0.05, flatShading: true, side: THREE.DoubleSide,
       emissive: sel ? 0x2f8a1c : 0x000000, emissiveIntensity: sel ? 0.55 : 1,
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, clippingPlanes: this.clipPlanes(),
     });

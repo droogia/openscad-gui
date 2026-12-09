@@ -342,6 +342,18 @@ function convertOne(ctx, st, scope) {
     return hide(inner);
   }
 
+  // ---- color(c) …: a property of the object (of a group around several)
+  if (name === 'color') {
+    if (!st.args.length) throw new Opaque();
+    const text = st.args.map((x) => (x.name ? `${x.name} = ${x.src}` : x.src)).join(', ');
+    // the names it uses must be known (parameters, loop variables)
+    for (const x of st.args) for (const r of M.rawRefs(x.src)) if (!ctx.known(scope)(r)) throw new Opaque();
+    const inner = oneChild(kids());
+    if (inner.color) throw new Opaque();
+    inner.color = text;
+    return hide(inner);
+  }
+
   // ---- combinations
   if (CONTAINERS.has(name) || name === 'group' || name === 'render') {
     if (st.args.length && name !== 'render') throw new Opaque();

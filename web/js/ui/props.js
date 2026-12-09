@@ -94,6 +94,19 @@ export function renderProps(el, app) {
   } else {
     box.append(row('Type', h('span', { text: n.regular ? 'Regular prism (cylinder)' : M.TYPE_LABEL[n.type] })));
   }
+  if (n.type !== 'module') {
+    // color(…): OpenSCAD shows it in its preview; the viewport tints the object
+    const col = h('input', { type: 'text', value: n.color || '', placeholder: 'none — "red", "#ff8800", [1, 0.5, 0]', spellcheck: 'false',
+      title: 'OpenSCAD color(): a name or "#rrggbb" in quotes, or [r, g, b] from 0 to 1 (optional alpha: "red", 0.5). Empty: no color.' });
+    col.addEventListener('change', () => {
+      let v = col.value.trim();
+      if (/^#?[0-9a-f]{6}$/i.test(v)) v = `"${v.startsWith('#') ? v : `#${v}`}"`;          // a bare hex code
+      else if (/^[a-z]+$/i.test(v)) v = `"${v}"`;                                           // a bare name
+      if (v === (n.color || '')) return;
+      app.commit(v ? 'Color' : 'No color', () => { if (v) n.color = v; else delete n.color; });
+    });
+    box.append(row('Color', col));
+  }
   box.append(flags([
     check('Visible', n.visible, (v) => app.commit(v ? 'Show' : 'Hide', () => { n.visible = v; })),
     n.children && n.type !== 'module' ? check('Locked', M.isLocked(n), (v) => app.commit(v ? 'Lock' : 'Unlock', () => { n.locked = v; })) : null,

@@ -148,7 +148,7 @@ export async function finishOpen(d, scadText, file) {
       return;
     }
     keepSettings(d.project, r.project);
-    loadProject(r.project, file);
+    loadProject(r.project, { ...file, original: scadText, originalPath: file.scadPath });
     app.message('warning', `${file.name}.scad was edited outside OpenSCAD GUI: the object tree was read again from it. ${reportText(r.report)}`);
     for (const w of r.report.warnings) app.message('warning', w);
     return;
@@ -212,7 +212,7 @@ export function openScadText(text, file) {
     app.message('warning', `${file.name}.scad ${syntaxText(e)}: it is shown as plain code. Fix it and use “Apply manual edits” to build the object tree.`);
     return;
   }
-  loadProject(r.project, file);
+  loadProject(r.project, { ...file, original: text, originalPath: file.scadPath });
   app.message('ok', `Opened ${file.name}.scad (written without OpenSCAD GUI). ${reportText(r.report)} Saving rewrites it in the GUI's layout, comments included, and adds ${file.name}.scadgui.json.`);
   for (const w of r.report.warnings) app.message('warning', w);
 }
@@ -278,6 +278,12 @@ export async function save(as) {
 }
 
 export async function writeFiles() {
+  // the first time a file written by hand (or edited outside) is rewritten: keep it
+  if (app.file.original != null && app.file.originalPath === app.file.scadPath) {
+    await B.writeText(`${app.file.scadPath}.bak`, app.file.original);
+    app.message('info', `The file as it was is kept as ${baseName(app.file.scadPath)}.scad.bak.`);
+  }
+  app.file.original = null;
   await B.writeText(app.file.scadPath, currentText());
   if (!app.manual?.noModel) {
     await B.writeText(app.file.jsonPath, serialize(app.project, app.gen.text, `${app.file.name}.scad`));

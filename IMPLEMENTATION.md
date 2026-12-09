@@ -315,3 +315,7 @@ e) **Round trip**: generate → read → generate gives the same text (test in
    with OpenSCAD and 212 files of MCAD, Mendel90, PrusaMendel, obiscad and threads-scad:
    the original and the regenerated code export the same geometry (volume and bounds;
    SVG for 2D; echo output for files with no geometry).
+f) **Color**: `node.color` holds the arguments of `color()` as OpenSCAD text; it is the
+   outermost statement of the object (before translate / rotate, which it commutes
+   with). The viewport tints solid objects and boolean results with the nearest color
+   up the tree (CSS / SVG names, `#rrggbb`, `[r, g, b]`).

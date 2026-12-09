@@ -330,6 +330,7 @@ export function nodeRefs(n) {
   for (const s of activeSlots(n)) for (const r of references(s.get())) out.add(r);
   if (n.type === 'libcall') for (const v of Object.values(n.args)) for (const r of rawRefs(v)) out.add(r);
   if (n.type === 'code') for (const r of rawRefs(n.code)) out.add(r);
+  if (n.color) for (const r of rawRefs(n.color)) out.add(r);
   return out;
 }
 
@@ -342,6 +343,7 @@ export function usages(p, name) {
     const keys = activeSlots(node).filter((s) => references(s.get()).has(name)).map((s) => s.key);
     if (node.type === 'libcall') for (const [k, v] of Object.entries(node.args)) if (!argParts(v) && rawRefs(v).has(name)) keys.push(`arg.${k}`);
     if (node.type === 'code' && rawRefs(node.code).has(name)) keys.push('code');
+    if (node.color && rawRefs(node.color).has(name)) keys.push('color');
     if (keys.length) nodes.push({ node, keys });
   }
   const params = p.params.filter((q) => references(q.expr).has(name)).map((q) => q.name);
@@ -370,6 +372,7 @@ export function renameParam(p, from, to) {
     for (const s of slots(node)) s.set(rename(s.get(), from, to));
     if (node.type === 'libcall') for (const k of Object.keys(node.args)) node.args[k] = renameRaw(node.args[k], from, to);
     if (node.type === 'code') node.code = renameRaw(node.code, from, to);
+    if (node.color) node.color = renameRaw(node.color, from, to);
   }
 }
 

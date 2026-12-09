@@ -257,7 +257,7 @@ a) what the GUI knows becomes objects of the tree: cube, sphere, cylinder (cones
    `translate` / `rotate`, union, difference, intersection, hull, minkowski, `mirror`,
    `scale`, `for` loops over a range or a ± pair, text, extruded polygons, revolved
    profiles and tori, imported STL files (with their scale), `{ … }` blocks (groups),
-   `*` (hidden);
+   `color(…)`, `*` (hidden);
 b) numbers at the top of the file (`width = 40;`) become parameters, with their
    Customizer comments (`// [20:100]`) and descriptions; `$fn` becomes the quality;
 c) modules written in the file:
@@ -268,7 +268,7 @@ c) modules written in the file:
         library shapes with editable arguments;
    c.3) the files it includes by a relative path are read too (desktop): their modules
         are library shapes as well;
-d) anything else (`color()`, `offset()`, `projection()`, `if`, your own module with
+d) anything else (`offset()`, `projection()`, `if`, your own module with
    children, …) becomes an **OpenSCAD code** object: kept as written, drawn by OpenSCAD
    in the viewport (like an imported STL; a 2D result as a thin plate), movable and
    turnable like any object, its code editable in its properties (**Edit code…**);
@@ -279,11 +279,15 @@ f) the comment right above a statement is the object's name (a longer one its no
    the comments at the top and at the end of the file are kept.
 
 Saving rewrites the `.scad` in the GUI's layout (comments kept) and adds its
-`.scadgui.json`. If a saved project's `.scad` was edited outside the GUI, the edited file
+`.scadgui.json`; the first time, the file as it was is kept as `name.scad.bak`. If a saved project's `.scad` was edited outside the GUI, the edited file
 wins: the tree is read again from it (locked groups and other GUI-only settings are kept
 by object name). A file with a syntax error opens as manual source: fix it, then **Edit →
 Apply manual edits (rebuild the tree)**, which also turns any hand-edited source back
 into a tree.
+
+**Color.** Any object can have an OpenSCAD `color()` (properties → *Color*: a name, `"#rrggbb"`
+or `[r, g, b]`, optionally with an alpha): it is written around the object and the
+viewport shows it.
 
 **Open in OpenSCAD** starts OpenSCAD on the project. **Export…** writes STL, 3MF, OFF or
 AMF through OpenSCAD.
