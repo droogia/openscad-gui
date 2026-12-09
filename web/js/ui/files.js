@@ -167,28 +167,39 @@ export function readScad(text) {
     if (!l.scan) continue;
     for (const m of l.scan.modules) if (!libModules.has(m.name)) libModules.set(m.name, { params: m.params.map((q) => q.name), file: l.path });
   }
+  app.updateExternal();
   return importScad(text, { libModules, libPaths: app.prefs.libraries || [] });
 }
 
 /**
  * The files the opened .scad includes by a path relative to it (desktop): read, so that
  * their modules become library shapes. They stay the file's own includes (not added to
- * the preferences).
+ * the preferences). The files they include in turn are read too (as in OpenSCAD).
  */
 export async function scanOwnIncludes(text, dir) {
   app.extraLibs = [];
   if (!B.isDesktop || !dir) return;
   const configured = new Set((app.prefs.libraries || []).map((x) => x.replace(/\\/g, '/').toLowerCase()));
+  const absolute = (x) => /^([A-Za-z]:[\\/]|[\\/])/.test(x);
   const seen = new Set();
-  for (const m of text.matchAll(/^\s*(?:include|use)\s*<([^>]+)>/gm)) {
-    const rel = m[1];
-    if (seen.has(rel) || configured.has(rel.replace(/\\/g, '/').toLowerCase()) || /^([A-Za-z]:[\\/]|[\\/])/.test(rel)) continue;
-    seen.add(rel);
-    try {
-      if (!(await B.exists(dir + rel))) continue;
-      app.extraLibs.push({ path: rel, name: `${rel} (included by the file)`, local: true, own: true, scan: scanLibrary(await B.readText(dir + rel)) });
-    } catch { /* not readable: its calls stay code */ }
-  }
+  const visit = async (src, from, root, depth) => {
+    for (const m of src.matchAll(/^\s*(include|use)\s*<([^>]+)>/gm)) {
+      const [, kind, rel] = m;
+      if (absolute(rel) || configured.has(rel.replace(/\\/g, '/').toLowerCase())) continue;
+      const full = from + rel;
+      if (seen.has(full)) continue;
+      seen.add(full);
+      try {
+        if (!(await B.exists(full))) continue;
+        const t = await B.readText(full);
+        const top = root == null;
+        app.extraLibs.push({ path: top ? rel : full, root: top ? rel : root, name: top ? `${rel} (included by the file)` : `${baseName(full)}.scad (through ${root})`, local: true, own: true, scan: scanLibrary(t) });
+        // what it includes is part of it (also for a file that is only `use`d)
+        if (depth < 6) await visit(t, dirName(full), top ? rel : root, depth + 1);
+      } catch { /* not readable: its calls stay code */ }
+    }
+  };
+  await visit(text, dir, null, 0);
 }
 
 const syntaxText = (e) => (e instanceof ScadSyntaxError ? `has a syntax error (${e.message})` : `could not be read (${e.message || e})`);

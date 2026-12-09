@@ -266,8 +266,9 @@ c) modules written in the file:
    c.2) any other module or function is kept word for word as a library of the file
         (**Library → This file**, also in **Add → Library shape**): its calls become
         library shapes with editable arguments;
-   c.3) the files it includes by a relative path are read too (desktop): their modules
-        are library shapes as well;
+   c.3) the files it includes by a relative path are read too (desktop), and the files
+        those include: their modules are library shapes as well, their numbers known
+        values (Library → *Included by the project file* when there are many);
 d) anything else (`offset()`, `projection()`, `if`, your own module with
    children, …) becomes an **OpenSCAD code** object: kept as written, drawn by OpenSCAD
    in the viewport (like an imported STL; a 2D result as a thin plate), movable and

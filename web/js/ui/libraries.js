@@ -65,9 +65,7 @@ app.scanLibraries = async function scanLibraries(report = false) {
     }
   }));
   app.syncLocalLib(false);
-  const values = new Map();
-  for (const l of app.libs) for (const c of l.scan ? l.scan.constants : []) values.set(c.name, c.value);
-  setExternal(values);
+  app.updateExternal();
   libCache.clear();
   syncLibNodes();
   for (const l of app.libs) for (const m of l.scan ? l.scan.modules : []) for (const e of m.gui.errors) app.message('warning', `${l.name}, ${m.name}(): ${e}`);
@@ -79,6 +77,14 @@ app.scanLibraries = async function scanLibraries(report = false) {
   app.refresh();
 };
 
+/** The values of the include files (configured ones and the project's own) known to expressions. */
+app.updateExternal = function updateExternal() {
+  const values = new Map();
+  const own = (app.extraLibs || []).filter((l) => !app.libs.includes(l));
+  for (const l of [...own, ...app.libs]) for (const c of l.scan ? l.scan.constants : []) values.set(c.name, c.value);
+  setExternal(values);
+};
+
 /**
  * The modules and functions written in the opened .scad file itself (kept as they are):
  * a library of this project only, listed as “This file”, with no include line.
@@ -87,19 +93,19 @@ app.syncLocalLib = function syncLocalLib(sync = true) {
   app.libs = app.libs.filter((l) => !l.local);
   // the files the project's .scad includes by itself (read when it was opened)
   const own = new Set([...(app.project.includesExtra || []).map((i) => i.path), ...[...String(app.project.defs || '').matchAll(/\b(?:include|use)\s*<([^>]+)>/g)].map((m) => m[1])]);
-  for (const l of [...(app.extraLibs || [])].reverse()) if (own.has(l.path)) app.libs.unshift(l);
+  for (const l of [...(app.extraLibs || [])].reverse()) if (own.has(l.root)) app.libs.unshift(l);
   const text = app.project && app.project.localLib;
   if (text && text.trim()) {
     try { app.libs.unshift({ path: '', name: 'This file', local: true, scan: scanLibrary(text) }); } catch { /* nothing to offer */ }
   }
-  if (sync) syncLibNodes();
+  if (sync) { app.updateExternal(); syncLibNodes(); }
 };
 
 export const short = (t, n) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
 app.libraryMenu = function libraryMenu() {
   if (!app.libs.length) return [{ heading: 'No include files: Library → Include files…' }];
-  return app.libs.map((l) => ({
+  const fileItem = (l) => ({
     icon: l.local ? '✎' : '📄', label: l.name, detail: l.scan ? `${l.scan.modules.length} shapes · ${l.scan.constants.filter((c) => !c.hidden).length} values` : 'cannot be read',
     hint: l.own ? `Included by the project's .scad file itself: ${l.path}` : l.local ? 'The modules written in the opened .scad file itself (kept as they are)' : l.path,
     sub: () => {
@@ -119,7 +125,12 @@ app.libraryMenu = function libraryMenu() {
       }
       return items.length ? items : [{ heading: 'Nothing found in this file' }];
     },
-  }));
+  });
+  // many files included by the project's own .scad: one submenu
+  const own = app.libs.filter((l) => l.own);
+  const rest = app.libs.filter((l) => !l.own).map(fileItem);
+  if (own.length <= 4) return [...app.libs.map(fileItem)];
+  return [...rest, { icon: '✎', label: 'Included by the project file', detail: `${own.length} files`, hint: 'The files the opened .scad includes (and the files those include)', sub: () => own.map(fileItem) }];
 };
 
 export function moduleItem(l, m) {
@@ -148,7 +159,16 @@ export function syncLibNodes() {
 app.libraryItems = function libraryItems() {
   if (!app.libs.some((l) => l.scan && l.scan.modules.length)) return [{ heading: 'No shapes: Library → Include files…' }];
   const out = [];
-  for (const l of app.libs) if (l.scan && l.scan.modules.length) out.push({ heading: l.name }, ...l.scan.modules.map((m) => moduleItem(l, m)));
+  const own = app.libs.filter((l) => l.own && l.scan && l.scan.modules.length);
+  for (const l of app.libs) {
+    if (!l.scan || !l.scan.modules.length || (l.own && own.length > 4)) continue;
+    out.push({ heading: l.name }, ...l.scan.modules.map((m) => moduleItem(l, m)));
+  }
+  if (own.length > 4) {
+    out.push({ heading: 'Included by the project file' }, ...own.map((l) => ({
+      icon: '📄', label: l.name, detail: `${l.scan.modules.length} shapes`, sub: () => l.scan.modules.map((m) => moduleItem(l, m)),
+    })));
+  }
   return out;
 };
 
