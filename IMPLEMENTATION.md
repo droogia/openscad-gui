@@ -312,9 +312,11 @@ d) **Code generation**: a plain group is a bare block `{ … }` (no geometry of 
    definitions and its modules are written back.
 e) **Round trip**: generate → read → generate gives the same text (test in
    `tests/import.test.js`). Checked against OpenSCAD on the 48 example files shipped
-   with OpenSCAD and 212 files of MCAD, Mendel90, PrusaMendel, obiscad and threads-scad:
-   the original and the regenerated code export the same geometry (volume and bounds;
-   SVG for 2D; echo output for files with no geometry).
+   with OpenSCAD and 212 files of MCAD, Mendel90, PrusaMendel, obiscad and threads-scad
+   (all 260 are parsed and read): the original and the regenerated code export the same
+   geometry (volume and bounds; SVG for 2D; echo output for files with no geometry) for
+   all 48 examples and 189 of the 212 files, no file differs; the other 23 are Mendel90
+   whole-machine assemblies too slow to render for the comparison.
 f) **Color**: `node.color` holds the arguments of `color()` as OpenSCAD text; it is the
    outermost statement of the object (before translate / rotate, which it commutes
    with). The viewport tints solid objects and boolean results with the nearest color
