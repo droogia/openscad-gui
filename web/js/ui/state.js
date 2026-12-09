@@ -2,8 +2,9 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v001.14';
+export const APP_VERSION = 'v001.15';
 export const DEFAULT_PREFS = {
+  ghostOpacity: 0.28,  // the red ghosts of subtracted parts
   openscadPath: '',
   translateStep: 1,
   rotateStep: 15,

@@ -162,8 +162,9 @@ export function slots(n) {
     }
   }
   if (n.points) n.points.forEach((pt, i) => { add(`pt.${i}.x`, pt, 0); add(`pt.${i}.y`, pt, 1); });
-  if (['cylinder', 'sphere', 'torus', 'revolve'].includes(n.type) && n.fn) add('fn', n, 'fn');
+  if (['cylinder', 'sphere', 'torus', 'revolve'].includes(n.type)) for (const k of ['fn', 'fa', 'fs']) if (n[k]) add(k, n, k);
   if (n.type === 'for') ['start', 'end', 'step', 'value'].forEach((k) => add(k, n, k));
+  if (n.type === 'for' && n.values) n.values.forEach((_, i) => add(`values.${i}`, n.values, i));
   if (n.type === 'scale') ['x', 'y', 'z'].forEach((a, i) => add(`scale.${a}`, n.factor, i));
   return out;
 }
@@ -172,7 +173,11 @@ export function slots(n) {
 export function activeSlots(n) {
   return slots(n).filter((s) => {
     if (n.type === 'cylinder') return n.taper ? s.key !== 'r' : s.key !== 'r1' && s.key !== 'r2';
-    if (n.type === 'for') return n.mode === 'pair' ? !['start', 'end', 'step'].includes(s.key) : s.key !== 'value';
+    if (n.type === 'for') {
+      if (n.mode === 'list') return !['start', 'end', 'step', 'value'].includes(s.key);
+      if (s.key.startsWith('values.')) return false;
+      return n.mode === 'pair' ? !['start', 'end', 'step'].includes(s.key) : s.key !== 'value';
+    }
     return true;
   });
 }
@@ -744,6 +749,7 @@ export function evaluator(p, evaluated = evaluateParams(p.params), scope = null)
 /** The values a loop takes. Throws ExprError for a bad range. */
 export function loopValues(n, ev) {
   if (n.mode === 'pair') { const v = ev(n.value); return [-v, v]; }
+  if (n.mode === 'list') return (n.values || []).map(ev);
   const a = ev(n.start), b = ev(n.end), st = ev(n.step);
   if (!(st > 0)) throw new ExprError('the step must be greater than 0');
   const out = [];
@@ -782,7 +788,7 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
       const visible = shown && n.visible;
       if (n.type === 'for') {
         let values = [];
-        try { values = loopValues(n, ev); } catch (err) { report(n.id, n.mode === 'pair' ? 'value' : 'range', err.message); }
+        try { values = loopValues(n, ev); } catch (err) { report(n.id, n.mode === 'pair' ? 'value' : n.mode === 'list' ? 'values' : 'range', err.message); }
         if (values.length > LOOP_LIMIT) {
           report(n.id, 'range', `${values.length} iterations: only the first ${LOOP_LIMIT} are drawn`);
           values = values.slice(0, LOOP_LIMIT);
@@ -824,21 +830,29 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
         rec(def.children, world, role, visible, null, [...chain, n.id], depth + 1, info);
         return;
       }
+      // facets: $fn of the object, else the global $fn, else from $fa / $fs (as OpenSCAD)
+      const facets = (r) => {
+        if (n.fn) return val(n, 'fn', n.fn);
+        if (globalFn) return globalFn;
+        if (!n.fa && !n.fs) return globalFn;
+        const fa = n.fa ? val(n, 'fa', n.fa, 12) : 12, fs = n.fs ? val(n, 'fs', n.fs, 2) : 2;
+        return Math.max(Math.ceil(Math.min(360 / Math.max(fa, 0.01), (2 * Math.PI * Math.abs(r)) / Math.max(fs, 0.01))), 5);
+      };
       if (n.type === 'cube') {
         info.mesh = G.cubeMesh(n.size.map((e, k) => val(n, `size.${'xyz'[k]}`, e, 1)), n.center);
       } else if (n.type === 'cylinder') {
         const h = val(n, 'h', n.h, 1);
         const k = n.diameter ? 0.5 : 1;
-        const fn = n.fn ? val(n, 'fn', n.fn) : globalFn;
-        if (n.regular && !(fn >= 3)) report(n.id, 'fn', 'a regular prism needs 3 sides or more');
         const [r1, r2] = n.taper ? [val(n, 'r1', n.r1, 1) * k, val(n, 'r2', n.r2, 1) * k] : [val(n, 'r', n.r, 1) * k, val(n, 'r', n.r, 1) * k];
+        const fn = facets(Math.max(r1, r2));
+        if (n.regular && !(fn >= 3)) report(n.id, 'fn', 'a regular prism needs 3 sides or more');
         info.mesh = G.cylinderMesh(h, Math.max(r1, 0), Math.max(r2, 0), n.center, fn);
       } else if (n.type === 'sphere') {
-        const fn = n.fn ? val(n, 'fn', n.fn) : globalFn;
-        info.mesh = G.sphereMesh(Math.max(val(n, 'r', n.r, 1) * (n.diameter ? 0.5 : 1), 0), fn);
+        const r = Math.max(val(n, 'r', n.r, 1) * (n.diameter ? 0.5 : 1), 0);
+        info.mesh = G.sphereMesh(r, facets(r));
       } else if (n.type === 'torus') {
-        const fn = n.fn ? val(n, 'fn', n.fn) : globalFn;
         const R = val(n, 'r', n.r, 10), r2 = Math.max(val(n, 'r2', n.r2, 1), 1e-6);
+        const fn = facets(R + r2);
         if (r2 >= R) report(n.id, 'r2', 'the tube radius must be smaller than the ring radius');
         info.mesh = G.torusMesh(Math.max(R, r2 * 1.001), r2, fn);
       } else if (n.type === 'prism' || n.type === 'revolve') {
@@ -847,7 +861,7 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
         else if (Math.abs(G.polygonArea(pts)) < 1e-9) report(n.id, 'points', 'the polygon has no area');
         else if (n.type === 'prism') info.mesh = G.extrudeMesh(pts, Math.max(val(n, 'h', n.h, 1), 1e-6), n.center);
         else if (pts.some(([x]) => x < 0)) report(n.id, 'points', 'a revolved profile must stay on one side of the axis (x ≥ 0)');
-        else info.mesh = G.revolveMesh(pts, val(n, 'angle', n.angle, 360), n.fn ? val(n, 'fn', n.fn) : globalFn);
+        else info.mesh = G.revolveMesh(pts, val(n, 'angle', n.angle, 360), facets(Math.max(...pts.map(([x]) => x))));
       } else if (n.type === 'text') {
         info.mesh = G.textBox(n.text, Math.max(val(n, 'size', n.size, 10), 1e-6), Math.max(val(n, 'h', n.h, 1), 1e-6), n.halign, n.valign, n.center);
         info.approximate = true;

@@ -321,3 +321,20 @@ f) **Color**: `node.color` holds the arguments of `color()` as OpenSCAD text; it
    outermost statement of the object (before translate / rotate, which it commutes
    with). The viewport tints solid objects and boolean results with the nearest color
    up the tree (CSS / SVG names, `#rrggbb`, `[r, g, b]`).
+
+## 17. More of OpenSCAD read as objects — v001.15
+
+a) `$fa` / `$fs` on spheres, cylinders, revolved profiles and tori: kept (`node.fa`,
+   `node.fs`), editable when present; the viewport derives the facets from them as
+   OpenSCAD does when there is no `$fn` (object or global).
+b) Cylinders mixing radii and diameters: written as radii (a diameter halved).
+c) `rotate(a, v)` with v = ±X, ±Y, ±Z: the same rotation as `rotate([a, 0, 0])` etc.
+d) `for (x = …, y = …)`: nested loops. A loop over a list of numbers or expressions:
+   loop mode `list` (`node.values`); a list of vectors stays code (the expressions are
+   numbers only).
+e) Modifiers `#` and `%`: `node.modifier`, written before the object's first statement.
+   The viewport draws `#` in violet (a translucent violet ghost inside a boolean or a
+   hull) and `%` as pale dashed edges; `%` objects are left out of the viewport
+   booleans, as OpenSCAD leaves them out of the model.
+f) The red ghosts' transparency: a small slider in the view tools (preference
+   `ghostOpacity`); it changes the materials in place, without rebuilding the scene.

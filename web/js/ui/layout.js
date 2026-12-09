@@ -5,6 +5,7 @@ import { num } from '../core/expr.js';
 import * as B from './backend.js';
 import { formDialog, h, info } from './dom.js';
 import { detectOpenscad } from './openscad.js';
+import { setGhostOpacity } from './viewport.js';
 import { $, DEFAULT_PREFS, app } from './state.js';
 
 // ---------------------------------------------------------------- preferences
@@ -20,6 +21,14 @@ export function applyPrefs() {
   applyLayout();
 
   if (app.viewport) app.viewport.snapTolerance = p.snapTolerance;
+  setGhostOpacity(p.ghostOpacity);
+  const ghost = document.getElementById('ghost-op');
+  if (ghost && !ghost.dataset.bound) {
+    ghost.dataset.bound = '1';
+    ghost.addEventListener('input', () => { app.prefs.ghostOpacity = +ghost.value; setGhostOpacity(ghost.value); app.viewport.refreshGhosts(); });
+    ghost.addEventListener('change', () => B.savePrefs(app.prefs).catch(() => {}));
+  }
+  if (ghost) ghost.value = p.ghostOpacity;
   syncToolButtons();
   const bedKey = JSON.stringify(p.bed);
   if (app.viewport && app.viewport.bedKey !== bedKey) { app.viewport.bedKey = bedKey; app.viewport.setBed(p.bed); }
@@ -261,7 +270,7 @@ export function renderInfo() {
     if (n.type === 'cylinder') parts.push(`h ${fmtv(n.h)}`, n.taper ? `${n.diameter ? 'd' : 'r'} ${fmtv(n.r1)}→${fmtv(n.r2)}` : `${n.diameter ? 'd' : 'r'} ${fmtv(n.r)}`);
     if (n.type === 'sphere') parts.push(`${n.diameter ? 'd' : 'r'} ${fmtv(n.r)}`);
     if (n.type === 'torus') parts.push(`R ${fmtv(n.r)}`, `r ${fmtv(n.r2)}`);
-    if (n.type === 'for') parts.push(`${n.variable} = ${n.mode === 'pair' ? `±${fmtv(n.value)}` : `${fmtv(n.start)}…${fmtv(n.end)}`}`);
+    if (n.type === 'for') parts.push(`${n.variable} = ${n.mode === 'pair' ? `±${fmtv(n.value)}` : n.mode === 'list' ? `[${(n.values || []).slice(0, 4).map(fmtv).join(', ')}${(n.values || []).length > 4 ? ', …' : ''}]` : `${fmtv(n.start)}…${fmtv(n.end)}`}`);
     if (n.type === 'libcall') {
       parts.push(`${n.module}()`);
       const like = M.likeNode(n);

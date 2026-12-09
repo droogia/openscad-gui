@@ -106,6 +106,11 @@ export function renderProps(el, app) {
       app.commit(v ? 'Color' : 'No color', () => { if (v) n.color = v; else delete n.color; });
     });
     box.append(row('Color', col));
+    // OpenSCAD's # (highlight) and % (background) modifiers
+    const md = h('select', { title: 'OpenSCAD modifier: # shows the object highlighted in OpenSCAD’s preview; % shows it as a background ghost and leaves it out of the model' },
+      [['', 'none'], ['#', '#  highlight'], ['%', '%  background (not in the model)']].map(([v, t]) => h('option', { value: v, selected: (n.modifier || '') === v ? 'selected' : null }, t)));
+    md.addEventListener('change', () => app.commit('Modifier', () => { if (md.value) n.modifier = md.value; else delete n.modifier; }));
+    box.append(row('Modifier', md));
   }
   box.append(flags([
     check('Visible', n.visible, (v) => app.commit(v ? 'Show' : 'Hide', () => { n.visible = v; })),
@@ -259,9 +264,16 @@ function convertDiameter(n, toDiameter) {
 }
 
 function fnRow(app, n) {
-  return exprRow(app, n, '$fn', 'fn', () => n.fn, (e) => { n.fn = e; }, {
+  const fn = exprRow(app, n, '$fn', 'fn', () => n.fn, (e) => { n.fn = e; }, {
     allowEmpty: true, placeholder: 'global', title: 'Facet count. Empty: use the global $fn (Parameters panel)',
   });
+  if (!n.fa && !n.fs) return fn;
+  // $fa / $fs (from an opened file): used when there is no $fn
+  const out = h('div', { class: 'rows' }, fn);
+  for (const [k, label, title] of [['fa', '$fa', 'Minimum angle of a facet (degrees); used when $fn is empty. Empty: removed'], ['fs', '$fs', 'Minimum size of a facet; used when $fn is empty. Empty: removed']]) {
+    if (n[k]) out.append(exprRow(app, n, label, k, () => n[k], (e) => { if (e) n[k] = e; else delete n[k]; }, { allowEmpty: true, title }));
+  }
+  return out;
 }
 
 const ARROWS = {
@@ -362,10 +374,35 @@ function loopSection(box, app, n) {
   box.append(row('Variable', v));
   const mode = h('select', {},
     h('option', { value: 'range', selected: n.mode === 'range' ? 'selected' : null }, 'Range  [from : step : to]'),
-    h('option', { value: 'pair', selected: n.mode === 'pair' ? 'selected' : null }, 'Pair  [−d, +d]'));
-  mode.addEventListener('change', () => app.commit('Loop values', () => { n.mode = mode.value; }));
+    h('option', { value: 'pair', selected: n.mode === 'pair' ? 'selected' : null }, 'Pair  [−d, +d]'),
+    h('option', { value: 'list', selected: n.mode === 'list' ? 'selected' : null }, 'List  [a, b, c, …]'));
+  mode.addEventListener('change', () => app.commit('Loop values', () => {
+    // a new list starts from the values the loop takes now
+    if (mode.value === 'list' && !(n.values && n.values.length)) {
+      try { n.values = M.loopValues(n, app.evFor(n, true)).slice(0, 20).map((x) => num(+x.toFixed(6))); } catch { n.values = [num(0), num(10)]; }
+    }
+    n.mode = mode.value;
+  }));
   box.append(row('Values', mode));
-  if (n.mode === 'pair') {
+  if (n.mode === 'list') {
+    const inp = h('input', { type: 'text', value: (n.values || []).map(print).join(', '), list: 'param-names',
+      title: 'Numbers or expressions separated by commas (parameters can be used)' });
+    inp.addEventListener('change', () => {
+      const parts = [];
+      let depth = 0, cur = '';
+      for (const ch of inp.value) {
+        if (ch === '(' || ch === '[') depth++;
+        if (ch === ')' || ch === ']') depth--;
+        if (ch === ',' && depth === 0) { parts.push(cur); cur = ''; } else cur += ch;
+      }
+      parts.push(cur);
+      let values;
+      try { values = parts.map((x) => x.trim()).filter(Boolean).map((x) => parse(x)); } catch (e) { inp.classList.add('bad'); inp.title = e.message; return; }
+      if (!values.length) { inp.value = (n.values || []).map(print).join(', '); return; }
+      app.commit('Loop values', () => { n.values = values; });
+    });
+    box.append(row('List', inp));
+  } else if (n.mode === 'pair') {
     box.append(exprRow(app, n, '± d', 'value', () => n.value, (e) => { n.value = e; }));
   } else {
     box.append(exprRow(app, n, 'From', 'start', () => n.start, (e) => { n.start = e; }));

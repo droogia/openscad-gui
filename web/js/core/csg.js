@@ -6,6 +6,12 @@ import * as G from './geometry.js';
 
 const CSG_TYPES = new Set(['difference', 'intersection']);
 
+/** Inside a % (background) object: not part of the model, as in OpenSCAD. */
+export function isBackground(inst) {
+  for (let u = inst; u; u = u.up) if (u.node.modifier === '%') return true;
+  return false;
+}
+
 /**
  * The instances where a boolean result is drawn: differences and intersections that
  * are not inside another one (the outer one includes them).
@@ -13,7 +19,7 @@ const CSG_TYPES = new Set(['difference', 'intersection']);
 export function csgRoots(scene) {
   const roots = [];
   for (const inst of scene.instances) {
-    if (!CSG_TYPES.has(inst.node.type) || !inst.visible || inst.role === 'part') continue;
+    if (!CSG_TYPES.has(inst.node.type) || !inst.visible || inst.role === 'part' || isBackground(inst)) continue;
     let u = inst.up, inside = false;
     while (u) { if (CSG_TYPES.has(u.node.type) || u.node.type === 'hull' || u.node.type === 'minkowski') { inside = true; break; } u = u.up; }
     if (!inside) roots.push(inst);
@@ -54,6 +60,7 @@ export function computeCsg(scene, wasm) {
       return m;
     };
     const build = (inst) => {
+      if (inst.node.modifier === '%') return null; // drawn on its own, as a background ghost
       members.add(inst);
       if (!inst.visible) return null;
       if (inst.mesh) return leaf(inst); // primitives, hulls, library shapes, imports

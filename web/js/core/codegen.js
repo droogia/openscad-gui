@@ -27,8 +27,11 @@ function sum(a, b) {
   return { t: 'bin', op: '+', a, b };
 }
 
-/** [start : end] (step 1) / [start : step : end], or [-value, value]. */
+const fafs = (n) => [n.fa ? `$fa = ${print(n.fa)}` : null, n.fs ? `$fs = ${print(n.fs)}` : null].filter(Boolean);
+
+/** [start : end] (step 1) / [start : step : end], [-value, value], or [a, b, c]. */
 function loopRange(n) {
+  if (n.mode === 'list') return `[${(n.values || []).map(print).join(', ')}]`;
   if (n.mode === 'pair') {
     const v = print(n.value);
     const neg = n.value.t === 'bin' ? `-(${v})` : isNum(n.value) && n.value.v < 0 ? String(-n.value.v) : `-${v}`;
@@ -145,7 +148,8 @@ function emit(n, indent, out, comment, extraT = null) {
   CTX.operand = false;
   if (comment && n.note) for (const l of String(n.note).split('\n')) out(`${indent}// ${l}`.trimEnd(), n.id);
   if (comment) out(`${indent}// ${n.name.replace(/\n/g, ' ')}${n.visible ? '' : ' (hidden)'}`, n.id);
-  const hidden = n.visible ? '' : '*';
+  // * hidden; # highlight and % background (OpenSCAD's modifiers) are kept as written
+  const hidden = (n.visible ? '' : '*') + (n.modifier || '');
   const T = extraT ? n.translate.map((e, k) => sum(e, extraT[k])) : n.translate;
 
   if (n.type === 'for') {
@@ -203,7 +207,7 @@ function emit(n, indent, out, comment, extraT = null) {
 
   if (n.children) {
     const kids = n.children;
-    if (n.type === 'group' && !heads.length && n.visible && !operand) {
+    if (n.type === 'group' && !heads.length && n.visible && !n.modifier && !operand) {
       // a plain group without a transform: a bare block (no geometry of its own; it keeps
       // the group when the file is read again)
       if (!kids.length) { out(`${indent}{ }`, n.id); return; }
@@ -260,14 +264,16 @@ function call(n, ind, lead) {
       }
       if (n.center) args.push('center = true');
       if (n.fn) args.push(`$fn = ${print(n.fn)}`);
+      args.push(...fafs(n));
       break;
     case 'sphere':
       name = 'sphere';
       args = [`${n.diameter ? 'd' : 'r'} = ${print(n.r)}`];
       if (n.fn) args.push(`$fn = ${print(n.fn)}`);
+      args.push(...fafs(n));
       break;
     case 'torus': {
-      const ex = n.fn ? `$fn = ${print(n.fn)}` : '';
+      const ex = [n.fn ? `$fn = ${print(n.fn)}` : null, ...fafs(n)].filter(Boolean).join(', ');
       return [`${ind}${lead}rotate_extrude(${ex})`, `${ind}${IND}translate([${print(n.r)}, 0])`, `${ind}${IND}${IND}circle(r = ${print(n.r2)});`];
     }
     case 'prism':
@@ -276,6 +282,7 @@ function call(n, ind, lead) {
       const a = [];
       if (!(isNum(n.angle) && n.angle.v === 360)) a.push(`angle = ${print(n.angle)}`);
       if (n.fn) a.push(`$fn = ${print(n.fn)}`);
+      a.push(...fafs(n));
       return [`${ind}${lead}rotate_extrude(${a.join(', ')})`, ...polygonLines(n.points, ind + IND)];
     }
     case 'text': {

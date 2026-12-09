@@ -13,8 +13,15 @@ const STYLE = {
   intersect: { color: 0x3ec8ff, opacity: 0.35, edge: 0x5fd4ff },
   placeholder: { color: 0x8a8a8a, opacity: 0.35, edge: 0xb0b0b0 },
   part: { color: 0xc8d0d4, opacity: 0.18, edge: 0x7f8a8f },   // inside a hull / minkowski
+  highlight: { color: 0xb050ff, opacity: 1, edge: 0xd9a6ff },     // # modifier
+  highlightGhost: { color: 0xb050ff, opacity: 0.35, edge: 0xd9a6ff }, // # on a part inside a boolean / hull
 };
 const SELECTED_EDGE = 0x39ff14;
+
+/** How opaque the red ghosts (the parts a difference subtracts) are: 0.05 – 0.9. */
+export function setGhostOpacity(v) {
+  STYLE.subtract.opacity = Math.min(0.9, Math.max(0.05, +v || 0.28));
+}
 
 /** The OpenSCAD color() of an object or of a container around it, as a three.js color (or null). */
 function colorOf(info) {
@@ -177,6 +184,15 @@ export class Viewport {
   }
 
   /** Rebuild the displayed objects from an evaluated scene. */
+  /** The ghosts' transparency changed: their materials, without rebuilding the scene. */
+  refreshGhosts() {
+    const o = STYLE.subtract.opacity;
+    this.models.traverse((x) => {
+      if (x.userData.ghost === 'face') x.material.opacity = o;
+      if (x.userData.ghost === 'edge') x.material.opacity = Math.min(0.8, 0.2 + o);
+    });
+  }
+
   update(evaluated, selection, gizmo = null) {
     this.holders.clear();
     for (const o of [...this.models.children]) {
@@ -205,8 +221,13 @@ export class Viewport {
     for (const info of evaluated.instances) {
       if (!info.mesh || !info.visible) continue;
       const id = info.node.id;
-      const hidden = covered.has(info);
-      const style = info.placeholder ? STYLE.placeholder : hidden ? STYLE.solid : STYLE[info.role] || STYLE.solid;
+      // OpenSCAD modifiers: # highlight (violet), % background (pale dashed edges only)
+      let modifier = null;
+      for (let u = info; u; u = u.up) if (u.node.modifier) { modifier = u.node.modifier; if (modifier === '%') break; }
+      const highlight = modifier === '#' && !info.placeholder;
+      const background = modifier === '%';
+      const hidden = covered.has(info) && !highlight;
+      const style = info.placeholder ? STYLE.placeholder : highlight ? (covered.has(info) || (info.role && info.role !== 'solid') ? STYLE.highlightGhost : STYLE.highlight) : hidden ? STYLE.solid : STYLE[info.role] || STYLE.solid;
       const sel = selected.has(id) || (info.chain || []).some((c) => selected.has(c));
       const geom = new THREE.BufferGeometry();
       geom.setAttribute('position', new THREE.Float32BufferAttribute(info.mesh.positions, 3));
@@ -223,14 +244,20 @@ export class Viewport {
         polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
         clippingPlanes: this.clipPlanes(),
       });
-      if (hidden) { mat.colorWrite = false; mat.depthWrite = false; } // drawn by the boolean result
+      if (hidden || background) { mat.colorWrite = false; mat.depthWrite = false; } // drawn by the boolean result / only its edges
       const mesh = new THREE.Mesh(flat, mat);
       mesh.userData.id = id;
       mesh.renderOrder = transparent ? 2 : 0;
       const edges = new THREE.LineSegments(
         new THREE.EdgesGeometry(flat, 25),
-        new THREE.LineBasicMaterial({ color: sel ? SELECTED_EDGE : style.edge, transparent: transparent && !sel, opacity: sel ? 1 : 0.8, clippingPlanes: this.clipPlanes() }),
+        new THREE.LineBasicMaterial({ color: sel ? SELECTED_EDGE : style.edge, transparent: transparent && !sel, opacity: sel ? 1 : style === STYLE.subtract ? Math.min(0.8, 0.2 + style.opacity) : 0.8, clippingPlanes: this.clipPlanes() }),
       );
+      if (style === STYLE.subtract) { mesh.userData.ghost = 'face'; if (!sel) edges.userData.ghost = 'edge'; }
+      if (background && !sel) {
+        edges.material.dispose();
+        edges.material = new THREE.LineDashedMaterial({ color: 0xc8d0d4, dashSize: 1.2, gapSize: 0.8, transparent: true, opacity: 0.5, clippingPlanes: this.clipPlanes() });
+        edges.computeLineDistances();
+      }
       const holder = new THREE.Group();
       if (sel) {
         // the selected object's edges also show through whatever is in front of it

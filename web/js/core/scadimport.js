@@ -306,11 +306,25 @@ function single(st) {
 function convertOne(ctx, st, scope) {
   const { p } = ctx;
   if (st.k !== 'call') throw new Opaque();
+  // modifiers: * (hidden), and one of # (highlight) / % (background); ! stays code
   const mods = st.mods || '';
-  if (mods && mods !== '*') throw new Opaque();
-  const hide = (n) => { if (mods === '*') n.visible = false; return n; };
+  const star = mods.includes('*'), mod = mods.replace(/\*/g, '');
+  if (!/^[#%]?$/.test(mod)) throw new Opaque();
+  const hide = (n) => {
+    if (star) n.visible = false;
+    if (mod) {
+      if (n.modifier && n.modifier !== mod) throw new Opaque();
+      n.modifier = mod;
+    }
+    return n;
+  };
   const name = st.name;
   const kids = () => single(st).flatMap((c) => convert(ctx, c, scope));
+  const quality = (n, a) => {
+    n.fn = a.$fn != null ? expr(ctx, a.$fn, scope) : null;
+    if (a.$fa != null) n.fa = expr(ctx, a.$fa, scope);
+    if (a.$fs != null) n.fs = expr(ctx, a.$fs, scope);
+  };
   const oneChild = (list) => {
     if (list.length === 1) return list[0];
     const g = M.makeNode(p, 'group');
@@ -324,9 +338,16 @@ function convertOne(ctx, st, scope) {
     let v;
     if (name === 'translate') { only(a, ['v']); v = vec3(ctx, a.v, scope); } else {
       only(a, ['a', 'v']);
-      if (a.v != null) throw new Opaque(); // rotation about an axis: not a GUI rotation
       const t = String(a.a || '').trim();
-      v = t.startsWith('[') ? vec3(ctx, t, scope) : [num(0), num(0), expr(ctx, t, scope)];
+      if (a.v != null) {
+        // rotate(a, v) about X, Y or Z is rotate([a, 0, 0]) …; another axis stays code
+        const axis = { '[1,0,0]': 0, '[0,1,0]': 1, '[0,0,1]': 2, '[-1,0,0]': 3, '[0,-1,0]': 4, '[0,0,-1]': 5 }[String(a.v).replace(/\s/g, '')];
+        if (axis == null || t.startsWith('[')) throw new Opaque();
+        let angle = expr(ctx, t, scope);
+        if (axis > 2) angle = isNum(angle) ? num(-angle.v) : { t: 'neg', a: angle.t === 'bin' ? { t: 'paren', a: angle } : angle };
+        v = [num(0), num(0), num(0)];
+        v[axis % 3] = angle;
+      } else v = t.startsWith('[') ? vec3(ctx, t, scope) : [num(0), num(0), expr(ctx, t, scope)];
     }
     const inner = oneChild(kids());
     const zero = (x) => x.every((e) => isNum(e) && e.v === 0);
@@ -404,25 +425,33 @@ function convertOne(ctx, st, scope) {
   }
   if (name === 'sphere') {
     const a = argsOf(st, ['r']);
-    only(a, ['r', 'd', '$fn']);
+    only(a, ['r', 'd', '$fn', '$fa', '$fs']);
     if (st.children) throw new Opaque();
     const n = M.makeNode(p, 'sphere');
     if (a.d != null && a.r != null) throw new Opaque();
     n.diameter = a.d != null;
     n.r = a.d != null ? expr(ctx, a.d, scope) : a.r != null ? expr(ctx, a.r, scope) : num(1);
-    n.fn = a.$fn != null ? expr(ctx, a.$fn, scope) : null;
+    quality(n, a);
     return hide(n);
   }
   if (name === 'cylinder') {
     const a = argsOf(st, ['h', 'r1', 'r2', 'center']);
-    only(a, ['h', 'r', 'r1', 'r2', 'd', 'd1', 'd2', 'center', '$fn']);
+    only(a, ['h', 'r', 'r1', 'r2', 'd', 'd1', 'd2', 'center', '$fn', '$fa', '$fs']);
     if (st.children) throw new Opaque();
     const n = M.makeNode(p, 'cylinder');
     n.h = a.h != null ? expr(ctx, a.h, scope) : num(1);
     n.center = bool(a.center);
-    n.fn = a.$fn != null ? expr(ctx, a.$fn, scope) : null;
+    quality(n, a);
     const rs = ['r', 'r1', 'r2'].filter((k) => a[k] != null), ds = ['d', 'd1', 'd2'].filter((k) => a[k] != null);
-    if (rs.length && ds.length) throw new Opaque();
+    if (rs.length && ds.length) {
+      // radii and diameters mixed: all written as radii (a diameter halved)
+      for (const k of ds) {
+        const rk = `r${k.slice(1)}`;
+        if (a[rk] == null) { const e = expr(ctx, a[k], scope); a[rk] = print(isNum(e) ? num(e.v / 2) : { t: 'bin', op: '/', a: e.t === 'bin' ? { t: 'paren', a: e } : e, b: num(2) }); }
+        delete a[k];
+      }
+      ds.length = 0;
+    }
     const D = ds.length > 0;
     const pre = D ? 'd' : 'r';
     const base = a[pre] != null ? expr(ctx, a[pre], scope) : null;
@@ -490,7 +519,12 @@ function moduleParams(ctx, name) {
 
 function convertFor(ctx, st, scope) {
   const { p } = ctx;
-  if (st.args.length !== 1 || !st.args[0].name) throw new Opaque();
+  if (!st.args.length || st.args.some((x) => !x.name)) throw new Opaque();
+  if (st.args.length > 1) {
+    // for (x = …, y = …) …: the same as one loop inside the other
+    const inner = { ...st, args: st.args.slice(1), lead: [], trail: null, mods: null, children: single(st), block: false };
+    return convertFor(ctx, { ...st, args: st.args.slice(0, 1), children: [inner], block: false }, scope);
+  }
   const v = st.args[0].name;
   const r = st.args[0].src.trim();
   // for (m = [0, 1]) mirror([m, 0, 0]) …: a mirror that keeps the original
@@ -514,17 +548,14 @@ function convertFor(ctx, st, scope) {
     n.start = expr(ctx, m[1], scope);
     if (m[3] != null) { n.step = expr(ctx, m[2], scope); n.end = expr(ctx, m[3], scope); } else { n.step = num(1); n.end = expr(ctx, m[2], scope); }
   } else {
-    m = /^\[(.+)\]$/.exec(r);
-    const parts = m ? splitTop(m[1]) : [];
-    if (parts.length !== 2) throw new Opaque();
-    const b = expr(ctx, parts[1], scope);
-    const a = expr(ctx, parts[0], scope);
-    const negOf = (x) => (isNum(x) ? num(-x.v) : null);
-    const same = print(a) === `-${print(b)}` || print(a) === `-(${print(b)})` || (isNum(a) && isNum(b) && a.v === -b.v);
-    if (!same) throw new Opaque();
-    void negOf;
-    n.mode = 'pair';
-    n.value = b;
+    // [-d, d]: a ± pair; other lists of numbers: a list (a list of vectors stays code)
+    m = /^\[(.*)\]$/s.exec(r);
+    const parts = m ? splitTop(m[1]).map((x) => x.trim()).filter(Boolean) : [];
+    if (!parts.length || parts.some((x) => x.startsWith('['))) throw new Opaque();
+    const values = parts.map((x) => expr(ctx, x, scope));
+    const [a, b] = values;
+    const pair = values.length === 2 && (print(a) === `-${print(b)}` || print(a) === `-(${print(b)})` || (isNum(a) && isNum(b) && a.v === -b.v && b.v > 0));
+    if (pair) { n.mode = 'pair'; n.value = b; } else { n.mode = 'list'; n.values = values; }
   }
   // the transforms of every iteration, written right inside the loop
   let body = single(st);
@@ -587,14 +618,15 @@ function convertExtrude(ctx, st, scope) {
 function convertRevolve(ctx, st, scope) {
   const { p } = ctx;
   const a = argsOf(st, ['angle']);
-  only(a, ['angle', '$fn', 'convexity']);
+  only(a, ['angle', '$fn', '$fa', '$fs', 'convexity']);
   const kids = single(st);
   if (kids.length !== 1 || kids[0].k !== 'call' || kids[0].mods) throw new Opaque();
   const c = kids[0];
   const fn = a.$fn != null ? expr(ctx, a.$fn, scope) : null;
+  const fafs = { ...(a.$fa != null ? { fa: expr(ctx, a.$fa, scope) } : {}), ...(a.$fs != null ? { fs: expr(ctx, a.$fs, scope) } : {}) };
   if (c.name === 'polygon') {
     const n = M.makeNode(p, 'revolve');
-    Object.assign(n, { angle: a.angle != null ? expr(ctx, a.angle, scope) : num(360), fn, points: points(ctx, c, scope) });
+    Object.assign(n, { angle: a.angle != null ? expr(ctx, a.angle, scope) : num(360), fn, ...fafs, points: points(ctx, c, scope) });
     return n;
   }
   if (c.name === 'translate' && a.angle == null) {
@@ -607,7 +639,7 @@ function convertRevolve(ctx, st, scope) {
     const ca = argsOf(inner[0], ['r']);
     only(ca, ['r']);
     const n = M.makeNode(p, 'torus');
-    Object.assign(n, { r: v[0], r2: expr(ctx, ca.r, scope), fn });
+    Object.assign(n, { r: v[0], r2: expr(ctx, ca.r, scope), fn, ...fafs });
     return n;
   }
   throw new Opaque();
