@@ -53,6 +53,7 @@ input[type=checkbox] { accent-color: var(--acid); width: 1.05em; height: 1.05em;
   position: absolute; left: 0; top: calc(100% + 2px); min-width: 300px; background: var(--panel);
   border: 1px solid var(--acid-dim); border-radius: 5px; padding: 4px; box-shadow: 0 6px 22px rgba(0,0,0,.55); z-index: 40;
 }
+.mb-panel.mb-popup { position: fixed; top: auto; z-index: 60; }
 .mb-panel.mb-sub { left: calc(100% - 4px); top: -5px; max-height: 70vh; overflow-y: auto; }
 .mb-item { position: relative; display: grid; grid-template-columns: 1.2em 1.6em 1fr auto; align-items: center; gap: 4px;
   padding: 3px 8px; border-radius: 3px; cursor: pointer; white-space: nowrap; }
@@ -459,3 +460,10 @@ input.setval { border-color: #c08a1a; background: rgba(255, 179, 71, .08); }
 /* conditions (if) in the tree */
 .tag.cond { color: #ffb347; border-color: #ffb347; }
 .tree .row.inactive .name { opacity: .45; text-decoration: line-through; }
+
+/* v002.5: the note box (Properties) and the File comment dialog */
+textarea.note-box { width: 100%; resize: vertical; font-family: var(--mono); font-size: .95em; }
+textarea.wide-text { grid-column: 1 / -1; width: 100%; resize: vertical; font-family: var(--mono); white-space: pre; }
+.modal:has(textarea.wide-text) { width: min(90vw, 56em); max-width: none; }
+.modal .form:has(textarea.wide-text) > * { grid-column: 1 / -1; }
+button.small { padding: 1px 8px; margin-left: 6px; }

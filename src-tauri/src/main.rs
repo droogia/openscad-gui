@@ -34,6 +34,12 @@ fn read_base64(path: String) -> Result<String, String> {
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
+#[tauri::command]
+fn write_base64(path: String, data: String) -> Result<(), String> {
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
+    std::fs::write(&path, bytes).map_err(|e| format!("{path}: {e}"))
+}
+
 /// A private folder for temporary .scad files and renders.
 #[tauri::command]
 fn temp_dir() -> Result<String, String> {
@@ -225,6 +231,7 @@ fn main() {
             write_text,
             path_exists,
             read_base64,
+            write_base64,
             temp_dir,
             load_prefs,
             prefs_location,

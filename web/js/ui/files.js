@@ -58,8 +58,59 @@ export function loadProject(project, file, manual = null) {
   if (app.syncLocalLib) app.syncLocalLib();
   app.refresh();
   if (app.resolveIncludes) app.resolveIncludes().then(() => app.refresh());
-  app.viewport.setView('iso');
+  if (keepView) keepView = false; else app.viewport.setView('iso');
   scheduleCheck();
+}
+
+// ---- the files changed on disk (desktop): e.g. saved from OpenSCAD's editor or Customizer
+
+let keepView = false; // the next loadProject keeps the camera (a reload)
+let checking = false;
+let writing = false; // saving: what changes on disk now is ours
+
+/** The .scad and the parameter-set file as they are on disk now ({ scad, sets }). */
+async function diskState() {
+  const read = async (path) => ((await B.exists(path)) ? B.readText(path) : null);
+  const scad = app.file.scadPath;
+  return { scad: await read(scad), sets: await read(scad.replace(/\.scad$/i, '.json')) };
+}
+
+/** After opening or saving: what is on disk now, to notice later changes. */
+export async function rememberDisk() {
+  if (!B.isDesktop || !app.file.scadPath) return;
+  try { app.file.disk = await diskState(); } catch { app.file.disk = null; }
+}
+
+/**
+ * When the window gets the focus again: if the .scad (or its parameter sets) changed on
+ * disk, read it again; with unsaved changes here, ask first.
+ */
+export async function checkDisk() {
+  if (!B.isDesktop || checking || writing || !app.file.scadPath || !app.file.disk || document.querySelector('.modal-bg')) return;
+  checking = true;
+  try {
+    const now = await diskState();
+    const was = app.file.disk;
+    if (now.scad === was.scad && now.sets === was.sets) return;
+    if (now.scad == null) return; // deleted or renamed: saving writes it again
+    const what = now.scad !== was.scad ? `${app.file.name}.scad` : `${app.file.name}.json (parameter sets)`;
+    if (app.file.dirty || app.manual) {
+      const r = await ask('Changed on disk', `${what} was changed outside OpenSCAD GUI, and there are unsaved changes here.`, [
+        { label: 'Keep mine', value: 'keep' },
+        { label: 'Reload (lose mine)', value: 'reload', primary: true },
+      ]);
+      if (r !== 'reload') { app.file.disk = now; return; } // not asked again for this change
+    }
+    keepView = true;
+    await openPath(app.file.scadPath);
+    keepView = false;
+    app.message('info', `${what} was changed outside OpenSCAD GUI: read again.`);
+  } catch (e) {
+    keepView = false;
+    app.message('warning', `Checking ${app.file.name}.scad on disk: ${e.message || e}`);
+  } finally {
+    checking = false;
+  }
 }
 
 export async function newProject() {
@@ -110,6 +161,7 @@ export async function openPath(path) {
     await scanOwnIncludes(text, dir);
     openScadText(text, { name: base, scadPath, jsonPath: `${dir}${base}.scadgui.json` });
     rememberRecent(scadPath);
+    await rememberDisk();
     return;
   }
   if (d.scad) scadPath = `${dir}${d.scad}`;
@@ -117,6 +169,7 @@ export async function openPath(path) {
   await scanOwnIncludes(scadText || '', dir);
   await finishOpen(d, scadText, { name: base, scadPath, jsonPath });
   rememberRecent(scadPath);
+  await rememberDisk();
 }
 
 // ---- recent files (desktop)
@@ -331,6 +384,11 @@ export async function save(as) {
 }
 
 export async function writeFiles() {
+  writing = true;
+  try { await writeAll(); } finally { writing = false; }
+}
+
+async function writeAll() {
   // the first time a file written by hand (or edited outside) is rewritten: keep it
   if (app.file.original != null && app.file.originalPath === app.file.scadPath) {
     await B.writeText(`${app.file.scadPath}.bak`, app.file.original);
@@ -348,6 +406,7 @@ export async function writeFiles() {
   }
   app.file.dirty = false;
   updateTitle();
+  await rememberDisk();
 }
 
 export async function saveBrowser() {

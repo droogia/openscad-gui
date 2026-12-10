@@ -98,6 +98,18 @@ export function renderTree(el, app) {
       'data-id': n.id,
       onclick: (e) => app.select([n.id], { toggle: e.ctrlKey || e.metaKey, range: e.shiftKey }),
       ondblclick: () => rename(row, name, n, app),
+      // right-click: a few commands for this object
+      oncontextmenu: (e) => {
+        e.preventDefault();
+        if (!selection.includes(n.id)) app.select([n.id]);
+        app.menubar.popup([
+          { cmd: 'showBranch', id: n.id, label: 'Show this branch', detail: 'set the parameters its condition needs', enabled: !!(info && info.inactive),
+            hint: info && info.inactive ? 'Not in the model now: set the parameters that bring it in' : 'It is in the model already' },
+          '-',
+          { cmd: 'renameSelected', label: 'Rename', key: 'F2' },
+          { cmd: 'isolate', label: 'Isolate', key: 'H' },
+        ], e.clientX, e.clientY);
+      },
       draggable: 'true',
       ondragstart: (e) => {
         dragIds = selection.includes(n.id) ? [...selection] : [n.id];

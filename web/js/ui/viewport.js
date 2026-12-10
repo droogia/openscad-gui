@@ -209,6 +209,12 @@ export class Viewport {
     if (this.viewcube) this.viewcube.render();
   }
 
+  /** The view as a PNG data: URL (drawn now: the canvas keeps no image between frames). */
+  snapshot() {
+    this.renderer.render(this.scene, this.camera);
+    return this.renderer.domElement.toDataURL('image/png');
+  }
+
   /** Rebuild the displayed objects from an evaluated scene. */
   /** The ghosts' transparency changed: their materials, without rebuilding the scene. */
   refreshGhosts() {

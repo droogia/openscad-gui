@@ -14,7 +14,7 @@ import { renderSource } from './source-panel.js';
 import { renderDeps } from './depview.js';
 import { MenuBar } from './menu.js';
 import { bindUi, menus } from './commands.js';
-import { confirmDiscard, reopenLast, scheduleAutoWrite } from './files.js';
+import { checkDisk, confirmDiscard, reopenLast, scheduleAutoWrite } from './files.js';
 import { moveAll } from './objects.js';
 import { desktopDialog, showBanner } from './desktop-info.js';
 import { gizmoTarget, importMesh, loadImports } from './imports.js';
@@ -223,6 +223,8 @@ export async function start() {
   await detectOpenscad();
   await app.scanLibraries(false);
   await reopenLast();
+  // back from OpenSCAD (or an editor): the files may have changed there
+  window.addEventListener('focus', () => checkDisk());
   if (!B.isDesktop) showBanner();
   if (!B.isDesktop) app.message('info', 'Browser mode: you can build and save projects; launching OpenSCAD, rendering, checking and exporting need the desktop application.');
   else if (!app.openscad.exe) app.message('warning', 'OpenSCAD was not found. Set its location in Preferences (⚙).');

@@ -1,6 +1,8 @@
 // Menus, commands and keyboard shortcuts.
 
 import * as M from '../core/model.js';
+import { showBranch } from '../core/branch.js';
+import { print } from '../core/expr.js';
 import * as B from './backend.js';
 import { formDialog, h, info } from './dom.js';
 import { renderDeps } from './depview.js';
@@ -32,6 +34,7 @@ export function menus() {
       { cmd: 'export', icon: '⇪', label: 'Export STL / 3MF…', desktop: true },
       { cmd: 'exportSelection', icon: '⇪', label: 'Export selection…', desktop: true, detail: 'only the selected objects' },
       '-',
+      { cmd: 'fileComment', label: 'File comment…', detail: 'the comment lines at the top and at the end', hint: 'Edit the // comment lines written at the top of the .scad (after the GUI’s header) and at its end' },
       { cmd: 'prefs', icon: '⚙', label: 'Preferences…' },
     ] },
     { title: 'Edit', items: [
@@ -113,6 +116,10 @@ export function menus() {
       { cmd: 'toggleCsg', label: 'Real booleans', detail: 'differences as OpenSCAD makes them', check: () => app.prefs.csgPreview },
       { cmd: 'toggleOverhang', label: 'Overhangs', detail: `steeper than ${app.prefs.overhangAngle ?? 45}° (Preferences)`, check: () => !!app.prefs.overhangShow },
       { cmd: 'toggleTreeTypes', label: 'Object types in the tree', detail: 'the type first, the name in grey', check: () => app.prefs.treeTypes !== false },
+      { cmd: 'copyImage', icon: '📷', label: 'Copy the view as an image', key: 'Ctrl+Shift+C', hint: 'The viewport as a PNG picture, ready to paste' },
+      { cmd: 'saveImage', label: 'Save the view as PNG…' },
+      '-',
+      { cmd: 'showBranch', label: 'Show this branch', detail: 'set the parameters its condition needs', enabled: !!(app.primary && app.scene.nodes.get(app.primary)?.inactive), hint: 'The selected object is not in the model (its condition, or a group’s around it, is false): set the parameters so that it is' },
       { cmd: 'isolate', label: 'Isolate the selection', key: 'H', detail: 'show only it; H again: all', check: () => !!app.viewport.isolate },
       '-',
       { heading: 'Section' },
@@ -250,12 +257,86 @@ export const COMMANDS = {
   toggleOverhang: () => setPref('overhangShow', !app.prefs.overhangShow),
   toggleTreeTypes: () => { setPref('treeTypes', app.prefs.treeTypes === false); app.refresh(); },
   isolate: () => isolate(),
+  copyImage: () => copyImage(),
+  fileComment: () => fileComment(),
+  saveImage: () => saveImage(),
+  showBranch: (item) => applyBranch(item && item.id != null ? item.id : app.primary),
   palette: () => openPalette(),
   renameSelected: () => renameSelected(app),
   filterObjects: () => { const f = $('tree-filter'); f.focus(); f.select(); },
   undoTo: (item) => undo(item.steps),
   redoTo: (item) => redo(item.steps),
 };
+
+/** File → File comment…: the comment lines at the top of the .scad and at its end. */
+async function fileComment() {
+  const tidy = (t) => t.replace(/\s+$/, '').split('\n').map((l) => l.replace(/^\s*\/\/ ?/, '').replace(/\s+$/, '')).join('\n');
+  const r = await formDialog('File comment', (form) => {
+    const box = (text, rows) => h('textarea', { rows: String(rows), spellcheck: 'false', class: 'wide-text' }, text || '');
+    const top = box(app.project.note, 8), end = box(app.project.endNote, 3);
+    form.append(
+      h('div', { class: 'hint', text: 'Written as // comment lines in the .scad (without the //). OpenSCAD GUI’s own three header lines come first.' }),
+      h('label', { text: 'At the top of the file' }), top,
+      h('label', { text: 'At the end of the file' }), end);
+    setTimeout(() => top.focus());
+    return () => ({ note: tidy(top.value), endNote: tidy(end.value) });
+  });
+  if (!r) return;
+  if (r.note === (app.project.note || '') && r.endNote === (app.project.endNote || '')) return;
+  app.commit('File comment', (p) => {
+    if (r.note) p.note = r.note; else delete p.note;
+    if (r.endNote) p.endNote = r.endNote; else delete p.endNote;
+  });
+}
+
+/** View → Copy the view as an image: the viewport as a PNG in the clipboard. */
+async function copyImage() {
+  try {
+    const blob = await (await fetch(app.viewport.snapshot())).blob();
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    app.message('ok', 'The view is in the clipboard as an image.');
+  } catch (e) {
+    app.message('warning', `The image could not be copied (${e.message || e}): View → Save the view as PNG… instead.`);
+  }
+}
+
+/** View → Save the view as PNG…: next to the project, or downloaded in the browser. */
+async function saveImage() {
+  const url = app.viewport.snapshot();
+  try {
+    if (!B.isDesktop) { B.downloadUrl(`${app.file.name}.png`, url); return; }
+    const start = app.file.scadPath ? app.file.scadPath.replace(/\.scad$/i, '.png') : `${app.file.name}.png`;
+    let path = await B.saveDialog(start, [{ name: 'PNG image', extensions: ['png'] }], 'Save the view as PNG');
+    if (!path) return;
+    if (!/\.png$/i.test(path)) path += '.png';
+    await B.writeBase64(path, url.slice(url.indexOf(',') + 1));
+    app.message('ok', `Saved ${path}.`);
+  } catch (e) {
+    app.message('error', `Save the view: ${e.message || e}`);
+  }
+}
+
+/**
+ * View → Show this branch: the parameter values that bring an object into the model
+ * (its condition and those of the groups around it), in one step; in the selected
+ * parameter set when there is one.
+ */
+export function applyBranch(id) {
+  if (id == null) return;
+  const r = showBranch(app.project, id);
+  if (r.error) { app.message('warning', r.error); return; }
+  if (!r.changes.length) { app.message('info', 'It is in the model already.'); return; }
+  const set = M.activeSet(app.project);
+  const text = r.changes.map((c) => `${c.name} = ${print(c.expr)}`).join(', ');
+  app.commit(`Show branch: ${text}`, (p) => {
+    for (const c of r.changes) {
+      const q = p.params.find((x) => x.name === c.name);
+      if (set && M.isPlainValue(q.expr)) M.activeSet(p).values[c.name] = M.setValueText(c.expr);
+      else q.expr = c.expr;
+    }
+  });
+  app.message('ok', `Shown: ${text}${set ? ` (in the set “${set.name}”)` : ''}.`);
+}
 
 /** Edit → Undo history: the last steps, newest first; a click goes back (or forward) to it. */
 function historyItems() {
@@ -339,6 +420,7 @@ export function bindUi() {
     if (ctrl && k === 'y') return run('redo');
     if (ctrl && k === 'd') return run(e.shiftKey ? 'linkedCopy' : 'duplicate');
     if (ctrl && k === 'g') return run('wrapGroup');
+    if (ctrl && e.shiftKey && k === 'c') return run('copyImage');
     if (ctrl && !e.shiftKey && k === 'c') { if (window.getSelection()?.toString()) return; return run('copy'); } // copying text stays text
     if (ctrl && !e.shiftKey && k === 'x') return run('cut');
     if (ctrl && !e.shiftKey && k === 'v') return run('paste');

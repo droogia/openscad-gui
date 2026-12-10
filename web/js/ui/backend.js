@@ -40,6 +40,17 @@ export const writeText = (path, text) => invoke('write_text', { path, text });
 export const exists = (path) => invoke('path_exists', { path });
 export const tempDir = () => invoke('temp_dir');
 export const readBase64 = (path) => invoke('read_base64', { path });
+export const writeBase64 = (path, data) => invoke('write_base64', { path, data });
+
+/** Browser: offer a file at a data: or blob: URL for download. */
+export function downloadUrl(name, url) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => a.remove(), 1000);
+}
 
 /** Browser: offer a text file for download. */
 export function download(name, text, type = 'text/plain') {

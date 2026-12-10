@@ -4,6 +4,32 @@ This document records the implementation proposal agreed for
 [OpenSCAD GUI Specifications.md](OpenSCAD%20GUI%20Specifications.md) (§16), and the
 decisions taken. The specification remains the reference; this file explains *how*.
 
+## Contents
+
+- [1. Technology](#1-technology)
+- [2. Architecture](#2-architecture)
+- [3. Internal representation](#3-internal-representation)
+- [4. Transformations (spec §5, §17.1)](#4-transformations-spec-5-171)
+- [5. Offsets (decision)](#5-offsets-decision)
+- [6. Files (decision)](#6-files-decision)
+- [7. OpenSCAD integration (spec §2)](#7-openscad-integration-spec-2)
+- [8. Technical risks](#8-technical-risks)
+- [9. Milestones](#9-milestones)
+- [10. Loops (`for`) — implemented in v000.6](#10-loops-for--implemented-in-v0006)
+- [11. Menus, section view, libraries — v001.1](#11-menus-section-view-libraries--v0011)
+- [12. `@gui` directives — v001.4](#12-gui-directives--v0014)
+- [13. Axis snap, locked groups — v001.5](#13-axis-snap-locked-groups--v0015)
+- [14. Real booleans, printer bed, library shapes from the project — v001.6](#14-real-booleans-printer-bed-library-shapes-from-the-project--v0016)
+- [15. Origin, clearance, keyboard, recent files, fonts — v001.10](#15-origin-clearance-keyboard-recent-files-fonts--v00110)
+- [16. Reading OpenSCAD files written by hand — v001.14](#16-reading-openscad-files-written-by-hand--v00114)
+- [17. More of OpenSCAD read as objects — v001.15](#17-more-of-openscad-read-as-objects--v00115)
+- [18. Quality of life — v001.16](#18-quality-of-life--v00116)
+- [19. Cheatsheets; stable release — v002.0](#19-cheatsheets-stable-release--v0020)
+- [20. Parameter sets, choices, conditions — v002.2](#20-parameter-sets-choices-conditions--v0022)
+- [21. Booleans as OpenSCAD, fixes from real files — v002.3](#21-booleans-as-openscad-fixes-from-real-files--v0023)
+- [22. Object types in the tree, comment names — v002.4](#22-object-types-in-the-tree-comment-names--v0024)
+- [23. Branches, snapshots, comments, files changed on disk — v002.5](#23-branches-snapshots-comments-files-changed-on-disk--v0025)
+
 ## 1. Technology
 
 | Area | Choice | Why |
@@ -203,20 +229,20 @@ scoped variables.
 
 ## 11. Menus, section view, libraries — v001.1
 
-a) **Menu bar** (`ui/menu.js`): hierarchical menus built from one description in
+- a) **Menu bar** (`ui/menu.js`): hierarchical menus built from one description in
    `commands.js` (`menus()`); every item is a command of `COMMANDS`, run through `app.run`,
    enabled by `cmdState()`. Items marked `desktop` are greyed out in the browser. The
    info area on the menu line shows the selection (icon, type, main sizes).
-b) **Section view**: three.js local clipping planes on the viewport materials; display
+- b) **Section view**: three.js local clipping planes on the viewport materials; display
    only, nothing is written to the model or the code.
-c) **Libraries** (`core/library.js`): a small scanner of OpenSCAD source (comments,
+- c) **Libraries** (`core/library.js`): a small scanner of OpenSCAD source (comments,
    strings and brackets aware) lists the top-level modules (with parameters and
    defaults), functions and assignments of each configured include file; the comment
    block right above a definition (or at the end of its line) is its help. Numeric
    values are evaluated in file order and registered as external names
    (`params.setExternal`), so expressions can use them and parameters cannot shadow
    them. Nothing is hard-wired: the menus and property fields come from the scan.
-d) **Library shapes** (node type `libcall`): `module(name = value, …)` with arguments
+- d) **Library shapes** (node type `libcall`): `module(name = value, …)` with arguments
    kept as OpenSCAD text (vectors, strings…), renamed with the parameters they use;
    optional `linear_extrude` for 2D modules. Their mesh comes from OpenSCAD: a temporary
    file with the includes, the parameters the call needs, the loop values and the call,
@@ -236,138 +262,138 @@ and by the parametric snapping (always checked against OpenSCAD's real mesh).
 
 ## 13. Axis snap, locked groups — v001.5
 
-a) **Axis snap** shares the face-snap picking (`snapState.mode = 'axis'`). The axis of a
+- a) **Axis snap** shares the face-snap picking (`snapState.mode = 'axis'`). The axis of a
    clicked part: round primitives (and library shapes `like cylinder`) use their own Z
    axis through their origin; anything else the line through its box centre along the
    clicked face's normal. The move is the offset between the axes with the component
    along them removed (`geometry.axisSnapDelta`). When the axes run along a world axis,
    `parametric.axisSnapChanges` writes `center` features as expressions, after checking
    that each part's centre is on its axis.
-b) **Locked containers**: `node.locked` (default true for groups, false for operations;
+- b) **Locked containers**: `node.locked` (default true for groups, false for operations;
    `model.isLocked`, `model.lockedBy`). The UI refuses independent moves of parts
    (nudge, gizmo, align, snaps), makes their placement read-only and does not drill into
    a locked container in the viewport.
 
 ## 14. Real booleans, printer bed, library shapes from the project — v001.6
 
-a) **Real booleans** (`core/csg.js`): every evaluated instance knows the instance it is
+- a) **Real booleans** (`core/csg.js`): every evaluated instance knows the instance it is
    in (`up`). For each difference / intersection not inside another one, the parts are
    converted to Manifold solids in world coordinates (faces reversed under mirroring),
    combined, and the result is drawn as one solid. The solid parts inside stay in the
    scene with an invisible material, so picking, face / axis snap and measuring work on
    them; subtracted parts stay as ghosts. The WASM module is loaded once, in the
    background; on failure the old ghost display is used for that object.
-b) **Printer bed**: an outline and a dashed box in the viewport (not part of the model),
+- b) **Printer bed**: an outline and a dashed box in the viewport (not part of the model),
    red when the bounds of the drawn objects leave it. **Drop to bed** writes
    `Z − (lowest point)` with the parametric `min` feature when it is exact.
-c) **Save as library shape**: `model.moduleNeeds` finds the parameters an object needs
+- c) **Save as library shape**: `model.moduleNeeds` finds the parameters an object needs
    (closure, dependency order) and what prevents it; `codegen.moduleSource` writes the
    module (placement left to the call) with its `@gui` lines; the UI appends it to an
    include file (after a `.bak` copy), reads the files again and replaces the object by a
    library shape whose arguments are the parameter names.
-d) **Browser libraries**: file contents loaded through a file input and kept in
+- d) **Browser libraries**: file contents loaded through a file input and kept in
    localStorage by file name; the include lines keep the paths typed by the user.
 
 ## 15. Origin, clearance, keyboard, recent files, fonts — v001.10
 
-a) **Origin of a container**: for a new origin `c` (in its own axes) the children's
+- a) **Origin of a container**: for a new origin `c` (in its own axes) the children's
    translations get `− c` and the container's `+ R·c` (R: its rotation), so the world
    placement is unchanged; expressions keep their form (`dx − 96`).
-b) **Clearance**: a project parameter `fit`; primitives get `r + fit` / `size + 2 * fit`
+- b) **Clearance**: a project parameter `fit`; primitives get `r + fit` / `size + 2 * fit`
    (non-centred cubes also `translate − fit`), library shapes through their `like` map.
-c) **Fonts**: the Rust command `list_fonts` reads the name tables (family and style,
+- c) **Fonts**: the Rust command `list_fonts` reads the name tables (family and style,
    IDs 1 and 2, as fontconfig) of the font files in the system font folders
    (ttf-parser); the browser uses `queryLocalFonts` when allowed, else a fixed list.
-d) **Recent files**: in the preferences (`recent`, `reopenLast`).
+- d) **Recent files**: in the preferences (`recent`, `reopenLast`).
 
 ## 16. Reading OpenSCAD files written by hand — v001.14
 
-a) **Parser** (`core/scadparse.js`): a tokenizer (names may start with a digit, as in
+- a) **Parser** (`core/scadparse.js`): a tokenizer (names may start with a digit, as in
    OpenSCAD) and a statement parser that keeps every statement's source span. Expressions
    are not parsed here: each argument is kept as text with its span. Comments are
    attached as `lead` (between the previous statement and this one), `trail` (same
    line), file `header` (up to the last blank line before the first statement) and
    `footer`.
-b) **Conversion** (`core/scadimport.js`), in order:
-   b.1) top level sorted into includes, assignments, module/function definitions,
+- b) **Conversion** (`core/scadimport.js`), in order:
+   - b.1) top level sorted into includes, assignments, module/function definitions,
         objects; an `include` after other statements stays in place (with the
         definitions), since what it defines may depend on what comes before;
-   b.2) parameters: numeric assignments whose names all resolve to other candidates or
+   - b.2) parameters: numeric assignments whose names all resolve to other candidates or
         to numeric library values (iterated until stable); the rest, `$` variables and
         `echo`/`assert`, go to `project.defs` verbatim;
-   b.3) modules: parameterless ones made only of convertible statements → project
+   - b.3) modules: parameterless ones made only of convertible statements → project
         shapes; the others → `project.localLib` verbatim;
-   b.4) statements → nodes; transforms fold into the node (`translate` + `rotate` in the
+   - b.4) statements → nodes; transforms fold into the node (`translate` + `rotate` in the
         GUI's order), a `for` takes the transforms directly inside it, the pattern
         `for (m = [0, 1]) mirror([m, 0, 0])` is a mirror that keeps the original;
         anything that does not convert (an `Opaque` exception) → a `code` node holding
         the statement's text.
-c) **Code nodes**: rendered like library shapes, by OpenSCAD in the background, with the
+- c) **Code nodes**: rendered like library shapes, by OpenSCAD in the background, with the
    includes, the parameters they need (also through the file's definitions and
    modules), `defs` and `localLib`; relative `include`, `import` and `surface` paths are
    made absolute for the temporary file. A 2D result is rendered again inside
    `linear_extrude(0.5, center = true)`.
-d) **Code generation**: a plain group is a bare block `{ … }` (no geometry of its own)
+- d) **Code generation**: a plain group is a bare block `{ … }` (no geometry of its own)
    so that it is read back as a group; the file's header and footer comments, its
    definitions and its modules are written back.
-e) **Round trip**: generate → read → generate gives the same text (test in
+- e) **Round trip**: generate → read → generate gives the same text (test in
    `tests/import.test.js`). Checked against OpenSCAD on the 48 example files shipped
    with OpenSCAD and 212 files of MCAD, Mendel90, PrusaMendel, obiscad and threads-scad
    (all 260 are parsed and read): the original and the regenerated code export the same
    geometry (volume and bounds; SVG for 2D; echo output for files with no geometry) for
    all 48 examples and 189 of the 212 files, no file differs; the other 23 are Mendel90
    whole-machine assemblies too slow to render for the comparison.
-f) **Color**: `node.color` holds the arguments of `color()` as OpenSCAD text; it is the
+- f) **Color**: `node.color` holds the arguments of `color()` as OpenSCAD text; it is the
    outermost statement of the object (before translate / rotate, which it commutes
    with). The viewport tints solid objects and boolean results with the nearest color
    up the tree (CSS / SVG names, `#rrggbb`, `[r, g, b]`).
 
 ## 17. More of OpenSCAD read as objects — v001.15
 
-a) `$fa` / `$fs` on spheres, cylinders, revolved profiles and tori: kept (`node.fa`,
+- a) `$fa` / `$fs` on spheres, cylinders, revolved profiles and tori: kept (`node.fa`,
    `node.fs`), editable when present; the viewport derives the facets from them as
    OpenSCAD does when there is no `$fn` (object or global).
-b) Cylinders mixing radii and diameters: written as radii (a diameter halved).
-c) `rotate(a, v)` with v = ±X, ±Y, ±Z: the same rotation as `rotate([a, 0, 0])` etc.
-d) `for (x = …, y = …)`: nested loops. A loop over a list of numbers or expressions:
+- b) Cylinders mixing radii and diameters: written as radii (a diameter halved).
+- c) `rotate(a, v)` with v = ±X, ±Y, ±Z: the same rotation as `rotate([a, 0, 0])` etc.
+- d) `for (x = …, y = …)`: nested loops. A loop over a list of numbers or expressions:
    loop mode `list` (`node.values`); a list of vectors stays code (the expressions are
    numbers only).
-e) Modifiers `#` and `%`: `node.modifier`, written before the object's first statement.
+- e) Modifiers `#` and `%`: `node.modifier`, written before the object's first statement.
    The viewport draws `#` in violet (a translucent violet ghost inside a boolean or a
    hull) and `%` as pale dashed edges; `%` objects are left out of the viewport
    booleans, as OpenSCAD leaves them out of the model.
-f) The red ghosts' transparency: a small slider in the view tools (preference
+- f) The red ghosts' transparency: a small slider in the view tools (preference
    `ghostOpacity`); it changes the materials in place, without rebuilding the scene.
 
 ## 18. Quality of life — v001.16
 
-a) **Lay flat** (`tools.js` layFlat / finishLayFlat): the face snap's picking with mode
+- a) **Lay flat** (`tools.js` layFlat / finishLayFlat): the face snap's picking with mode
    `flat`. In the parent's frame, `G.rotationBetween` turns the face normal onto −Z
    (half a turn about a perpendicular axis when it already faces up); the result is
    R = Q · rotate(current), written as euler angles (the simpler of the two equivalent
    sets). The object's meshes, moved by W_new · W_old⁻¹, give the lowest point; one
    change sets the rotation and moves the object down to Z = 0. Not inside loops or
    shapes (one placement for several copies).
-b) **Overhangs**: a colour per vertex (white material colour) on solid meshes and boolean
+- b) **Overhangs**: a colour per vertex (white material colour) on solid meshes and boolean
    results; a triangle is orange when its world normal points down by more than
    sin(angle) and it does not lie on the bed (|z| < 0.02).
-c) **Export selection** (`M.selectionProject`): a copy of the project whose top level is,
+- c) **Export selection** (`M.selectionProject`): a copy of the project whose top level is,
    for each selected object, the chain of containers around it: groups, loops, mirrors
    and scales keep their kind; booleans and hulls become plain groups with their
    placement; the object itself is kept whole. The normal export runs on it.
-d) **Command palette** (`palette.js`): built from `menus()` (submenus included: recent
+- d) **Command palette** (`palette.js`): built from `menus()` (submenus included: recent
    files, library shapes, …) and the object tree; every typed word must match the label,
    the menu path or the detail, label matches first; disabled commands are shown dimmed.
-e) **Isolate**: `viewport.isolate` (a set of node ids); an instance is drawn when it or a
+- e) **Isolate**: `viewport.isolate` (a set of node ids); an instance is drawn when it or a
    container around it is in the set; boolean results only for isolated roots.
-f) **Undo history**: `History` keeps a label per step (`labels`, `futureLabels`); the
+- f) **Undo history**: `History` keeps a label per step (`labels`, `futureLabels`); the
    Edit menu lists them and undoes / redoes several steps at once.
-g) **Tree filter** and **F2 rename** (`tree.js`): the filter keeps the matching objects
+- g) **Tree filter** and **F2 rename** (`tree.js`): the filter keeps the matching objects
    and the containers around them, opened; F2 opens the rename field of the selected row.
 
 ## 19. Cheatsheets; stable release — v002.0
 
-a) **📖 OpenSCAD**: opens `prefs.cheatsheetUrl` (default: the OpenSCAD cheatsheet of the
+- a) **📖 OpenSCAD**: opens `prefs.cheatsheetUrl` (default: the OpenSCAD cheatsheet of the
    2026.03.01 snapshot). Desktop: `open_scad_cheatsheet` shows it in a window of its own
    (label `scadsheet`, an external page with no access to the program: that label is not
    in the capabilities), reused on the next click and sent to the new address if the
@@ -375,16 +401,16 @@ a) **📖 OpenSCAD**: opens `prefs.cheatsheetUrl` (default: the OpenSCAD cheatsh
    named tab (`openscad-language-cheatsheet`). Other `http` links clicked in the desktop
    app go to the system's browser through `open_url` (ShellExecute on Windows, xdg-open
    / open elsewhere; anything but http/https is refused).
-b) **📖 GUI**: `web/cheatsheet.html`, a static page. The desktop app opens it in a second
+- b) **📖 GUI**: `web/cheatsheet.html`, a static page. The desktop app opens it in a second
    window (`open_cheatsheet`: a WebviewWindow labelled `cheatsheet`, focused again when
    it is already open); closing the main window ends the program, cheatsheet included.
    In the browser it opens in a named tab, and it has its own address on GitHub Pages.
    Both window commands are `async`: on Windows, creating a window from a synchronous
    command deadlocks WebView2 (v002.0 opened a blank window and froze).
-c) The shortcut tables come from `ui/shortcuts.js`, the same list as Help → Keyboard
+- c) The shortcut tables come from `ui/shortcuts.js`, the same list as Help → Keyboard
    shortcuts. The rest is written in the page. A print stylesheet makes it white, A4
    landscape, three columns (two pages).
-d) **v002.0** marks the first stable release, following the versioning of the author's
+- d) **v002.0** marks the first stable release, following the versioning of the author's
    other projects (a new major number for a stable state). v002.2 reopened development
    (parameter sets, choices, conditions) and changed the project format to 2; from the
    next release declared final, the project files (`.scadgui.json`), the preferences and
@@ -394,19 +420,19 @@ d) **v002.0** marks the first stable release, following the versioning of the au
 
 ## 20. Parameter sets, choices, conditions — v002.2
 
-a) **Expressions** (`core/expr.js`) also have texts (`"lid"`), `true` / `false`,
+- a) **Expressions** (`core/expr.js`) also have texts (`"lid"`), `true` / `false`,
    comparisons (`== != < <= > >=`), `&& || !` and `c ? a : b`, with OpenSCAD's
    precedence; printing adds the parentheses OpenSCAD needs. Values are numbers, texts
    or booleans: the fields of objects still need numbers (an error says which value is
    not one), parameters and conditions may hold any of them. Truth is OpenSCAD's
    (false, 0 and "" are false). Mixed-type comparisons are false.
-b) **Conditions**: `node.condition` (an Expr, a slot like the others, so renames and
+- b) **Conditions**: `node.condition` (an Expr, a slot like the others, so renames and
    usage counts follow). Evaluated in the scope around the object (loop variables
    included); false → the object and what is inside it are not visible (not in the
    booleans either). Written as `if (…)` around the object (`if (…) { … }` for a plain
    group). Reading: `if (c) A else B` → A with `c`, B with `!c`; an `else if` chain
    combines its conditions; a condition with unknown names keeps the whole `if` as code.
-c) **Parameter sets** (`model.js`): `project.sets = [{ name, values: { param: text } }]`
+- c) **Parameter sets** (`model.js`): `project.sets = [{ name, values: { param: text } }]`
    and `project.activeSet`. The texts are OpenSCAD's (a text parameter's value without
    quotes). `effectiveParams` / `effectiveGlobal` give the values with the selected set;
    scene evaluation, the background renders of library shapes and code, the OpenSCAD
@@ -415,38 +441,38 @@ c) **Parameter sets** (`model.js`): `project.sets = [{ name, values: { param: te
    sets are read from and written to OpenSCAD's `name.json` (`readSetsFile`,
    `writeSetsFile`), not stored in `.scadgui.json`, which keeps only the selected set's
    name. Renaming / deleting a parameter updates every set.
-d) **Customizer groups**: `param.group` (none = "Parameters"); the generator writes a
+- d) **Customizer groups**: `param.group` (none = "Parameters"); the generator writes a
    group marker whenever the group changes, in dependency order. `$fn`, `$fa`, `$fs`:
    `project.fn / fa / fs`, their descriptions and widgets in `project.quality`, their
    group in `qualityGroup`, before the other parameters when the file had them first
    (`qualityFirst`). The viewport uses the global `$fa` / `$fs` when no `$fn` applies.
-e) **Reading** (`scadparse.js`, `scadimport.js`): a comment at the end of a line that
+- e) **Reading** (`scadparse.js`, `scadimport.js`): a comment at the end of a line that
    opens a block or a chain names that statement (not the first one inside); a comment
    at the end of a statement's line is preferred as its name over the ones above, which
    become its note; separator lines (only `* / - = # ~ _ + .`) are dropped; a commented-out
    line of code (ending in `;`, `{` or `}`) is a note, not a name; the comments above the
    includes at the top of the file belong to the header.
-f) **Project format 2**: the format number changed (groups, sets, conditions, global
+- f) **Project format 2**: the format number changed (groups, sets, conditions, global
    `$fa` / `$fs`). A file of another format is not converted: the project opens from its
    `.scad` instead.
 
 ## 21. Booleans as OpenSCAD, fixes from real files — v002.3
 
-a) **Base of a difference**: the first child that is in the model — not hidden (`*`),
+- a) **Base of a difference**: the first child that is in the model — not hidden (`*`),
    not background (`%`), its condition true in the scope of the difference
    (`M.isOperand` + the condition). The roles (`evaluateScene`), the real booleans
    (`csg.js`), the bounds and the tree's *base* / *−* tags use the same rule. A base
    that makes nothing (empty code, a loop with no values) empties the difference, as
    OpenSCAD 2021 does.
-b) **Operands are child objects**: `computeCsg` groups the instances under a boolean by
+- b) **Operands are child objects**: `computeCsg` groups the instances under a boolean by
    the child node they come from; the copies of a loop (or of a mirror keeping the
    original) are unioned into one operand before the difference / intersection.
-c) **Placeholders** (library shapes and code not drawn yet, or in the browser) are not
+- c) **Placeholders** (library shapes and code not drawn yet, or in the browser) are not
    operands: they are drawn on their own, grey, and never cut or add.
-d) **Empty results**: OpenSCAD's "top level object is empty" is `{ empty: true }`: no
+- d) **Empty results**: OpenSCAD's "top level object is empty" is `{ empty: true }`: no
    mesh, no placeholder, no error. Objects under a false condition (`info.inactive`,
    inherited by what is inside) are not sent to OpenSCAD.
-e) **Reading**: the GUI's own section headings (`// Definitions`, `// Modules and
+- e) **Reading**: the GUI's own section headings (`// Definitions`, `// Modules and
    functions of this file`) are dropped from the leads, also before raw definitions;
    a comment that a code block already holds is not written again as its name or note,
    and a note line equal to the name is dropped (round trips are stable: 262 of 265
@@ -454,19 +480,47 @@ e) **Reading**: the GUI's own section headings (`// Definitions`, `// Modules an
    commented-out line of code above a parameter is not its description: it goes to the
    file's header comment. The file's own includes are read whatever the form of their
    path (relative or absolute), except those configured in the preferences.
-f) **Not supported (unchanged)**: vectors and indexing (`p = c ? [..] : [..]; p[0]`) and
+- f) **Not supported (unchanged)**: vectors and indexing (`p = c ? [..] : [..]; p[0]`) and
    assignments inside blocks keep the objects that use them as code. Writing one
    parameter per value (`ht = grid ? 0 : 1.3;`) makes them objects.
 
 ## 22. Object types in the tree, comment names — v002.4
 
-a) **Tree rows** (`ui/tree.js`): the type (`TYPE_LABEL`; code: its first keyword;
+- a) **Tree rows** (`ui/tree.js`): the type (`TYPE_LABEL`; code: its first keyword;
    library shape: `module()`), then the name in grey (`.cmt`) unless the name is the
    default one (the type, optionally with a number). Toggle: `prefs.treeTypes`
    (View → Object types in the tree, on by default). The filter also matches the type.
-b) **Names from comments** (`scadimport.js`): in a file written by hand, the comment
+- b) **Names from comments** (`scadimport.js`): in a file written by hand, the comment
    lines above an object are joined into one name (up to 120 characters; longer: a
    note). In a file written by this program (its header line), the last line is the
    name and the lines above it are the note, as the generator writes them. A comment
    holding commented-out code is still a note.
+
+## 23. Branches, snapshots, comments, files changed on disk — v002.5
+
+- a) **Show this branch** (`core/branch.js`): for an object not in the model, the
+  conditions on its path (its own and its groups') that are false are solved for
+  parameter values: `var` / `!var` (boolean, or 0 / 1 for a number), `var == lit`,
+  `var != lit`, `var < k` (k − 1), `<=` / `>=` (k), `>` (k + 1), `&&` (both sides),
+  `||` (the first side that can be solved); parts already true are left alone. The result
+  is checked by evaluating the conditions again. Constants (`if (0)`), loop variables and
+  arithmetic are refused with a message. `applyBranch` commits all the values in one
+  step, in the selected parameter set when the parameter holds a plain value.
+  Reached from a tree context menu (`MenuBar.popup`), *Show it* in Properties, and the
+  View menu.
+- b) **Snapshot**: `Viewport.snapshot()` draws a frame and reads the canvas at once (the
+  canvas keeps no image between frames, so no `preserveDrawingBuffer`). Copy uses
+  `navigator.clipboard.write` with a PNG `ClipboardItem`; Save uses the Rust command
+  `write_base64` (desktop) or a download (browser).
+- c) **Changed on disk** (`files.js`): after opening and after every write,
+  `rememberDisk()` keeps the text of the `.scad` and of `name.json`. On the window's
+  `focus` event `checkDisk()` compares them; a change reopens the project by path
+  (`openPath`, so a hand-edited `.scad` is read again as usual) keeping the camera. With
+  unsaved changes (or manual source) it asks first; *Keep mine* records the new state so
+  the same change is not asked about again. Nothing is checked while the GUI itself is
+  writing.
+- d) **Notes and file comment**: the Note box in Properties edits `node.note`; File →
+  File comment… edits `project.note` (top, after the generated header) and
+  `project.endNote` (end of the file). Both existed already for files read from disk;
+  codegen and the reader are unchanged, so the comments round-trip.
 

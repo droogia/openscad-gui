@@ -47,6 +47,17 @@ export function renderProps(el, app) {
   const name = h('input', { type: 'text', value: n.name });
   name.addEventListener('change', () => { const v = name.value.trim(); if (v && v !== n.name) app.commit('Rename', () => { n.name = v; }); });
   box.append(row('Name', name));
+  // the note: comment lines written above the object's name in the .scad
+  const note = h('textarea', { class: 'note-box', rows: String(Math.min(6, Math.max(2, (n.note || '').split('\n').length))), spellcheck: 'false',
+    placeholder: 'comment lines written above it in the .scad',
+    title: 'A note: written as // comment lines above the object (its name is the last line). Empty: none.' });
+  note.value = n.note || '';
+  note.addEventListener('change', () => {
+    const v = note.value.replace(/\s+$/, '').split('\n').map((l) => l.replace(/\s+$/, '')).join('\n');
+    if (v === (n.note || '')) return;
+    app.commit(v ? 'Note' : 'No note', () => { if (v) n.note = v; else delete n.note; });
+  });
+  box.append(row('Note', note));
   if (n.type === 'instance') {
     const def = (app.project.modules || []).find((m) => m.id === n.module);
     box.append(row('Type', h('span', { text: 'Linked copy' })));
@@ -119,7 +130,9 @@ export function renderProps(el, app) {
       try { state = truthy(M.valueOf(app.project, n.condition, app.scene.nodes.get(n.id)?.scope || null)) ? '= shown' : '= not in the model'; }
       catch (e) { state = `error: ${e.message}`; }
     }
-    box.append(row('Show when', h('span', { class: 'wide' }, cond, state ? h('span', { class: 'val', text: ` ${state}` }) : null)));
+    const off = app.scene.nodes.get(n.id)?.inactive;
+    box.append(row('Show when', h('span', { class: 'wide' }, cond, state ? h('span', { class: 'val', text: ` ${state}` }) : null,
+      off ? h('button', { class: 'small', text: 'Show it', title: 'Show this branch: set the parameters its condition needs (also right-click in the tree)', onclick: () => app.run('showBranch', { id: n.id }) }) : null)));
     // OpenSCAD's # (highlight) and % (background) modifiers
     const md = h('select', { title: 'OpenSCAD modifier: # shows the object highlighted in OpenSCAD’s preview; % shows it as a background ghost and leaves it out of the model' },
       [['', 'none'], ['#', '#  highlight'], ['%', '%  background (not in the model)']].map(([v, t]) => h('option', { value: v, selected: (n.modifier || '') === v ? 'selected' : null }, t)));

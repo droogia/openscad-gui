@@ -143,7 +143,7 @@
     <ul>
       <li><b>Add</b>: cube, cylinder / cone, sphere, torus, regular prism, prism (any outline), revolved profile, text, imported STL, library shape, OpenSCAD code.</li>
       <li><b>Combine</b>: union, difference (first = base), intersection, hull, minkowski, group, loop, pattern, mirror (optionally keeping the original), scale.</li>
-      <li><b>Properties</b>: sizes, translation, rotation (X, then Y, then Z, about the object's own origin), Color, Show when (a condition: <code>if</code>), Modifier (<code>#</code> / <code>%</code>), <code>$fn</code>, Visible, Locked.</li>
+      <li><b>Properties</b>: sizes, translation, rotation (X, then Y, then Z, about the object's own origin), Note (comment lines above it), Color, Show when (a condition: <code>if</code>), Modifier (<code>#</code> / <code>%</code>), <code>$fn</code>, Visible, Locked.</li>
       <li><b>Loops</b>: a range <code>[from : step : to]</code>, a pair <code>[-d, d]</code> or a list <code>[a, b, c]</code>.</li>
       <li><b>Linked copies</b> (Ctrl+Shift+D): one shape, many placements.</li>
     </ul>
@@ -170,6 +170,7 @@
       <tr><td>+ New… · Rename… · Delete</td><td>A new set from the values shown now; rename or delete the selected one</td></tr>
       <tr><td>Text choice</td><td><code>part = "lid"; // [base, lid:The lid]</code> → a drop-down</td></tr>
       <tr><td>Show when</td><td>An object's condition: <code>part == "lid" || part == "both"</code></td></tr>
+      <tr><td>Show this branch</td><td>Right-click a struck-through object (or <i>Show it</i> in Properties): the parameters its conditions need are set</td></tr>
       <tr><td>Groups</td><td>⋯ next to a parameter: its Customizer group <code>/* [Sizes] */</code></td></tr>
     </table>
   </section>
@@ -181,7 +182,9 @@
       <tr><td><code>name.scadgui.json</code></td><td>The object tree, next to it</td></tr>
       <tr><td><code>name.json</code></td><td>Parameter sets, shared with OpenSCAD's Customizer</td></tr>
       <tr><td><code>name.scad.bak</code></td><td>A hand-written file as it was, before the first rewrite</td></tr>
-      <tr><td>Edited outside</td><td>The edited <code>.scad</code> wins: the tree is read again from it</td></tr>
+      <tr><td>Edited outside</td><td>The edited <code>.scad</code> wins: the tree is read again from it — at once when the window gets the focus back (asks first if there are unsaved changes)</td></tr>
+      <tr><td>File comment</td><td>File → File comment…: the comment lines at the top and at the end</td></tr>
+      <tr><td>Snapshot</td><td>Ctrl+Shift+C: the view as an image in the clipboard; View → Save the view as PNG…</td></tr>
       <tr><td>Manual edit</td><td>Edit manually in the source panel; Apply edits rebuilds the tree</td></tr>
       <tr><td>Export</td><td>File → Export STL / 3MF…; Export selection… for only the selected objects</td></tr>
     </table>

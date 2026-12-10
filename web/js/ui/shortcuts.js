@@ -27,11 +27,13 @@ export const SHORTCUTS = [
     ['H', 'Isolate the selection (again or Esc: show all)'],
     ['F5', 'Render with OpenSCAD'],
     ['F6', 'Open in OpenSCAD'],
+    ['Ctrl+Shift+C', 'Copy the view as an image (View → Save the view as PNG…: a file)'],
   ] },
   { group: 'Mouse', rows: [
     ['Left drag / right drag / wheel', 'Orbit / pan / zoom'],
     ['Click', 'Select (a group is picked as a whole); Ctrl+click: add to the selection'],
     ['Double-click', 'Viewport: go into a group (not a locked one); tree: rename'],
+    ['Right-click in the tree', 'Show this branch (for an object not in the model), rename, isolate'],
     ['Shift+drag', 'Box selection (left to right: inside; right to left: touching)'],
     ['Shift + arrow button', 'Moves and sizes ×10, rotations 90°'],
     ['Hold an arrow button', 'Repeat (one undo step)'],

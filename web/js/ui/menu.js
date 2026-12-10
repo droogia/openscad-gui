@@ -33,7 +33,30 @@ export class MenuBar {
 
   show(i) { this.open = i; this.render(); }
 
-  close() { this.open = null; this.render(); }
+  /** A context menu at (x, y): the same items as the menus. */
+  popup(items, x, y) {
+    this.closePopup();
+    const p = this.panel(items);
+    p.classList.add('mb-popup');
+    document.body.append(p);
+    const r = p.getBoundingClientRect();
+    p.style.left = `${Math.max(0, Math.min(x, innerWidth - r.width - 4))}px`;
+    p.style.top = `${Math.max(0, Math.min(y, innerHeight - r.height - 4))}px`;
+    const off = (e) => { if (e.type === 'keydown' ? e.key === 'Escape' : !p.contains(e.target)) this.closePopup(); };
+    setTimeout(() => { document.addEventListener('pointerdown', off, true); document.addEventListener('keydown', off, true); });
+    this.popupEl = p;
+    this.popupOff = off;
+  }
+
+  closePopup() {
+    if (!this.popupEl) return;
+    this.popupEl.remove();
+    document.removeEventListener('pointerdown', this.popupOff, true);
+    document.removeEventListener('keydown', this.popupOff, true);
+    this.popupEl = null;
+  }
+
+  close() { this.closePopup(); this.open = null; this.render(); }
 
   panel(items) {
     const p = h('div', { class: 'mb-panel' });
