@@ -64,7 +64,7 @@ export function showMeasure(a, b) {
 }
 
 export async function saveMeasure(key, value) {
-  const name = await promptText('New parameter', 'Name', M.freeName(app.project, `measured_${key}`), (v) => validateName(v, app.project.params));
+  const name = await promptText('New parameter', 'Name', M.freeName(app.project, `measured_${key}`), (v) => validateName(v, M.varList(app.project)));
   if (!name) return;
   app.commit(`Parameter ${name}`, (p) => M.addParam(p, name, num(+value.toFixed(4))));
 }

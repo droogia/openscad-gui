@@ -1,6 +1,6 @@
 // Project files (decision §6): name.scad + name.scadgui.json.
 
-import { FORMAT } from './model.js';
+import { FORMAT, FORMATS_READ } from './model.js';
 
 /** FNV-1a 32-bit hash of the text with line endings normalised. */
 export function hashText(text) {
@@ -31,8 +31,11 @@ export function serialize(project, scadText, scadName) {
 export function deserialize(json) {
   const d = typeof json === 'string' ? JSON.parse(json) : json;
   if (d.app !== 'openscad-gui') throw new Error('not an OpenSCAD GUI project file');
-  if (d.format !== FORMAT) throw new Error(`project format ${d.format} is not supported (this version reads format ${FORMAT})`);
-  return { project: d.project, scad: d.scad, scadHash: d.scadHash };
+  if (!FORMATS_READ.includes(d.format)) throw new Error(`project format ${d.format} is not supported (this version reads format ${FORMATS_READ.join(' and ')})`);
+  const project = d.project;
+  if (project && !project.profiles) project.profiles = [];
+  if (project) project.format = FORMAT;
+  return { project, scad: d.scad, scadHash: d.scadHash };
 }
 
 /** Base name without .scad / .scadgui.json. */

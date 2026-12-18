@@ -302,6 +302,7 @@ export function reportText(r) {
   const parts = [`${r.objects} object${r.objects === 1 ? '' : 's'}`];
   if (r.code) parts.push(`${r.code} kept as code`);
   if (r.params) parts.push(`${r.params} parameter${r.params === 1 ? '' : 's'}`);
+  if (r.profiles) parts.push(`${r.profiles} profile${r.profiles === 1 ? '' : 's'}`);
   if (r.shapes) parts.push(`${r.shapes} shape${r.shapes === 1 ? '' : 's'} with linked copies`);
   if (r.modules) parts.push(`${r.modules} module${r.modules === 1 ? '' : 's'}/function${r.modules === 1 ? '' : 's'} of the file`);
   if (r.defs) parts.push(`${r.defs} other definition${r.defs === 1 ? '' : 's'}`);

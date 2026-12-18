@@ -1,6 +1,6 @@
 // Properties of the selected object (spec §5.2, §9.2).
 
-import { h, formDialog } from './dom.js';
+import { h, formDialog, promptText } from './dom.js';
 import { parseScad, ScadSyntaxError } from '../core/scadparse.js';
 import { print, num, parse, truthy } from '../core/expr.js';
 import * as M from '../core/model.js';
@@ -446,18 +446,50 @@ function loopSection(box, app, n) {
   box.append(h('div', { class: 'readout', text }));
 }
 
-/** Editable list of 2D points (polygon corners or a revolved profile). */
+/**
+ * The points of a prism or revolved profile: its own, or a profile (a named list of points
+ * shared by several objects, written once in the .scad).
+ */
 function pointsSection(box, app, n, title, hint) {
+  const p = app.project;
+  const profiles = p.profiles || [];
   box.append(h('h4', {}, `${title} `, h('small', { text: `— ${hint}` })));
+  const src = h('select', { title: 'Its own points, or a profile: a named list of points that several objects can share (Parameters panel, Profiles)' },
+    h('option', { value: '' }, 'its own points'),
+    profiles.map((pr) => h('option', { value: pr.name, selected: pr.name === n.profile ? 'selected' : null }, `profile  ${pr.name}`)));
+  if (n.profile && !M.findProfile(p, n.profile)) src.prepend(h('option', { value: n.profile, selected: 'selected' }, `profile  ${n.profile} (missing)`));
+  src.addEventListener('change', () => {
+    const v = src.value || null;
+    if (v === (n.profile || null)) return;
+    app.commit(v ? `${n.name} uses profile ${v}` : `${n.name}: own points`, (q) => M.useProfile(q, n.id, v));
+  });
+  box.append(row('Points', src));
+  const pr = n.profile ? M.findProfile(p, n.profile) : null;
+  box.append(flags([
+    n.profile
+      ? h('button', { title: 'Give this object its own copy of the profile’s points (the profile stays for the others)', disabled: pr ? null : true, onclick: () => app.commit(`${n.name}: profile made inline`, (q) => M.makeInline(q, n.id)) }, 'Make inline')
+      : h('button', { title: 'Turn these points into a named profile, written once in the .scad and usable by other objects', onclick: () => makeProfileDialog(app, n) }, 'Make profile…'),
+  ]));
+  if (n.profile) {
+    if (!pr) { box.append(h('div', { class: 'note bad', text: `The profile ${n.profile} does not exist: choose another one, or add it in the Parameters panel.` })); return; }
+    const k = M.profileUsers(p, pr.name).nodes.length;
+    box.append(h('div', { class: 'note', text: k > 1 ? `Profile ${pr.name}, shared by ${k} objects: changing the points changes all of them.` : `Profile ${pr.name}: written once in the .scad as ${pr.name} = [[x, y], …];` }));
+    pointsGrid(box, app, pr.points, `profile ${pr.name}`, (q) => M.findProfile(q, pr.name).points, [], app.ev);
+  } else {
+    pointsGrid(box, app, n.points, n.name, (q) => M.find(q, n.id).node.points, M.scopeOf(p, n.id, 'pt'), app.evFor(n));
+  }
+}
+
+/** A table of 2D points: X, Y (expressions), insert after, remove. `locate(project)` gives the list in a project. */
+function pointsGrid(box, app, list, what, locate, scope, ev) {
   const grid = h('div', { class: 'points' }, h('span'), h('span', { class: 'hd', text: 'X' }), h('span', { class: 'hd', text: 'Y' }), h('span'), h('span'));
-  const scope = M.scopeOf(app.project, n.id, 'pt');
-  n.points.forEach((pt, i) => {
+  list.forEach((pt, i) => {
     const cell = (k) => {
       const inp = h('input', { type: 'text', value: print(pt[k]), list: 'param-names' });
       inp.addEventListener('change', () => {
         const t = inp.value.trim();
         if (!t || t === print(pt[k])) { inp.value = print(pt[k]); return; }
-        app.setExpression(`${n.name} · point ${i + 1}`, t, null, (e, p) => { M.find(p, n.id).node.points[i][k] = e; }, scope);
+        app.setExpression(`${what} · point ${i + 1}`, t, null, (e, p) => { locate(p)[i][k] = e; }, scope);
       });
       return inp;
     };
@@ -467,20 +499,29 @@ function pointsSection(box, app, n, title, hint) {
         title: 'Insert a point after this one (half way to the next)',
         onclick: () => {
           // half way to the next point, with the values as they are now
-          const ev = app.evFor(n);
           const v = (e) => { try { return ev(e); } catch { return 0; } };
-          const a = n.points[i], b = n.points[(i + 1) % n.points.length];
-          const mid = [num((v(a[0]) + v(b[0])) / 2), num((v(a[1]) + v(b[1])) / 2)];
-          app.commit('Add point', (p) => { M.find(p, n.id).node.points.splice(i + 1, 0, mid); });
+          const a = list[i], b = list[(i + 1) % list.length];
+          const mid = [num(+((v(a[0]) + v(b[0])) / 2).toFixed(6)), num(+((v(a[1]) + v(b[1])) / 2).toFixed(6))];
+          app.commit('Add point', (p) => { locate(p).splice(i + 1, 0, mid); });
         },
       }, '✚'),
       h('button', {
-        title: 'Remove this point', disabled: n.points.length <= 3 ? true : null,
-        onclick: () => app.commit('Remove point', (p) => { M.find(p, n.id).node.points.splice(i, 1); }),
+        title: 'Remove this point', disabled: list.length <= 3 ? true : null,
+        onclick: () => app.commit('Remove point', (p) => { locate(p).splice(i, 1); }),
       }, '✕'),
     );
   });
   box.append(grid);
+}
+
+/** Name the inline points of an object as a profile. */
+async function makeProfileDialog(app, n) {
+  const slug = n.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  const base = /^[a-z_]/.test(slug) ? `${slug}_profile` : 'profile';
+  const name = await promptText('Make profile', 'Name of the profile (an OpenSCAD variable holding the list of points)', M.freeName(app.project, base),
+    (v) => M.validateProfileName(app.project, v.trim()));
+  if (!name) return;
+  app.commit(`Profile ${name.trim()}`, (q) => M.makeProfile(q, n.id, name.trim()));
 }
 
 // ---- a module of an include file: one field per argument, read from the file; the

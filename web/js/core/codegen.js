@@ -89,12 +89,13 @@ export function generate(p, { title = 'untitled', version = '', importPath = (f)
     const c = customizerComment(meta || {});
     out(`${name} = ${print(expr)};${c ? ` // ${c}` : ''}`);
   };
+  let lastGroup = null; // the last Customizer group marker written
   const block = (name, list) => {
     // one Customizer group per change of group (the parameters' own groups, in order)
     let cur = null;
     for (const q of list) {
       const g = name || q.group || 'Parameters';
-      if (g !== cur) { out(''); out(`/* [${g}] */`); cur = g; }
+      if (g !== cur) { out(''); out(`/* [${g}] */`); cur = g; lastGroup = g; }
       assignment(q.name, q.expr, q);
     }
   };
@@ -103,6 +104,7 @@ export function generate(p, { title = 'untitled', version = '', importPath = (f)
     if (!ks.length) return;
     out('');
     out(`/* [${p.qualityGroup || 'Quality'}] */`);
+    lastGroup = p.qualityGroup || 'Quality';
     for (const k of ks) assignment(`$${k}`, p[k], (p.quality || {})[k]);
   };
   if (p.qualityFirst) quality();
@@ -112,6 +114,19 @@ export function generate(p, { title = 'untitled', version = '', importPath = (f)
   if (users.length) block(null, users);
   if (!offsetsFirst && offsets.length) block('Offsets', offsets);
   if (!p.qualityFirst) quality();
+
+  // profiles (lists of points): after the parameters they use, before the file's own
+  // definitions that may use them; hidden from the Customizer, which cannot edit them
+  if ((p.profiles || []).length) {
+    out('');
+    if (lastGroup !== 'Hidden') { out('/* [Hidden] */'); out(''); }
+    out('// Profiles');
+    p.profiles.forEach((pr, i) => {
+      if (i) out('');
+      if (pr.note) for (const l of String(pr.note).split('\n')) out(`// ${l}`.trimEnd());
+      for (const l of profileLines(pr)) out(l);
+    });
+  }
 
   // definitions of the opened file that are not parameters (vectors, strings, $fa…),
   // then its own modules and functions, as they were written
@@ -305,13 +320,13 @@ function call(n, ind, lead) {
       return [`${ind}${lead}rotate_extrude(${ex})`, `${ind}${IND}translate([${print(n.r)}, 0])`, `${ind}${IND}${IND}circle(r = ${print(n.r2)});`];
     }
     case 'prism':
-      return [`${ind}${lead}linear_extrude(height = ${print(n.h)}${n.center ? ', center = true' : ''})`, ...polygonLines(n.points, ind + IND)];
+      return [`${ind}${lead}linear_extrude(height = ${print(n.h)}${n.center ? ', center = true' : ''})`, ...polygonLines(n, ind + IND)];
     case 'revolve': {
       const a = [];
       if (!(isNum(n.angle) && n.angle.v === 360)) a.push(`angle = ${print(n.angle)}`);
       if (n.fn) a.push(`$fn = ${print(n.fn)}`);
       a.push(...fafs(n));
-      return [`${ind}${lead}rotate_extrude(${a.join(', ')})`, ...polygonLines(n.points, ind + IND)];
+      return [`${ind}${lead}rotate_extrude(${a.join(', ')})`, ...polygonLines(n, ind + IND)];
     }
     case 'text': {
       const t = [str(n.text), `size = ${print(n.size)}`];
@@ -347,8 +362,37 @@ function call(n, ind, lead) {
   return [`${ind}${lead}${name}(`, ...args.map((a, i) => `${ind}${IND}${a}${i < args.length - 1 ? ',' : ''}`), `${ind});`];
 }
 
-/** polygon([[x, y], ...]); on one line, or one point per line when long. */
-function polygonLines(points, ind) {
+/**
+ * `name = [[x, y], ...];` on one line when short; otherwise as many points per line as fit,
+ * the numbers right-aligned in columns:
+ *     name = [
+ *         [ 0.0, 29.6], [ 2.8, 33.0], …
+ *     ];
+ */
+export function profileLines(pr, ind = '') {
+  const xs = pr.points.map(([x]) => print(x)), ys = pr.points.map(([, y]) => print(y));
+  const one = `${ind}${pr.name} = [${xs.map((x, i) => `[${x}, ${ys[i]}]`).join(', ')}];`;
+  if (one.length <= WRAP_AT) return [one];
+  // columns as wide as the plain numbers (an expression is simply longer)
+  const width = (list, es) => Math.max(0, ...list.filter((_, i) => isNum(es[i])).map((t) => t.length));
+  const wx = width(xs, pr.points.map(([x]) => x)), wy = width(ys, pr.points.map(([, y]) => y));
+  const cells = xs.map((x, i) => `[${x.padStart(wx)}, ${ys[i].padStart(wy)}]`);
+  const lines = [`${ind}${pr.name} = [`];
+  let cur = '';
+  cells.forEach((c, i) => {
+    const piece = `${c}${i < cells.length - 1 ? ',' : ''}`;
+    if (cur && `${ind}${IND}${cur} ${piece}`.length > WRAP_AT) { lines.push(`${ind}${IND}${cur}`); cur = piece; }
+    else cur = cur ? `${cur} ${piece}` : piece;
+  });
+  if (cur) lines.push(`${ind}${IND}${cur}`);
+  lines.push(`${ind}];`);
+  return lines;
+}
+
+/** polygon(profile); for a profile, else polygon([[x, y], ...]); (one point per line when long). */
+function polygonLines(n, ind) {
+  if (n.profile) return [`${ind}polygon(${n.profile});`];
+  const points = n.points || [];
   const pts = points.map(([x, y]) => `[${print(x)}, ${print(y)}]`);
   const one = `${ind}polygon([${pts.join(', ')}]);`;
   if (one.length <= WRAP_AT) return [one];

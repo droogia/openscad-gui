@@ -165,6 +165,7 @@ body.resizing, body.resizing * { user-select: none !important; }
 .expr button { padding: 0 6px; font-size: .9em; }
 .readout { font-family: var(--mono); font-size: .85em; color: var(--dim); margin: 3px 0; white-space: pre; }
 .note { color: var(--dim); font-size: .9em; margin: 6px 0; }
+.note.bad { color: var(--red); }
 
 /* ---------------------------------------------------------------- viewport */
 .view-body { padding: 0; position: relative; overflow: hidden; }
@@ -212,6 +213,10 @@ body.resizing, body.resizing * { user-select: none !important; }
 .ptable .x { padding: 0 6px; color: var(--dim); }
 .padd { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: 4px; margin-top: 8px; }
 .padd input { font-family: var(--mono); }
+.profiles { margin-top: 16px; }
+.profiles .sect-title { color: var(--acid); font-size: .82em; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 3px; }
+.profiles .padd { grid-template-columns: 1fr auto; }
+.profiles td.v { text-align: left; }
 
 /* ---------------------------------------------------------------- source */
 #source { padding: 0; display: flex; }

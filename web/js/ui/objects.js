@@ -274,7 +274,8 @@ app.resolve = async function resolve(texts, current = null, scope = []) {
   const unknown = [...new Set(exprs.flatMap((e) => [...references(e)]))].filter((n) => !known.has(n));
   if (!unknown.length) return { exprs, defs: [] };
   for (const n of unknown) {
-    const err = validateName(n, app.project.params);
+    if (M.findProfile(app.project, n)) throw new ExprError(`'${n}' is a profile (a list of points), not a number`);
+    const err = validateName(n, M.varList(app.project));
     if (err) throw new ExprError(err);
   }
   const single = exprs.length === 1 && exprs[0].t === 'var' && current != null;
@@ -331,7 +332,7 @@ app.makeParameter = async function makeParameter(node, key, get, set) {
   let word = KEY_WORDS[key] || key.replace('.', '_');
   if ((key === 'r' || key === 'r1' || key === 'r2') && node.diameter) word = word.replace('radius', 'diameter');
   const suggestion = M.freeName(app.project, /^[a-z_]/.test(slug) ? `${slug}_${word}` : `p_${slug}_${word}`);
-  const name = await promptText('New parameter', 'Name', suggestion, (v) => validateName(v, app.project.params));
+  const name = await promptText('New parameter', 'Name', suggestion, (v) => validateName(v, M.varList(app.project)));
   if (!name) return;
   app.commit(`Parameter ${name}`, (p) => { M.addParam(p, name, get()); set(variable(name)); });
 };

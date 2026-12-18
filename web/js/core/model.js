@@ -10,12 +10,18 @@
 //   sphere:    r, diameter, fn
 //   group | union | difference | intersection: children: [node, ...]
 //              (difference: first child = base, the others are subtracted)
+//   prism | revolve: points: [[Expr, Expr], ...] (inline), or profile: name of a
+//              project profile (then no points of its own)
+// project.profiles = [{ name, points: [[Expr, Expr], ...], note? }]: named lists of 2D
+//   points, written as `name = [[x, y], ...];` and used as polygon(name)
 
 import { num, variable, bin, isNum, references, rename, evaluate, truthy, ExprError, RESERVED, IDENT, parse, print } from './expr.js';
 import { validateName, evaluateParams, lookupIn, dependencyOrder } from './params.js';
 import * as G from './geometry.js';
 
-export const FORMAT = 2; // 2 (v002.2): parameter groups and sets, global $fa / $fs, conditions
+export const FORMAT = 3; // 2 (v002.2): parameter groups and sets, global $fa / $fs, conditions; 3 (v003.0): profiles
+/** Project formats this version reads (format 2 has no profiles: they are simply absent). */
+export const FORMATS_READ = [2, 3];
 export const PRIMITIVES = ['cube', 'cylinder', 'sphere', 'torus', 'prism', 'revolve', 'text', 'import', 'libcall', 'code'];
 export const CONTAINERS = ['group', 'union', 'difference', 'intersection', 'for', 'hull', 'minkowski', 'mirror', 'scale'];
 /** Containers whose type can be switched in the properties (they have no fields of their own). */
@@ -31,7 +37,7 @@ export const TYPE_LABEL = {
 const zero3 = () => [num(0), num(0), num(0)];
 
 export function newProject() {
-  return { format: FORMAT, params: [], fn: num(64), nextId: 1, nextOffset: 1, counters: {}, root: [], modules: [], sets: [], activeSet: null };
+  return { format: FORMAT, params: [], fn: num(64), nextId: 1, nextOffset: 1, counters: {}, root: [], modules: [], sets: [], activeSet: null, profiles: [] };
 }
 
 function nextName(p, type) {
@@ -192,15 +198,18 @@ export function loopVars(p) {
 
 /** Names taken by parameters or loop variables. */
 export function takenNames(p) {
-  return new Set([...p.params.map((q) => q.name), ...loopVars(p)]);
+  return new Set([...p.params.map((q) => q.name), ...(p.profiles || []).map((x) => x.name), ...loopVars(p)]);
 }
+
+/** Every top-level variable of the project (parameters and profiles): { name } items for validateName. */
+export const varList = (p) => [...p.params, ...(p.profiles || [])];
 
 /**
  * A free loop variable name: i, j, k, m, n, … — not a parameter and not the variable
  * of a loop around or inside `forNode` (when given). Separate loops can all use i.
  */
 export function loopVarName(p, forNode = null) {
-  const taken = new Set(p.params.map((q) => q.name));
+  const taken = new Set(varList(p).map((q) => q.name));
   if (forNode) for (const v of nestedLoopVars(p, forNode)) taken.add(v);
   for (const v of ['i', 'j', 'k', 'm', 'n', 'u', 'v', 'w']) if (!taken.has(v)) return v;
   for (let x = 2; ; x++) if (!taken.has(`i${x}`)) return `i${x}`;
@@ -230,7 +239,7 @@ export function renameLoopVar(p, id, to) {
   const f = find(p, id);
   const from = f.node.variable;
   if (from === to) return;
-  const err = validateName(to, [...p.params, ...nestedLoopVars(p, f.node).map((name) => ({ name }))]);
+  const err = validateName(to, [...varList(p), ...nestedLoopVars(p, f.node).map((name) => ({ name }))]);
   if (err) throw new ExprError(err);
   f.node.variable = to;
   for (const s of slots(f.node)) if (/^(translate|rotate)\./.test(s.key)) s.set(rename(s.get(), from, to));
@@ -337,6 +346,7 @@ export function nodeRefs(n) {
   if (n.type === 'libcall') for (const v of Object.values(n.args)) for (const r of rawRefs(v)) out.add(r);
   if (n.type === 'code') for (const r of rawRefs(n.code)) out.add(r);
   if (n.color) for (const r of rawRefs(n.color)) out.add(r);
+  if (n.profile) out.add(n.profile);
   return out;
 }
 
@@ -354,11 +364,12 @@ export function usages(p, name) {
   }
   const params = p.params.filter((q) => references(q.expr).has(name)).map((q) => q.name);
   const global = ['fn', 'fa', 'fs'].some((k) => p[k] && references(p[k]).has(name));
-  return { nodes, params, global, count: nodes.reduce((s, u) => s + u.keys.length, 0) + params.length + (global ? 1 : 0) };
+  const profiles = (p.profiles || []).filter((pr) => profileRefs(pr).has(name)).map((pr) => pr.name);
+  return { nodes, params, profiles, global, count: nodes.reduce((s, u) => s + u.keys.length, 0) + params.length + profiles.length + (global ? 1 : 0) };
 }
 
 export function addParam(p, name, expr, kind = 'user') {
-  const err = validateName(name, p.params) || (loopVars(p).includes(name) ? `'${name}' is a loop variable` : null);
+  const err = validateName(name, varList(p)) || (loopVars(p).includes(name) ? `'${name}' is a loop variable` : null);
   if (err) throw new ExprError(err);
   const prm = { name, expr, kind };
   p.params.push(prm);
@@ -367,13 +378,14 @@ export function addParam(p, name, expr, kind = 'user') {
 
 export function renameParam(p, from, to) {
   if (from === to) return;
-  const err = validateName(to, p.params, from) || (loopVars(p).includes(to) ? `'${to}' is a loop variable` : null);
+  const err = validateName(to, varList(p), from) || (loopVars(p).includes(to) ? `'${to}' is a loop variable` : null);
   if (err) throw new ExprError(err);
   for (const q of p.params) {
     q.expr = rename(q.expr, from, to);
     if (q.name === from) { q.name = to; q.kind = 'user'; }
   }
   for (const k of ['fn', 'fa', 'fs']) if (p[k]) p[k] = rename(p[k], from, to);
+  for (const pr of p.profiles || []) for (const pt of pr.points) { pt[0] = rename(pt[0], from, to); pt[1] = rename(pt[1], from, to); }
   // the parameter sets name it too
   for (const set of p.sets || []) {
     if (from in set.values) { set.values[to] = set.values[from]; delete set.values[from]; }
@@ -471,11 +483,145 @@ export function writeSetsFile(p) {
   return `${JSON.stringify({ fileFormatVersion: '1', parameterSets }, null, 4)}\n`;
 }
 
+// ---------------------------------------------------------------- profiles
+//
+// A profile is a named list of 2D points: `name = [[x, y], ...];` in the .scad (after the
+// parameters), used by prisms and revolved profiles as polygon(name). Its values are
+// expressions of parameters (top level: no loop variables).
+
+export const findProfile = (p, name) => (p.profiles || []).find((x) => x.name === name) || null;
+
+/** The points of a prism / revolved profile: its own, or its profile's (null: the profile is missing). */
+export function nodePoints(p, n) {
+  if (n.profile) { const pr = findProfile(p, n.profile); return pr ? pr.points : null; }
+  return n.points || null;
+}
+
+/** The names a profile's points use. */
+export function profileRefs(pr) {
+  const out = new Set();
+  for (const pt of pr.points) for (const e of pt) for (const r of references(e)) out.add(r);
+  return out;
+}
+
+/** Expression slots of a profile's points: { key: 'pt.i.x' | 'pt.i.y', get, set }. */
+export function profileSlots(pr) {
+  const out = [];
+  pr.points.forEach((pt, i) => [0, 1].forEach((k) => out.push({ key: `pt.${i}.${'xy'[k]}`, get: () => pt[k], set: (e) => { pt[k] = e; } })));
+  return out;
+}
+
+/** What uses a profile: objects (polygon(name), and code or library shapes naming it), the file's definitions. */
+export function profileUsers(p, name) {
+  const nodes = [];
+  for (const { node } of walk(trees(p))) {
+    if (node.profile === name) nodes.push(node);
+    else if (node.type === 'code' && rawRefs(node.code).has(name)) nodes.push(node);
+    else if (node.type === 'libcall' && Object.values(node.args).some((v) => rawRefs(v).has(name))) nodes.push(node);
+  }
+  const text = [p.defs, p.localLib].filter((t) => t && t.trim()).join('\n');
+  const inFile = !!text && rawRefs(text).has(name);
+  return { nodes, inFile, count: nodes.length + (inFile ? 1 : 0) };
+}
+
+/** null when `name` can be given to a profile (as for a parameter: they share OpenSCAD's names). */
+export function validateProfileName(p, name, except = null) {
+  return validateName(name, varList(p), except) || (loopVars(p).includes(name) ? `'${name}' is a loop variable` : null);
+}
+
+export function addProfile(p, name, points, note = '') {
+  const err = validateProfileName(p, name);
+  if (err) throw new ExprError(err);
+  if (!p.profiles) p.profiles = [];
+  const pr = { name, points };
+  if (note) pr.note = note;
+  p.profiles.push(pr);
+  return pr;
+}
+
+export function renameProfile(p, from, to) {
+  if (from === to) return;
+  const err = validateProfileName(p, to, from);
+  if (err) throw new ExprError(err);
+  findProfile(p, from).name = to;
+  for (const { node } of walk(trees(p))) {
+    if (node.profile === from) node.profile = to;
+    if (node.type === 'libcall') for (const k of Object.keys(node.args)) node.args[k] = renameRaw(node.args[k], from, to);
+    if (node.type === 'code') node.code = renameRaw(node.code, from, to);
+  }
+  if (p.defs) p.defs = renameRaw(p.defs, from, to);
+  if (p.localLib) p.localLib = renameRaw(p.localLib, from, to);
+}
+
+export function deleteProfile(p, name) {
+  if (profileUsers(p, name).count) throw new ExprError(`the profile '${name}' is still used`);
+  p.profiles = p.profiles.filter((x) => x.name !== name);
+}
+
+/** The inline points of a prism / revolved profile become the profile `name`, which it then uses. */
+export function makeProfile(p, id, name) {
+  const n = find(p, id).node;
+  if (!n.points) throw new Error(`“${n.name}” has no points of its own`);
+  addProfile(p, name, n.points);
+  delete n.points;
+  n.profile = name;
+}
+
+/** A prism / revolved profile gets its own copy of its profile's points. */
+export function makeInline(p, id) {
+  const n = find(p, id).node;
+  const pr = n.profile ? findProfile(p, n.profile) : null;
+  if (!pr) throw new Error(`“${n.name}” does not use a profile`);
+  n.points = JSON.parse(JSON.stringify(pr.points));
+  delete n.profile;
+}
+
+/** A prism / revolved profile uses the profile `name` (null: back to its own points, a copy of the profile's). */
+export function useProfile(p, id, name) {
+  const n = find(p, id).node;
+  if (name === null) { if (n.profile) makeInline(p, id); return; }
+  if (!findProfile(p, name)) throw new Error(`the profile '${name}' does not exist`);
+  delete n.points;
+  n.profile = name;
+}
+
+/**
+ * Points typed or pasted: OpenSCAD text (`[[0, 29.6], [2.8, 33], …]`, optionally after
+ * `name =`, with a closing `;`) or two columns, one point per line (separated by spaces, a
+ * tab, a comma or a semicolon; a header line of words is skipped). Values may be
+ * expressions in the OpenSCAD form. Returns [[Expr, Expr], …]; throws ExprError.
+ */
+export function parsePointList(text) {
+  let t = String(text).trim().replace(/;\s*$/, '').replace(/^[A-Za-z_$][\w$]*\s*=\s*/, '').trim();
+  const pts = [];
+  if (t.startsWith('[')) {
+    if (!t.endsWith(']')) throw new ExprError('the list must end with ]');
+    for (const q of splitTop(t.slice(1, -1)).map((x) => x.trim()).filter(Boolean)) {
+      if (!q.startsWith('[') || !q.endsWith(']')) throw new ExprError(`“${q}” is not a point [x, y]`);
+      const xy = splitTop(q.slice(1, -1));
+      if (xy.length !== 2) throw new ExprError(`“${q}” is not a point [x, y]`);
+      pts.push(xy.map((x) => parse(x.trim())));
+    }
+  } else {
+    for (const line of t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+      const parts = line.includes('\t') ? line.split('\t') : line.includes(';') ? line.split(';') : line.includes(',') ? line.split(',') : line.split(/\s+/);
+      // with a tab or ; between the columns, 1,5 is a decimal comma (spreadsheets in many languages)
+      const cells = parts.map((x) => x.trim()).filter(Boolean).map((c) => (/[\t;]/.test(line) && /^-?\d+,\d+$/.test(c) ? c.replace(',', '.') : c));
+      if (!pts.length && cells.every((c) => /^[A-Za-z_ ]+$/.test(c))) continue; // a header
+      if (cells.length !== 2) throw new ExprError(`“${line}”: two values per line, x and y`);
+      pts.push(cells.map((x) => parse(x)));
+    }
+  }
+  for (const pt of pts) if (pt.some((e) => e.t === 'str' || e.t === 'bool')) throw new ExprError('points hold numbers or expressions');
+  if (pts.length < 3) throw new ExprError('a profile needs at least 3 points');
+  return pts;
+}
+
 /** A free name like base+NNN. */
 export function freeName(p, base, digits = 0) {
   for (let i = 1; ; i++) {
     const name = digits ? `${base}${String(i).padStart(digits, '0')}` : (i === 1 ? base : `${base}_${i}`);
-    if (!validateName(name, p.params)) return name;
+    if (!validateName(name, varList(p))) return name;
   }
 }
 
@@ -541,7 +687,7 @@ function trailingOffset(p, e) {
 function newOffsetName(p) {
   for (;;) {
     const name = `offset${String(p.nextOffset++).padStart(3, '0')}`;
-    if (!validateName(name, p.params)) return name;
+    if (!validateName(name, varList(p))) return name;
   }
 }
 
@@ -963,8 +1109,17 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
         if (r2 >= R) report(n.id, 'r2', 'the tube radius must be smaller than the ring radius');
         info.mesh = G.torusMesh(Math.max(R, r2 * 1.001), r2, fn);
       } else if (n.type === 'prism' || n.type === 'revolve') {
-        const pts = n.points.map((pt, i) => [val(n, `pt.${i}.x`, pt[0]), val(n, `pt.${i}.y`, pt[1])]);
-        if (pts.length < 3) report(n.id, 'points', 'a polygon needs at least 3 points');
+        const src = nodePoints(p, n);
+        let pts = [];
+        if (!src) report(n.id, 'profile', `the profile '${n.profile}' does not exist`);
+        else if (n.profile) {
+          // a profile is evaluated at the top level of the file: no loop variables
+          const top = evaluator(p, evaluated);
+          const pv = (i, e) => { try { return top(e); } catch (err) { report(n.id, 'profile', `profile ${n.profile}, point ${i + 1}: ${err.message}`); return 0; } };
+          pts = src.map((pt, i) => [pv(i, pt[0]), pv(i, pt[1])]);
+        } else pts = src.map((pt, i) => [val(n, `pt.${i}.x`, pt[0]), val(n, `pt.${i}.y`, pt[1])]);
+        if (!src) { /* reported */ }
+        else if (pts.length < 3) report(n.id, 'points', 'a polygon needs at least 3 points');
         else if (Math.abs(G.polygonArea(pts)) < 1e-9) report(n.id, 'points', 'the polygon has no area');
         else if (n.type === 'prism') info.mesh = G.extrudeMesh(pts, Math.max(val(n, 'h', n.h, 1), 1e-6), n.center);
         else if (pts.some(([x]) => x < 0)) report(n.id, 'points', 'a revolved profile must stay on one side of the axis (x ≥ 0)');
@@ -1221,6 +1376,7 @@ export function moduleNeeds(p, node) {
     for (const r of nodeRefs(n)) visit(r);
     if (n.type === 'instance') blockers.push(`“${n.name}” is a linked copy of a project shape: make it independent first`);
     if (n.type === 'import') blockers.push(`“${n.name}” imports an STL file: libraries cannot carry it`);
+    if (n.profile) blockers.push(`“${n.name}” uses the profile ${n.profile}: make its points inline first`);
   }
   const order = dependencyOrder(p.params).map((q) => q.name).filter((n) => need.has(n));
   return { params: order, blockers };
@@ -1250,8 +1406,15 @@ export function copyClip(p, ids) {
   const modules = (p.modules || []).filter((m) => modIds.has(m.id));
   const need = new Set();
   for (const n of [...roots, ...modules]) for (const q of moduleNeeds(p, n).params) need.add(q);
+  // the profiles they use, and the parameters of those
+  const profNames = new Set();
+  for (const { node } of walk([...roots, ...modules])) for (const r of nodeRefs(node)) if (findProfile(p, r)) profNames.add(r);
+  const profiles = (p.profiles || []).filter((pr) => profNames.has(pr.name));
+  const byName = new Map(p.params.map((q) => [q.name, q]));
+  const visit = (name) => { if (need.has(name) || !byName.has(name)) return; need.add(name); for (const r of references(byName.get(name).expr)) visit(r); };
+  for (const pr of profiles) for (const r of profileRefs(pr)) visit(r);
   const params = dependencyOrder(p.params).filter((q) => need.has(q.name));
-  return JSON.parse(JSON.stringify({ kind: CLIP_KIND, version: 1, nodes: roots, params, modules }));
+  return JSON.parse(JSON.stringify({ kind: CLIP_KIND, version: 1, nodes: roots, params, modules, profiles }));
 }
 
 /**
@@ -1261,12 +1424,14 @@ export function copyClip(p, ids) {
  */
 export function pasteClip(p, clip, list, index = list.length) {
   const c = JSON.parse(JSON.stringify(clip));
+  c.profiles = c.profiles || [];
   const renamed = [];
   // parameters
-  const taken = (name) => p.params.some((q) => q.name === name) || validateName(name, p.params) !== null || loopVars(p).includes(name);
+  const taken = (name) => validateName(name, varList(p)) !== null || loopVars(p).includes(name);
   const renames = new Map();
   const applyRename = (from, to) => {
     for (const q of c.params) q.expr = rename(q.expr, from, to);
+    for (const pr of c.profiles) for (const pt of pr.points) { pt[0] = rename(pt[0], from, to); pt[1] = rename(pt[1], from, to); }
     for (const tree of [c.nodes, ...c.modules.map((m) => m.children)]) {
       for (const { node } of walk(tree)) {
         for (const sl of slots(node)) sl.set(rename(sl.get(), from, to));
@@ -1279,7 +1444,7 @@ export function pasteClip(p, clip, list, index = list.length) {
     if (same && print(same.expr) === print(q.expr)) continue; // the same parameter: shared
     if (same || taken(q.name)) {
       let k = 2;
-      while (taken(`${q.name}_${k}`) || c.params.some((x) => x.name === `${q.name}_${k}`)) k++;
+      while (taken(`${q.name}_${k}`) || c.params.some((x) => x.name === `${q.name}_${k}`) || c.profiles.some((x) => x.name === `${q.name}_${k}`)) k++;
       const to = `${q.name}_${k}`;
       renames.set(q.name, to);
       renamed.push([q.name, to]);
@@ -1290,6 +1455,28 @@ export function pasteClip(p, clip, list, index = list.length) {
     const name = renames.get(q.name) || q.name;
     if (p.params.some((x) => x.name === name)) continue;
     p.params.push({ ...q, name, kind: q.kind || 'user' });
+  }
+  // profiles: the same name and points are shared; others come in renamed (name_2)
+  p.profiles = p.profiles || [];
+  const ptsText = (pr) => pr.points.map(([x, y]) => `${print(x)},${print(y)}`).join(';');
+  for (const pr of c.profiles) {
+    const same = findProfile(p, pr.name);
+    if (same && ptsText(same) === ptsText(pr)) continue;
+    let name = pr.name;
+    if (same || taken(name)) {
+      let k = 2;
+      while (taken(`${pr.name}_${k}`) || c.profiles.some((x) => x.name === `${pr.name}_${k}`)) k++;
+      name = `${pr.name}_${k}`;
+      renamed.push([pr.name, name]);
+      for (const tree of [c.nodes, ...c.modules.map((m) => m.children)]) {
+        for (const { node } of walk(tree)) {
+          if (node.profile === pr.name) node.profile = name;
+          if (node.type === 'code') node.code = renameRaw(node.code, pr.name, name);
+          if (node.type === 'libcall') for (const k2 of Object.keys(node.args)) node.args[k2] = renameRaw(node.args[k2], pr.name, name);
+        }
+      }
+    }
+    p.profiles.push({ ...pr, name });
   }
   // project shapes (modules) of linked copies
   const modMap = new Map();

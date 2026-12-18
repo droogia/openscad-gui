@@ -2,11 +2,11 @@
 
 import { h, formDialog, promptText, ask } from './dom.js';
 import { print, parse, references, num } from '../core/expr.js';
-import { validateName } from '../core/params.js';
+import { validateName, external } from '../core/params.js';
 
 const safeParse = (t) => { try { return parse(t); } catch { return null; } };
 import * as M from '../core/model.js';
-import { customizerComment, parseListItems } from '../core/codegen.js';
+import { customizerComment, parseListItems, profileLines } from '../core/codegen.js';
 import { formatNumber } from '../core/expr.js';
 
 const fmt = (v) => (typeof v === 'number' ? String(+v.toFixed(6)) : typeof v === 'string' ? `"${v}"` : String(v));
@@ -103,13 +103,96 @@ export function renderParams(el, app) {
   const value = h('input', { type: 'text', placeholder: 'value or expression', list: 'param-names' });
   const add = () => {
     const nm = name.value.trim(), vt = value.value.trim() || '0';
-    const err = validateName(nm, project.params);
+    const err = validateName(nm, M.varList(project));
     if (err) { name.classList.add('bad'); app.message('error', `Parameter name: ${err}`); return; }
     if (references(safeParse(vt) || { t: 'num' }).has(nm)) { value.classList.add('bad'); app.message('error', `${nm} cannot refer to itself`); return; }
     app.setExpression(`Add parameter ${nm}`, vt, null, (e, p) => M.addParam(p, nm, e));
   };
   for (const i of [name, value]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
   el.append(h('div', { class: 'padd' }, name, value, h('button', { onclick: add }, '+ Add')));
+  el.append(profilesSection(app));
+}
+
+/**
+ * Profiles: named lists of 2D points (name = [[x, y], …]; in the .scad), used by prisms and
+ * revolved profiles. Rename, edit the points as text, delete when unused, add.
+ */
+function profilesSection(app) {
+  const { project } = app;
+  const profiles = project.profiles || [];
+  const wrap = h('div', { class: 'profiles' });
+  const table = h('table', { class: 'ptable' },
+    h('thead', {}, h('tr', {}, ['Profile', 'Points', 'Used', '', ''].map((t) => h('th', { text: t })))));
+  const body = h('tbody');
+  table.append(body);
+  if (!profiles.length) body.append(h('tr', {}, h('td', { colspan: 5, class: 'empty-hint', text: 'No profiles. A prism or revolved profile can turn its points into one (Make profile… in Properties), or add one below.' })));
+  for (const pr of profiles) {
+    const u = M.profileUsers(project, pr.name);
+    const name = h('input', { type: 'text', class: 'pname', value: pr.name, title: pr.note || null });
+    name.addEventListener('change', () => {
+      const v = name.value.trim();
+      try { app.commit(`Rename profile ${pr.name}`, (p) => M.renameProfile(p, pr.name, v)); }
+      catch (e) { name.value = pr.name; app.message('error', `Rename: ${e.message}`); }
+    });
+    // the evaluated outline: width × height
+    let size = '';
+    try {
+      const pts = pr.points.map(([x, y]) => [app.ev(x), app.ev(y)]);
+      const w = Math.max(...pts.map((q) => q[0])) - Math.min(...pts.map((q) => q[0])), hh = Math.max(...pts.map((q) => q[1])) - Math.min(...pts.map((q) => q[1]));
+      size = ` — ${fmt(w)} × ${fmt(hh)}`;
+    } catch (e) { size = ' — error'; }
+    const users = [...u.nodes.map((x) => x.name), ...(u.inFile ? ['the file’s definitions or modules'] : [])];
+    const used = h('button', {
+      class: 'used', title: users.length ? `Used by:\n${users.join('\n')}\nClick to select these objects.` : 'Not used',
+      onclick: () => { if (u.nodes.length) app.select(u.nodes.map((x) => x.id)); },
+    }, u.count ? String(u.count) : 'unused');
+    const edit = h('button', { class: `x${pr.note ? ' on' : ''}`, title: 'Edit the points as text (paste OpenSCAD text or two columns from a spreadsheet), and the note', onclick: () => profileDialog(app, pr) }, '⋯');
+    const del = h('button', {
+      class: 'x', title: u.count ? 'Used: cannot be deleted' : 'Delete', disabled: u.count ? true : null,
+      onclick: () => app.commit(`Delete profile ${pr.name}`, (p) => M.deleteProfile(p, pr.name)),
+    }, '✕');
+    body.append(h('tr', { class: u.count ? '' : 'unused', title: pr.note || null },
+      h('td', {}, name), h('td', { class: 'v', text: `${pr.points.length} points${size}` }), h('td', {}, used), h('td', {}, edit), h('td', {}, del)));
+  }
+  wrap.append(h('div', { class: 'sect-title', text: 'Profiles — lists of points for prisms and revolved profiles' }), table);
+  const nm = h('input', { type: 'text', placeholder: 'new_profile' });
+  const add = () => {
+    const v = nm.value.trim();
+    const err = M.validateProfileName(project, v);
+    if (err) { nm.classList.add('bad'); app.message('error', `Profile name: ${err}`); return; }
+    profileDialog(app, null, v);
+  };
+  nm.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
+  wrap.append(h('div', { class: 'padd' }, nm, h('button', { onclick: add, title: 'A new profile: type or paste its points' }, '+ Add profile…')));
+  return wrap;
+}
+
+/** The points of a profile as text (OpenSCAD or two columns), and its note. `pr` null: a new profile called `newName`. */
+async function profileDialog(app, pr, newName = '') {
+  const title = pr ? `Profile “${pr.name}”` : `New profile “${newName}”`;
+  const r = await formDialog(title, (form) => {
+    const ta = h('textarea', { class: 'libcode', rows: 14, spellcheck: 'false' });
+    ta.value = pr ? profileLines(pr).join('\n') : `${newName} = [\n    [0, 0], [20, 0], [20, 10], [0, 10]\n];`;
+    const note = h('input', { type: 'text', value: pr && pr.note ? pr.note : '', placeholder: 'optional: a comment line above it in the .scad' });
+    form.append(
+      h('div', { class: 'hint', text: 'OpenSCAD text [[x, y], …] (the name and ; may stay), or two columns — one point per line, as copied from a spreadsheet. Values may use parameters.' }),
+      ta, h('label', { text: 'Note' }), note);
+    setTimeout(() => ta.focus(), 0);
+    return () => {
+      let pts;
+      try { pts = M.parsePointList(ta.value); } catch (e) { return { error: e.message }; }
+      const known = new Set([...app.project.params.map((q) => q.name), ...external().keys()]);
+      for (const pt of pts) for (const e of pt) for (const n of references(e)) if (!known.has(n)) return { error: `unknown parameter '${n}'` };
+      return { pts, note: note.value.trim() };
+    };
+  }, pr ? 'Save' : 'Add');
+  if (!r) return;
+  if (!pr) { app.commit(`Add profile ${newName}`, (p) => M.addProfile(p, newName, r.pts, r.note)); return; }
+  app.commit(`Profile ${pr.name}`, (p) => {
+    const x = M.findProfile(p, pr.name);
+    x.points = r.pts;
+    if (r.note) x.note = r.note; else delete x.note;
+  });
 }
 
 /** OpenSCAD's parameter sets: choose, save as new, rename, delete. */
