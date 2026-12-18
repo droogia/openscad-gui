@@ -506,3 +506,4 @@ button.small { padding: 1px 8px; margin-left: 6px; }
 .pe-trace { margin: 8px 0; padding: 6px 8px; border: 1px solid var(--line); border-left: 3px solid #ff9a3c; }
 .pe-trace .pe-val { font-family: var(--mono); min-width: 2.5em; }
 .pe-trace-info.bad { color: var(--red); }
+.pe-check { display: flex; align-items: center; gap: 6px; margin: 4px 0; }

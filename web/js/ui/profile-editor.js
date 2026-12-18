@@ -526,7 +526,7 @@ function draw() {
   const sel = st.sel != null && list[st.sel] ? `point ${st.sel + 1}: ${print(list[st.sel][0])}, ${print(list[st.sel][1])}${CV.parseKind(list[st.sel][2]) ? ` ${CV.kindText(list[st.sel][2])}` : ''}${isNumPt(list[st.sel]) ? '' : ' (expression: edit it in the table)'}` : 'no point selected';
   overlay();
   const modeText = {
-    'move-image': 'MOVE PICTURE: drag it; Esc ends',
+    'move-image': 'MOVE: drag the picture and the points together (Ctrl+Shift+drag: the picture alone); Esc ends',
     'scale-a': 'SCALE PICTURE: click the first point of a known distance (Esc: cancel)',
     'scale-b': 'SCALE PICTURE: click the second point',
     trace: 'PROFILE FROM PICTURE: set the threshold; the orange outline replaces the points on ✓ (Esc: cancel)',
@@ -571,9 +571,19 @@ function onDown(e) {
   if (e.button !== 0 || !list) { st.drag = { pan: true, x: pos[0], y: pos[1], ox: st.view.ox, oy: st.view.oy }; return; }
   // the reference picture's tools
   const ref = (app.refImages || {})[imageKey(t)];
+  const alone = ref && e.ctrlKey && e.shiftKey; // Ctrl+Shift+drag: the picture alone, in any mode
+  if ((st.mode === 'move-image' || alone) && ref) {
+    const w = toWorld(...pos);
+    st.drag = { image: true, start: w, x: ref.x, y: ref.y, axis: ref.axis ? [...ref.axis.p] : null };
+    // Move: the points go with the picture (they were traced on it), unless some hold expressions
+    if (!alone) {
+      if (list.every(isNumPt)) Object.assign(st.drag, { points: list.map((pt) => [pt[0].v, pt[1].v]), before: JSON.stringify(app.project) });
+      else app.message('info', 'Some points hold expressions: the picture moves alone.');
+    }
+    return;
+  }
   if (st.mode && ref) {
     const w = toWorld(...pos);
-    if (st.mode === 'move-image') { st.drag = { image: true, start: w, x: ref.x, y: ref.y, axis: ref.axis ? [...ref.axis.p] : null }; return; }
     if (st.mode === 'crop') { st.cropRect = [w, w]; st.drag = { crop: true }; return; }
     if (st.mode === 'cursors') { const hc = hitCursor(...pos); if (hc) { st.drag = { cursor: hc }; return; } }
     if (st.mode === 'scale-a') { st.scaleA = w; st.mode = 'scale-b'; draw(); return; }
@@ -625,7 +635,12 @@ function onMove(e) {
       const dx = w[0] - st.drag.start[0], dy = w[1] - st.drag.start[1];
       ref.x = st.drag.x + dx; ref.y = st.drag.y + dy;
       if (ref.axis && st.drag.axis) ref.axis.p = [st.drag.axis[0] + dx, st.drag.axis[1] + dy];
-      draw();
+      if (st.drag.points) {
+        const l = listIn(app.project, target());
+        st.drag.points.forEach(([x, y], i) => { if (l[i]) l[i] = [num(round6(x + dx)), num(round6(y + dy)), ...l[i].slice(2)]; });
+        st.drag.moved = true;
+        liveUpdate();
+      } else draw();
     }
     return;
   }
@@ -654,7 +669,11 @@ function onMove(e) {
 function onUp() {
   const d = st.drag;
   st.drag = null;
-  if (d && d.image) { imageChanged(); return; }
+  if (d && d.image) {
+    if (d.points && d.moved && JSON.stringify(app.project) !== d.before) { app.history.push(d.before, 'Move picture and points'); changed(); }
+    imageChanged();
+    return;
+  }
   if (d && d.crop) { draw(); return; }
   if (d && d.cursor) { renderSide(target()); return; }
   if (!d || d.pan) return;
@@ -1020,7 +1039,7 @@ function imageSection(t) {
   const axisLine = ax ? `Axis: symmetry ${Math.round(ax.score * 100)} %, ${axisTilt(ax.angle) === 0 ? (isVertical(ax.angle) ? 'vertical' : 'horizontal') : `${fmt(Math.abs(axisTilt(ax.angle)))}° from ${nearVertical(ax.angle) ? 'vertical' : 'horizontal'}`}` : 'No axis yet: ⌖ Find axis.';
   box.append(
     h('div', { class: 'pe-tools' },
-      modeBtn('move-image', '✥ Move', 'Drag the picture to place it (Esc ends)'),
+      modeBtn('move-image', '✥ Move', 'Drag the picture and the points together (Ctrl+Shift+drag: the picture alone, in any mode); Esc ends'),
       modeBtn('scale-a', '⤢ Scale', 'Click two points of the picture whose real distance you know, then give it'),
       modeBtn('crop', '✂ Crop', 'Drag a rectangle around what to keep; the rest is thrown away (the scale stays)'),
       h('button', { class: st.mode === 'cursors' ? 'on' : null, title: 'Two vertical and two horizontal lines to put on known widths and heights: scales X and Y (the aspect ratio too)', onclick: () => (st.mode === 'cursors' ? (st.mode = null, draw(), renderSide(t)) : startCursors(t)) }, '⊞ Cursors'),
@@ -1294,7 +1313,7 @@ function startTrace(t) {
   if (o.contrast < 0.15) { app.message('warning', 'Profile from picture: the object and its background are too alike (too little contrast). A scan on a plain background, or a cropped picture, works best.'); return; }
   const mm = mmOf(ref, c) / k;
   const revolved = usersOf(t).some((u) => u.type === 'revolve');
-  st.trace = { key, grey, w, h: hh, mm, x0: ref.x, top: ref.y + hh * mm, threshold: o.threshold, otsu: o.threshold, half: revolved, result: null, note: '' };
+  st.trace = { key, grey, w, h: hh, mm, x0: ref.x, top: ref.y + hh * mm, threshold: o.threshold, otsu: o.threshold, part: revolved ? 'right' : 'whole', result: null, note: '' };
   st.mode = 'trace';
   st.cropRect = null;
   computeTrace(t);
@@ -1311,16 +1330,20 @@ function computeTrace(t) {
   tr.result = null;
   if (!loop) { tr.note = 'No object at this threshold.'; return; }
   let pts = loop.map(([x, y]) => [tr.x0 + x * tr.mm, tr.top - y * tr.mm]);
-  if (tr.half) {
+  const half = tr.part !== 'whole';
+  if (half) {
+    // the left half is mirrored to the right: a revolved profile lives at x ≥ 0
+    if (tr.part === 'left') pts = pts.map(([x, y]) => [-x, y]).reverse();
+    const side = tr.part === 'left' ? 'left' : 'right';
     const xs = pts.map((p) => p[0]);
-    if (Math.max(...xs) <= 0) { tr.note = 'The object is left of the Z axis: nothing at x ≥ 0 (⌖ Find axis, Axis → Z).'; return; }
+    if (Math.max(...xs) <= 0) { tr.note = `Nothing of the object is ${side} of the Z axis (⌖ Find axis, Axis → Z).`; return; }
     if (Math.min(...xs) >= 0) tr.note = 'The outline does not reach the Z axis: the whole of it is kept (⌖ Find axis, Axis → Z to cut it on the axis).';
-    else { pts = P2.clipRight(pts, 0); tr.note = ''; }
+    else { pts = P2.clipRight(pts, 0); tr.note = tr.part === 'left' ? 'the left half, mirrored to x ≥ 0' : ''; }
   } else tr.note = '';
   const tol = Math.max(Number(app.prefs.profileTraceTol) || 0.2, 0.001);
   const keep = P2.simplifyClosed(pts, tol);
   const r3 = (v) => { const x = Math.round(v * 1000) / 1000; return Object.is(x, -0) ? 0 : x; };
-  tr.result = keep.map((i) => [r3(Math.max(tr.half && pts[i][0] < 0 ? 0 : pts[i][0], tr.half ? 0 : -Infinity)), r3(pts[i][1])]);
+  tr.result = keep.map((i) => [r3(half ? Math.max(pts[i][0], 0) : pts[i][0]), r3(pts[i][1])]);
   if (tr.result.length < 3) { tr.result = null; tr.note = 'Too small an outline.'; }
 }
 
@@ -1335,10 +1358,9 @@ function traceSection(t) {
   const auto = h('button', { title: 'Back to the automatic threshold', onclick: () => { tr.threshold = tr.otsu; computeTrace(t); draw(); renderSide(t); } }, 'Auto');
   const tol = h('input', { type: 'text', value: String(app.prefs.profileTraceTol || 0.2), class: 'pe-r', title: 'Every point of the traced outline stays within this distance (mm) of the profile: larger, fewer points' });
   tol.addEventListener('change', () => { const v = Number(tol.value); if (!(v > 0)) { tol.value = String(app.prefs.profileTraceTol || 0.2); return; } setPref('profileTraceTol', v); computeTrace(t); draw(); updateTraceInfo(); });
-  const part = h('select', { title: 'For a revolved profile: the half right of the Z axis, closed along it. For a prism: the whole outline.' },
-    h('option', { value: 'half', selected: tr.half ? 'selected' : null }, 'right of the Z axis (x ≥ 0)'),
-    h('option', { value: 'whole', selected: tr.half ? null : 'selected' }, 'whole outline'));
-  part.addEventListener('change', () => { tr.half = part.value === 'half'; computeTrace(t); draw(); updateTraceInfo(); });
+  const part = h('select', { title: 'For a revolved profile: one half of a symmetrical object, closed along the Z axis (the left half is mirrored to x ≥ 0). For a prism: the whole outline.' },
+    [['right', 'right half, closed along Z'], ['left', 'left half (mirrored), closed along Z'], ['whole', 'whole outline']].map(([v, l]) => h('option', { value: v, selected: tr.part === v ? 'selected' : null }, l)));
+  part.addEventListener('change', () => { tr.part = part.value; computeTrace(t); draw(); updateTraceInfo(); });
   const info = h('div', { class: 'note pe-trace-info' });
   const accept = h('button', { class: 'primary', title: 'Replace the points with the traced outline (Undo brings them back)', onclick: () => acceptTrace(t) }, '✓ Replace the points');
   box.append(
@@ -1418,8 +1440,20 @@ function cursorSection(t) {
   const box = h('div', { class: 'pe-trace' }, h('h4', {}, 'Measuring cursors ', h('small', { text: '— drag the lines onto two known widths and heights' })));
   const fx = h('input', { type: 'text', class: 'pe-r', placeholder: fmt(Math.abs(c.x[1] - c.x[0])), title: 'The real distance between the two vertical (amber) lines, in mm' });
   const fy = h('input', { type: 'text', class: 'pe-r', placeholder: fmt(Math.abs(c.y[1] - c.y[0])), title: 'The real distance between the two horizontal (cyan) lines, in mm' });
+  // the aspect ratio locked (default): a distance typed on one side gives the other
+  const measX = Math.abs(c.x[1] - c.x[0]), measY = Math.abs(c.y[1] - c.y[0]);
+  const lock = h('input', { type: 'checkbox', checked: app.prefs.profileCursorLock !== false ? 'checked' : null, title: 'Keep the picture’s aspect ratio: a distance typed on one side computes the other. Untick to correct the aspect ratio with both.' });
+  const follow = (from, to, mFrom, mTo) => {
+    if (!lock.checked) return;
+    const v = Number(from.value);
+    to.value = from.value.trim() && v > 0 ? fmt((mTo * v) / mFrom) : '';
+  };
+  fx.addEventListener('input', () => follow(fx, fy, measX, measY));
+  fy.addEventListener('input', () => follow(fy, fx, measY, measX));
+  lock.addEventListener('change', () => { setPref('profileCursorLock', lock.checked); if (lock.checked) follow(fx.value.trim() ? fx : fy, fx.value.trim() ? fy : fx, fx.value.trim() ? measX : measY, fx.value.trim() ? measY : measX); });
   const apply = () => {
-    const vx = fx.value.trim() ? Number(fx.value) : null, vy = fy.value.trim() ? Number(fy.value) : null;
+    let vx = fx.value.trim() ? Number(fx.value) : null, vy = fy.value.trim() ? Number(fy.value) : null;
+    if (lock.checked) { if (vx != null) vy = null; else vx = null; } // one scale, both ways
     if ((vx != null && !(vx > 0)) || (vy != null && !(vy > 0))) { app.message('error', 'The distances must be numbers greater than 0.'); return; }
     if (vx == null && vy == null) { app.message('info', 'Give at least one real distance.'); return; }
     applyCursors(t, vx, vy);
@@ -1427,7 +1461,8 @@ function cursorSection(t) {
   [fx, fy].forEach((inp) => inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); }));
   box.append(
     h('div', { class: 'pe-res' }, h('label', { text: '↔ amber' }), fx, h('label', { text: 'mm' }), h('label', { text: '↕ cyan' }), fy, h('label', { text: 'mm' })),
-    h('div', { class: 'note', text: 'Both: X and Y are scaled apart (the aspect ratio is corrected). One: the picture is scaled the same both ways. The crossing of the left amber and the lower cyan line stays in place.' }),
+    h('label', { class: 'pe-check' }, lock, ' Lock the aspect ratio'),
+    h('div', { class: 'note', text: 'Locked: one scale for both directions. Unlocked, with both distances: X and Y are scaled apart (the aspect ratio is corrected). The crossing of the left amber and the lower cyan line stays in place.' }),
     h('div', { class: 'pe-tools' }, h('button', { class: 'primary', onclick: apply }, '✓ Apply'), h('button', { onclick: () => { st.mode = null; draw(); renderSide(t); } }, 'Close')));
   return box;
 }
