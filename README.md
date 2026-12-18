@@ -553,6 +553,7 @@ environment variable) they also compare OpenSCAD's geometry with the viewport's.
 | `tests/` | `node --test` tests |
 | `tools/` | Development checks: corpus comparison with OpenSCAD, round trips, desktop self-tests, browser harness ([tools/README.md](tools/README.md)) |
 | `docs/GUI-COMMENTS.md` | Specification of the `@gui` comments for libraries |
+| `docs/HANDOVER.md` | The prompt that starts a new development session |
 
 ## License
 
