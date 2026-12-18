@@ -551,6 +551,7 @@ environment variable) they also compare OpenSCAD's geometry with the viewport's.
 | `web/vendor/manifold/` | Manifold 3.5 geometry library, WASM (Apache-2.0) |
 | `src-tauri/` | Desktop shell (Rust): OpenSCAD process, files, preferences |
 | `tests/` | `node --test` tests |
+| `tools/` | Development checks: corpus comparison with OpenSCAD, round trips, desktop self-tests, browser harness ([tools/README.md](tools/README.md)) |
 | `docs/GUI-COMMENTS.md` | Specification of the `@gui` comments for libraries |
 
 ## License

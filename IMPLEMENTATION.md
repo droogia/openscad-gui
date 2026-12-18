@@ -4,8 +4,36 @@ This document records the implementation proposal agreed for
 [OpenSCAD GUI Specifications.md](OpenSCAD%20GUI%20Specifications.md) (§16), and the
 decisions taken. The specification remains the reference; this file explains *how*.
 
+## Working on this project
+
+Notes for whoever continues the development (a person or a new Claude session).
+
+- **Repository**: `droogia/openscad-gui`, one branch only: `main`. No feature branches.
+- **Versions** are `vNNN.N` (`v002.5`) in `APP_VERSION` (`web/js/ui/state.js`); keep
+  `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` in step (`2.5.0`). Pushing a
+  version with no release yet builds `openscad-gui.exe` and publishes the release (see
+  `.github/workflows/build.yml`).
+- **Test builds** during a development round: a version with a dash, e.g. `v003.0-dev1`,
+  `-dev2`, … (tauri/Cargo: `3.0.0`): published as **pre-releases**, so the last stable
+  release stays *Latest*. The final version of the round drops the dash.
+- **Compatibility**: until the next final release the project format, the `.scadgui.json`
+  and the preferences may change without migration; a project of another format opens
+  from its `.scad`. The user tries test builds on copies of his projects.
+- **Every change**: tests (`npm test`) added or updated; README, the GUI cheatsheet
+  (`web/cheatsheet.html`, `web/js/ui/shortcuts.js`) and a new section here kept up to
+  date; the cheatsheet must still print on two A4 landscape pages.
+- **Checks** before a release: `npm test`; for the reader / generator the corpus and
+  round-trip tools; for UI the browser harness and the desktop self-tests
+  ([tools/README.md](tools/README.md)).
+- **Readability**: the user works on two 4K monitors at 150 %: no small text in the UI.
+- **Conversation conventions**: lists as a), b), b.1); long messages end with "What
+  changes for you" (exe name, steps, or "nothing"); ask when a request looks cut off;
+  discuss before coding when asked for an opinion or a plan.
+- **Commit messages** end with the attribution lines the session asks for.
+
 ## Contents
 
+- [Working on this project](#working-on-this-project)
 - [1. Technology](#1-technology)
 - [2. Architecture](#2-architecture)
 - [3. Internal representation](#3-internal-representation)

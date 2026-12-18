@@ -4,6 +4,8 @@ name: Build
 # release when the version in web/js/ui/state.js (APP_VERSION, e.g. v001.2) has no
 # release yet, i.e. on the first push after a version bump. It can also be built by
 # hand from the Actions tab (Run workflow): then it is only an artifact.
+# A version with a dash (v003.0-dev1) is a test build: published as a pre-release, so the
+# last stable release stays marked Latest.
 
 on:
   push:
@@ -77,4 +79,6 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: OpenSCAD GUI ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || needs.version.outputs.tag }}
           generate_release_notes: true
+          prerelease: ${{ contains(needs.version.outputs.tag, '-') }}
+          make_latest: ${{ contains(needs.version.outputs.tag, '-') && 'false' || 'true' }}
           files: dist/*
