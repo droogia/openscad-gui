@@ -33,7 +33,8 @@ const st = {
   target: null,        // { kind: 'profile', name } | { kind: 'node', id }; null: follows the selection
   lastSel: null,       // the selected object the target last followed
   view: null,          // { ox, oy, s }: world point at the centre, pixels per mm
-  sel: null,           // index of the selected point
+  sel: null,           // index of the selected point (the last one clicked)
+  multi: new Set(),    // the points selected together (Ctrl+click); valid while it holds `sel`
   hover: null,         // { kind: 'point' | 'edge', i }
   drag: null,          // { i, before, moved, start: [x, y] } | { pan: true, x, y, ox, oy }
   built: false,
@@ -42,7 +43,7 @@ const st = {
   scaleA: null,        // the first point of 'scale-b' (world)
 };
 const imgCache = new Map(); // data URL → HTMLImageElement
-// the full-detail pictures of this session (key → canvas): crops and turns start from them
+// the full-detail pictures of this session (picture id → canvas): crops and turns start from them
 const originals = new Map();
 let page, canvas, ctx, bar, side, status;
 
@@ -106,6 +107,16 @@ function values(list, ev) {
 
 const isNumPt = (pt) => pt[0].t === 'num' && pt[1].t === 'num';
 
+/** The selected points, in order: those Ctrl+clicked together, or the one selected. */
+function selection() {
+  if (st.sel == null) return [];
+  if (st.multi.size > 1 && st.multi.has(st.sel)) return [...st.multi].sort((a, b) => a - b);
+  return [st.sel];
+}
+const isSelected = (i) => (st.sel == null ? false : st.multi.size > 1 && st.multi.has(st.sel) ? st.multi.has(i) : i === st.sel);
+/** A point with new numbers, keeping its kind (smooth, round). */
+const movedPt = (pt, x, y) => [num(round6(x)), num(round6(y)), ...pt.slice(2)];
+
 /** The outline as drawn and written: the baked one for a profile with curves. */
 function outlineOf(t, vals) {
   const pr = profileOf(t);
@@ -115,19 +126,18 @@ function outlineOf(t, vals) {
 
 const imageKey = (t) => (t ? (t.kind === 'profile' ? `profile:${t.name}` : `node:${t.id}`) : null);
 
-/** After a profile is renamed or made from an object's points: its picture follows. */
-export function moveImage(fromKey, toKey) {
-  const imgs = app.refImages || {};
-  if (!imgs[fromKey] || fromKey === toKey) return;
-  imgs[toKey] = imgs[fromKey];
-  delete imgs[fromKey];
-}
+/**
+ * The picture of a target: project.pictures[key] (placement, scale, axis…: part of the
+ * project, so Undo covers it) with its pixels in app.pictureData[ref.id] (saved in the
+ * .scadgui.json, outside the undo history).
+ */
+const refOf = (key) => (key && app.project.pictures ? app.project.pictures[key] : null) || null;
+const dataOf = (ref) => (ref ? app.pictureData[ref.id] || null : null);
 
-function imageChanged() {
-  app.file.dirty = true;
-  scheduleAutoWrite();
-  draw();
-  renderSide(target());
+/** A picture change is done: one undo step (from the project as it was at the last refresh). */
+function imageChanged(label = 'Picture') {
+  if (st.base && st.base !== JSON.stringify(app.project)) app.history.push(st.base, label);
+  changed();
 }
 
 // ---------------------------------------------------------------- view
@@ -139,7 +149,7 @@ const toWorld = (sx, sy) => { const [w, hh] = size(); return [st.view.ox + (sx -
 function fit(pts) {
   const ok = pts.filter(Boolean);
   // the reference picture too
-  const ref = st.target && (app.refImages || {})[imageKey(st.target)];
+  const ref = st.target && refOf(imageKey(st.target));
   if (ref) ok.push([ref.x, ref.y], [ref.x + ref.w * ref.mm, ref.y + ref.h * ref.mm]);
   const [w, hh] = size();
   if (!ok.length) { st.view = { ox: 0, oy: 0, s: Math.min(w, hh) / 60 }; return; }
@@ -187,6 +197,8 @@ function build() {
 export function renderProfileEditor() {
   if (!st.built) build();
   if (st.drag) return; // the drag redraws by itself
+  // the project as it is now: picture changes push it as their undo step
+  st.base = JSON.stringify(app.project);
   const t = target();
   renderBar(t);
   renderSide(t);
@@ -261,7 +273,7 @@ function renderSide(t) {
   list.forEach((pt, i) => {
     const cell = (k) => {
       const inp = h('input', { type: 'text', value: print(pt[k]), list: 'param-names', class: pt[k].t === 'num' ? null : 'expr-val' });
-      inp.addEventListener('focus', () => { if (st.sel !== i) { st.sel = i; draw(); markRow(); } });
+      inp.addEventListener('focus', () => { if (st.sel !== i) { clickPoint(i, false); draw(); markRow(); } });
       inp.addEventListener('change', () => {
         const txt = inp.value.trim();
         if (!txt || txt === print(pt[k])) { inp.value = print(pt[k]); return; }
@@ -276,7 +288,7 @@ function renderSide(t) {
     };
     const kind = CV.parseKind(pt[2]);
     const num_ = h('span', { class: 'pe-idx', text: `${kind ? (kind.smooth ? '~' : '◠') : ''}${i + 1}`, title: `${vals[i] ? `= ${fmt(vals[i][0])}, ${fmt(vals[i][1])}` : 'error'} — ${CV.kindText(pt[2])}` });
-    num_.addEventListener('click', () => { st.sel = i; draw(); markRow(); canvas.focus(); });
+    num_.addEventListener('click', (e) => { clickPoint(i, e.ctrlKey || e.metaKey); draw(); markRow(); canvas.focus(); });
     grid.append(num_, cell(0), cell(1),
       h('button', { title: 'Insert a point after this one (half way to the next)', onclick: () => insertAfter(t, i) }, '✚'),
       h('button', { title: 'Remove this point', disabled: list.length <= 3 ? true : null, onclick: () => removePoint(t, i) }, '✕'));
@@ -315,7 +327,7 @@ function renderSide(t) {
 /** The selected point changed: its row, and the box of its kind. */
 function markRow() {
   const rows = side.querySelectorAll('.pe-points .pe-idx');
-  rows.forEach((r, i) => r.classList.toggle('sel', i === st.sel));
+  rows.forEach((r, i) => r.classList.toggle('sel', isSelected(i)));
   const box = side.querySelector('.pe-curve');
   const t = target();
   const list = listIn(app.project, t);
@@ -366,11 +378,12 @@ function draw() {
   if (!st.view || st.fitPending) { fit(vals); st.fitPending = false; }
 
   // the reference picture, under the grid
-  const ref = t && (app.refImages || {})[imageKey(t)];
+  const ref = t && refOf(imageKey(t));
   if (ref) {
-    let img = imgCache.get(ref.data);
-    if (!img) { img = new Image(); img.onload = () => draw(); img.src = ref.data; imgCache.set(ref.data, img); }
-    if (img.complete && img.naturalWidth) {
+    const data = dataOf(ref);
+    let img = data ? imgCache.get(data) : null;
+    if (data && !img) { img = new Image(); img.onload = () => draw(); img.src = data; imgCache.set(data, img); }
+    if (img && img.complete && img.naturalWidth) {
       const [sx, sy] = toScreen([ref.x, ref.y + ref.h * ref.mm]);
       ctx.globalAlpha = ref.opacity ?? 0.5;
       ctx.drawImage(img, sx, sy, ref.w * ref.mm * st.view.s, ref.h * ref.mm * st.view.s);
@@ -494,7 +507,7 @@ function draw() {
   ctx.font = `bold ${Math.round(font * 0.9)}px ${C('--sans')}`;
   S.forEach(([sx, sy], i) => {
     const locked = !isNumPt(list[i]);
-    const selected = st.sel === i, hot = st.hover && st.hover.kind === 'point' && st.hover.i === i;
+    const selected = isSelected(i), hot = st.hover && st.hover.kind === 'point' && st.hover.i === i;
     const wrong = !vals[i] || (revolved && vals[i][0] < -1e-9);
     const kind = CV.parseKind(list[i][2]);
     const rr = selected || hot ? r * 1.35 : r;
@@ -523,7 +536,8 @@ function draw() {
     ctx.fillStyle = C('--amber');
     ctx.fillText(label, bx, by + font + 2);
   }
-  const sel = st.sel != null && list[st.sel] ? `point ${st.sel + 1}: ${print(list[st.sel][0])}, ${print(list[st.sel][1])}${CV.parseKind(list[st.sel][2]) ? ` ${CV.kindText(list[st.sel][2])}` : ''}${isNumPt(list[st.sel]) ? '' : ' (expression: edit it in the table)'}` : 'no point selected';
+  const many = selection().length > 1 ? `${selection().length} points selected (${selection().map((i) => i + 1).join(', ')})` : null;
+  const sel = many || (st.sel != null && list[st.sel]) ? many || `point ${st.sel + 1}: ${print(list[st.sel][0])}, ${print(list[st.sel][1])}${CV.parseKind(list[st.sel][2]) ? ` ${CV.kindText(list[st.sel][2])}` : ''}${isNumPt(list[st.sel]) ? '' : ' (expression: edit it in the table)'}` : 'no point selected';
   overlay();
   const modeText = {
     'move-image': 'MOVE: drag the picture and the points together (Ctrl+Shift+drag: the picture alone); Esc ends',
@@ -570,7 +584,7 @@ function onDown(e) {
   const pos = [e.offsetX, e.offsetY];
   if (e.button !== 0 || !list) { st.drag = { pan: true, x: pos[0], y: pos[1], ox: st.view.ox, oy: st.view.oy }; return; }
   // the reference picture's tools
-  const ref = (app.refImages || {})[imageKey(t)];
+  const ref = refOf(imageKey(t));
   const alone = ref && e.ctrlKey && e.shiftKey; // Ctrl+Shift+drag: the picture alone, in any mode
   if ((st.mode === 'move-image' || alone) && ref) {
     const w = toWorld(...pos);
@@ -591,10 +605,17 @@ function onDown(e) {
   }
   const hh = hit(...pos);
   if (hh && hh.kind === 'point') {
-    st.sel = hh.i;
+    // Ctrl+click: add the point to the selection, or take it out
+    if (e.ctrlKey || e.metaKey) { clickPoint(hh.i, true); markRow(); draw(); return; }
+    // a point already among several selected: they are dragged together
+    if (!isSelected(hh.i) || selection().length < 2) clickPoint(hh.i, false);
+    else st.sel = hh.i;
     markRow();
-    if (isNumPt(list[hh.i])) st.drag = { i: hh.i, before: JSON.stringify(app.project), moved: false, label: `Move point ${hh.i + 1}` };
-    else app.message('info', `Point ${hh.i + 1} holds an expression (${print(list[hh.i][0])}, ${print(list[hh.i][1])}): change it in the table.`);
+    const group = selection().filter((i) => isNumPt(list[i]));
+    if (isNumPt(list[hh.i])) {
+      st.drag = { i: hh.i, before: JSON.stringify(app.project), moved: false, label: group.length > 1 ? `Move ${group.length} points` : `Move point ${hh.i + 1}`,
+        group: group.length > 1 ? group.map((i) => [i, list[i][0].v, list[i][1].v]) : null, from: [list[hh.i][0].v, list[hh.i][1].v] };
+    } else app.message('info', `Point ${hh.i + 1} holds an expression (${print(list[hh.i][0])}, ${print(list[hh.i][1])}): change it in the table.`);
     draw();
     return;
   }
@@ -604,15 +625,24 @@ function onDown(e) {
     const s = snapStep(e);
     const [wx, wy] = toWorld(...pos);
     list.splice(hh.i + 1, 0, [num(round6(snapTo(wx, s))), num(round6(snapTo(wy, s)))]);
-    st.sel = hh.i + 1;
+    clickPoint(hh.i + 1, false);
     st.drag = { i: hh.i + 1, before, moved: true, label: `Add point ${hh.i + 2}` };
     liveUpdate();
     return;
   }
-  st.sel = null;
+  if (!(e.ctrlKey || e.metaKey)) { st.sel = null; st.multi = new Set(); }
   st.drag = { pan: true, x: pos[0], y: pos[1], ox: st.view.ox, oy: st.view.oy };
   markRow();
   draw();
+}
+
+/** Select point i alone, or (add) toggle it in the selection. */
+function clickPoint(i, add) {
+  if (!add) { st.sel = i; st.multi = new Set([i]); return; }
+  const cur = new Set(selection());
+  if (cur.has(i)) { cur.delete(i); st.sel = cur.size ? [...cur].pop() : null; }
+  else { cur.add(i); st.sel = i; }
+  st.multi = cur;
 }
 
 function onMove(e) {
@@ -629,7 +659,7 @@ function onMove(e) {
     return;
   }
   if (st.drag.image) {
-    const ref = (app.refImages || {})[imageKey(target())];
+    const ref = refOf(imageKey(target()));
     const w = toWorld(...pos);
     if (ref) {
       const dx = w[0] - st.drag.start[0], dy = w[1] - st.drag.start[1];
@@ -661,7 +691,12 @@ function onMove(e) {
   if (!list || !list[st.drag.i]) return;
   const s = snapStep(e);
   const [wx, wy] = toWorld(...pos);
-  list[st.drag.i] = [num(round6(snapTo(wx, s))), num(round6(snapTo(wy, s)))];
+  const nx = snapTo(wx, s), ny = snapTo(wy, s);
+  if (st.drag.group) {
+    // the others move by as much as the dragged one
+    const dx = nx - st.drag.from[0], dy = ny - st.drag.from[1];
+    for (const [i, x, y] of st.drag.group) list[i] = movedPt(list[i], x + dx, y + dy);
+  } else list[st.drag.i] = movedPt(list[st.drag.i], nx, ny);
   st.drag.moved = true;
   liveUpdate();
 }
@@ -669,14 +704,12 @@ function onMove(e) {
 function onUp() {
   const d = st.drag;
   st.drag = null;
-  if (d && d.image) {
-    if (d.points && d.moved && JSON.stringify(app.project) !== d.before) { app.history.push(d.before, 'Move picture and points'); changed(); }
-    imageChanged();
-    return;
-  }
+  if (d && d.image) { imageChanged(d.points ? 'Move picture and points' : 'Move picture'); return; }
   if (d && d.crop) { draw(); return; }
   if (d && d.cursor) { renderSide(target()); return; }
   if (!d || d.pan) return;
+  // a click (no drag) on one of several selected points: that point alone
+  if (d.group && !d.moved) { clickPoint(d.i, false); markRow(); draw(); return; }
   if (d.moved && JSON.stringify(app.project) !== d.before) {
     app.history.push(d.before, d.label);
     changed();
@@ -716,7 +749,7 @@ function onKey(e) {
   const k = e.key;
   const stop = () => { e.preventDefault(); e.stopPropagation(); };
   if (k === 'f' || k === 'F') { stop(); st.fitPending = true; draw(); return; }
-  if (k === 'Escape') { stop(); if (st.mode) { st.mode = null; st.cropRect = null; st.trace = null; renderSide(t); } else { st.sel = null; markRow(); } draw(); return; }
+  if (k === 'Escape') { stop(); if (st.mode) { st.mode = null; st.cropRect = null; st.trace = null; renderSide(t); } else { st.sel = null; st.multi = new Set(); markRow(); } draw(); return; }
   if (k === 'Enter' && st.mode === 'crop') { stop(); applyCrop(t); return; }
   // Ctrl+V on the canvas: a picture from the clipboard (the page's paste event)
   if ((e.ctrlKey || e.metaKey) && (k === 'v' || k === 'V')) { e.stopPropagation(); return; }
@@ -724,22 +757,21 @@ function onKey(e) {
   if ((k === 's' || k === 'S' || k === 'c' || k === 'C') && !e.ctrlKey && !e.metaKey) {
     stop();
     if (t.kind !== 'profile') { app.message('info', 'Curves belong to profiles: “Make profile…” first.'); return; }
-    const want = k.toLowerCase() === 's' ? 's' : null;
-    if ((list[st.sel][2] || null) === want) return;
-    const i = st.sel;
-    app.commit(`Point ${i + 1}: ${want ? 'smooth' : 'corner'}`, (p) => M.setPointKind(p, t.name, i, want));
+    setKinds(t, list, k.toLowerCase() === 's' ? 's' : null);
     return;
   }
-  if (k === 'Delete' || k === 'Backspace') { stop(); removePoint(t, st.sel); return; }
-  if (k === 'Tab') { stop(); st.sel = (st.sel + (e.shiftKey ? list.length - 1 : 1)) % list.length; markRow(); draw(); return; }
+  if (k === 'Delete' || k === 'Backspace') { stop(); removePoints(t, selection()); return; }
+  if (k === 'Tab') { stop(); clickPoint((st.sel + (e.shiftKey ? list.length - 1 : 1)) % list.length, false); markRow(); draw(); return; }
   const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[k];
   if (dir && !e.ctrlKey) {
     stop();
-    const pt = list[st.sel];
-    if (!isNumPt(pt)) { app.message('info', `Point ${st.sel + 1} holds an expression: change it in the table.`); return; }
+    const sel = selection().filter((i) => isNumPt(list[i]));
+    if (!sel.length) { app.message('info', `Point ${st.sel + 1} holds an expression: change it in the table.`); return; }
     const s = (app.prefs.profileSnap || 0.1) * (e.shiftKey ? 10 : 1);
-    const i = st.sel;
-    app.commit(`Move point ${i + 1}`, (p) => { const q = listIn(p, t)[i]; listIn(p, t)[i] = [num(round6(q[0].v + dir[0] * s)), num(round6(q[1].v + dir[1] * s))]; });
+    app.commit(sel.length > 1 ? `Move ${sel.length} points` : `Move point ${sel[0] + 1}`, (p) => {
+      const l = listIn(p, t);
+      for (const i of sel) l[i] = movedPt(l[i], l[i][0].v + dir[0] * s, l[i][1].v + dir[1] * s);
+    });
   }
 }
 
@@ -749,15 +781,31 @@ function insertAfter(t, i) {
   const list = listIn(app.project, t);
   const vals = values(list, evOf(t));
   const a = vals[i] || [0, 0], b = vals[(i + 1) % list.length] || [0, 0];
-  st.sel = i + 1;
+  clickPoint(i + 1, false);
   app.commit('Add point', (p) => { listIn(p, t).splice(i + 1, 0, [num(round6((a[0] + b[0]) / 2)), num(round6((a[1] + b[1]) / 2))]); });
 }
 
-function removePoint(t, i) {
+function removePoint(t, i) { removePoints(t, [i]); }
+
+/** Remove points (at least 3 stay). */
+function removePoints(t, idx) {
   const list = listIn(app.project, t);
-  if (list.length <= 3) { app.message('info', 'A profile keeps at least 3 points.'); return; }
-  st.sel = Math.min(i, list.length - 2);
-  app.commit(`Remove point ${i + 1}`, (p) => { listIn(p, t).splice(i, 1); });
+  if (!idx.length) return;
+  if (list.length - idx.length < 3) { app.message('info', `A profile keeps at least 3 points${idx.length > 1 ? `: ${idx.length} cannot go` : ''}.`); return; }
+  const first = Math.min(...idx);
+  st.sel = Math.min(first, list.length - idx.length - 1);
+  st.multi = new Set([st.sel]);
+  const drop = new Set(idx);
+  app.commit(idx.length > 1 ? `Remove ${idx.length} points` : `Remove point ${first + 1}`, (p) => { const l = listIn(p, t); const k = l.filter((_, i) => !drop.has(i)); l.splice(0, l.length, ...k); });
+}
+
+/** The kind of the selected points: null (corner), 's' (smooth), 'r<radius>' (round). */
+function setKinds(t, list, kind) {
+  if (t.kind !== 'profile') { app.message('info', 'Curves belong to profiles: “Make profile…” first.'); return; }
+  const sel = selection().filter((i) => (list[i][2] || null) !== kind);
+  if (!sel.length) return;
+  const what = kind ? CV.kindText(kind) : 'corner';
+  app.commit(sel.length > 1 ? `${sel.length} points: ${what}` : `Point ${sel[0] + 1}: ${what}`, (p) => { for (const i of sel) M.setPointKind(p, t.name, i, kind); });
 }
 
 /**
@@ -851,7 +899,7 @@ async function makeProfile(t) {
     (v) => M.validateProfileName(app.project, v.trim()));
   if (!name) return;
   st.target = { kind: 'profile', name: name.trim() };
-  if (app.commit(`Profile ${name.trim()}`, (q) => M.makeProfile(q, n.id, name.trim()))) moveImage(`node:${n.id}`, `profile:${name.trim()}`);
+  app.commit(`Profile ${name.trim()}`, (q) => M.makeProfile(q, n.id, name.trim()));
 }
 
 
@@ -865,28 +913,29 @@ function curveSection(t, list) {
     return box;
   }
   const pr = profileOf(t);
-  if (st.sel != null && list[st.sel]) {
-    const i = st.sel;
-    const k = CV.parseKind(list[i][2]);
-    const kind = h('select', { title: 'Corner: a sharp point. Smooth: the outline passes through it on a curve (key S). Round: the corner becomes an arc of radius r.' },
-      [['', 'corner'], ['s', 'smooth'], ['r', 'round']].map(([v, l]) => h('option', { value: v, selected: (k ? (k.smooth ? 's' : 'r') : '') === v ? 'selected' : null }, l)));
-    const rad = h('input', { type: 'text', value: k && k.r ? String(k.r) : '', placeholder: 'r', class: 'pe-r', title: 'Radius of the rounded corner (mm)' });
-    const apply = () => {
-      let v = kind.value;
-      if (v === 'r') {
-        const r = Number(rad.value || (k && k.r) || 2);
-        if (!(r > 0)) { app.message('error', 'The radius must be a number greater than 0.'); return; }
-        v = `r${+r.toFixed(6)}`;
-      }
-      if ((v || null) === (list[i][2] || null)) return;
-      app.commit(`Point ${i + 1}: ${v ? CV.kindText(v) : 'corner'}`, (p) => M.setPointKind(p, t.name, i, v || null));
-    };
-    kind.addEventListener('change', () => { if (kind.value === 'r' && !rad.value) rad.value = '2'; apply(); });
-    rad.addEventListener('change', () => { if (kind.value !== 'r') kind.value = 'r'; apply(); });
-    box.append(h('div', { class: 'pe-kind' }, h('label', { text: `Point ${i + 1}` }), kind, kind.value === 'r' || k ? rad : null));
-  } else {
-    box.append(h('div', { class: 'note', text: 'Select a point to make it smooth or rounded (S: smooth, C: corner).' }));
-  }
+  // the kind of the selected points; greyed when none is selected
+  const sel = selection().filter((i) => list[i]);
+  const kindOf = (i) => { const k = CV.parseKind(list[i][2]); return k ? (k.smooth ? 's' : 'r') : ''; };
+  const kinds = new Set(sel.map(kindOf));
+  const radii = new Set(sel.map((i) => CV.parseKind(list[i][2])).filter((k) => k && k.r).map((k) => k.r));
+  const kind = h('select', { title: 'Corner: a sharp point (key C). Smooth: the outline passes through it on a curve (key S). Round: the corner becomes an arc of radius r. Ctrl+click points to set several together.', disabled: sel.length ? null : true },
+    kinds.size > 1 ? h('option', { value: '-', selected: 'selected', disabled: true }, 'mixed') : null,
+    [['', 'corner'], ['s', 'smooth'], ['r', 'round']].map(([v, l]) => h('option', { value: v, selected: kinds.size === 1 && kinds.has(v) ? 'selected' : null }, l)));
+  const rad = h('input', { type: 'text', value: radii.size === 1 ? String([...radii][0]) : '', placeholder: 'r', class: 'pe-r', title: 'Radius of the rounded corner (mm)', disabled: sel.length ? null : true });
+  const apply = () => {
+    let v = kind.value;
+    if (v === '-') return;
+    if (v === 'r') {
+      const r = Number(rad.value || 2);
+      if (!(r > 0)) { app.message('error', 'The radius must be a number greater than 0.'); return; }
+      v = `r${+r.toFixed(6)}`;
+    }
+    setKinds(t, list, v || null);
+  };
+  kind.addEventListener('change', () => { if (kind.value === 'r' && !rad.value) rad.value = '2'; apply(); });
+  rad.addEventListener('change', () => { if (kind.value !== 'r') kind.value = 'r'; apply(); });
+  const label = !sel.length ? 'No point selected' : sel.length === 1 ? `Point ${sel[0] + 1}` : `${sel.length} points`;
+  box.append(h('div', { class: 'pe-kind' }, h('label', { text: label }), kind, rad));
   if (M.isCurved(pr)) {
     const res = pr.res || CV.DEFAULT_RES;
     const field = (key, label, title) => {
@@ -925,7 +974,7 @@ async function simplifyDialog(t) {
 
 // ---------------------------------------------------------------- the reference picture (dev3, dev4)
 //
-// app.refImages[key] = { data (≤ 3000 px, JPEG data URL), w, h (its pixels), mm (mm per
+// project.pictures[key] = { id (its pixels: app.pictureData[id], ≤ 3000 px, JPEG data URL), w, h (its pixels), mm (mm per
 // pixel), x, y (world position of its bottom-left corner), opacity, name, dpi?: { value,
 // source }, axis?: { p: [x, y] (world), angle (0 vertical, positive: the top leans left),
 // score }, file? }. The full-detail picture of this session is in `originals`.
@@ -934,14 +983,15 @@ const STORE_MAX = 3000;
 
 /** The full-detail canvas of a picture (the stored copy when the session has none). */
 function originalOf(key, ref) {
-  let c = originals.get(key);
+  if (!ref) return null;
+  let c = originals.get(ref.id);
   if (c) return c;
-  const img = imgCache.get(ref.data);
+  const img = imgCache.get(dataOf(ref));
   if (!img || !img.complete) return null;
   c = document.createElement('canvas');
   c.width = img.naturalWidth; c.height = img.naturalHeight;
   c.getContext('2d').drawImage(img, 0, 0);
-  originals.set(key, c);
+  originals.set(ref.id, c);
   return c;
 }
 
@@ -950,7 +1000,9 @@ const mmOf = (ref, c) => (ref.mm * ref.w) / c.width;
 
 /** A new full-detail canvas for the picture: the stored copy is made again from it. */
 function setOriginal(key, ref, c, mmPerPx) {
-  originals.set(key, c);
+  // new pixels, a new id: the old ones stay for Undo
+  ref.id = `pic${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  originals.set(ref.id, c);
   const k = Math.min(1, STORE_MAX / Math.max(c.width, c.height));
   const w = Math.max(1, Math.round(c.width * k)), hh = Math.max(1, Math.round(c.height * k));
   const small = document.createElement('canvas');
@@ -958,7 +1010,7 @@ function setOriginal(key, ref, c, mmPerPx) {
   const g = small.getContext('2d');
   g.imageSmoothingQuality = 'high';
   g.drawImage(c, 0, 0, w, hh);
-  ref.data = small.toDataURL('image/jpeg', 0.9);
+  app.pictureData[ref.id] = small.toDataURL('image/jpeg', 0.9);
   ref.w = w; ref.h = hh;
   ref.mm = (mmPerPx * c.width) / w;
 }
@@ -992,14 +1044,14 @@ function loadBytes(t, bytes, name) {
     }
     setOriginal(key, ref, c, mm);
     if (!dpi) { ref.x = st.view.ox - (ref.w * ref.mm) / 2; ref.y = st.view.oy - (ref.h * ref.mm) / 2; }
-    app.refImages = app.refImages || {};
-    app.refImages[key] = ref;
+    if (!app.project.pictures) app.project.pictures = {};
+    app.project.pictures[key] = ref;
     st.mode = null;
     app.message('info', dpi
       ? `Picture ${name}: ${fmt(ref.dpi.value)} dpi (${dpi.source}), ${fmt(c.width * mm)} × ${fmt(c.height * mm)} mm, its bottom-left corner at 0, 0.`
       : `Picture ${name}: no resolution in the file — use ⤢ Scale (two points of a known distance) and ✥ Move to put it in place.`);
     if (dpi) { st.view = null; fitPicture(ref); }
-    imageChanged();
+    imageChanged('Load picture');
   };
   img.onerror = () => { URL.revokeObjectURL(url); app.message('error', `${name}: not a picture this program can read (PNG or JPEG).`); };
   img.src = url;
@@ -1015,7 +1067,7 @@ function fitPicture(ref) {
 
 function imageSection(t) {
   const key = imageKey(t);
-  const ref = (app.refImages || {})[key];
+  const ref = refOf(key);
   const box = h('div', { class: 'pe-image' }, h('h4', {}, 'Picture ', h('small', { text: '— behind the points, to trace an outline' })));
   const load = h('button', { title: 'A photo or scan (PNG, JPEG) to trace; a scan’s resolution gives its real size. Also: drop a picture file on the canvas, or Ctrl+V on the canvas.', onclick: () => pickPicture(t) }, ref ? 'Replace…' : 'Load…');
   const paste = h('button', { title: 'A picture from the clipboard (also: Ctrl+V on the canvas)', onclick: () => pasteFromClipboard(t) }, '📋 Paste');
@@ -1026,7 +1078,7 @@ function imageSection(t) {
   }
   const op = h('input', { type: 'range', min: '0.05', max: '1', step: '0.05', value: String(ref.opacity ?? 0.5), title: 'How strongly the picture shows' });
   op.addEventListener('input', () => { ref.opacity = Number(op.value); draw(); });
-  op.addEventListener('change', () => imageChanged());
+  op.addEventListener('change', () => imageChanged('Picture opacity'));
   const modeBtn = (mode, label, title) => h('button', {
     class: st.mode === mode || (mode === 'scale-a' && st.mode === 'scale-b') ? 'on' : null, title,
     onclick: () => { st.mode = st.mode === mode || (mode === 'scale-a' && st.mode === 'scale-b') ? null : mode; st.scaleA = null; st.cropRect = null; draw(); renderSide(target()); canvas.focus(); },
@@ -1054,10 +1106,10 @@ function imageSection(t) {
       h('button', { class: `primary${st.mode === 'trace' ? ' on' : ''}`, title: 'Trace the outline of the object in the picture and make it the points (a preview first)', onclick: () => startTrace(t) }, '◩ Profile from picture'),
       h('button', { title: 'Save the picture as a PNG with its resolution (dpi) in the file, e.g. in the project folder', onclick: () => savePicture(t) }, '💾 Save picture…'),
       load, paste,
-      h('button', { title: 'Remove the picture', onclick: () => { delete app.refImages[key]; originals.delete(key); st.mode = null; imageChanged(); } }, '✕ Remove')),
+      h('button', { title: 'Remove the picture (Undo brings it back)', onclick: () => { delete app.project.pictures[key]; st.mode = null; imageChanged('Remove picture'); } }, '✕ Remove')),
     h('div', { class: 'pe-res' }, h('label', { text: 'Opacity' }), op),
     h('div', { class: 'note', text: `${axisLine}` }),
-    h('div', { class: 'note', text: `${ref.name ? `${ref.name}: ` : ''}${fmt(ref.w * ref.mm)} × ${fmt(ref.h * ref.mm)} mm, ${ref.dpi ? `${fmt(ref.dpi.value)} dpi from the file` : `${fmt(25.4 / mmOf(ref, originalOf(key, ref) || { width: ref.w }))} dpi`}${originals.has(key) ? '' : ' (reopened: the stored copy, up to 3000 px)'}` }));
+    h('div', { class: 'note', text: `${ref.name ? `${ref.name}: ` : ''}${fmt(ref.w * ref.mm)} × ${fmt(ref.h * ref.mm)} mm, ${ref.dpi ? `${fmt(ref.dpi.value)} dpi from the file` : `${fmt(25.4 / mmOf(ref, originalOf(key, ref) || { width: ref.w }))} dpi`}${originals.has(ref.id) ? '' : ' (reopened: the stored copy, up to 3000 px)'}` }));
   return box;
 }
 
@@ -1127,7 +1179,7 @@ function listenForPictures() {
 
 /** The second point of Scale: the real distance between the two clicks. */
 async function finishScale(t, a, b) {
-  const ref = (app.refImages || {})[imageKey(t)];
+  const ref = refOf(imageKey(t));
   st.mode = null;
   const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
   if (!ref || d < 1e-9) { draw(); renderSide(t); return; }
@@ -1141,13 +1193,13 @@ async function finishScale(t, a, b) {
   if (ref.axis) ref.axis.p = [a[0] + (ref.axis.p[0] - a[0]) * k, a[1] + (ref.axis.p[1] - a[1]) * k];
   delete ref.dpi;
   app.message('ok', `Picture scaled ×${fmt(k)}: ${fmt(ref.mm)} mm per pixel.`);
-  imageChanged();
+  imageChanged('Scale picture');
 }
 
 /** Keep only the rectangle: the rest is gone, what is kept stays in place and at its scale. */
 function applyCrop(t) {
   const key = imageKey(t);
-  const ref = (app.refImages || {})[key];
+  const ref = refOf(key);
   const c = ref && originalOf(key, ref);
   const r = st.cropRect;
   st.mode = null; st.cropRect = null;
@@ -1165,13 +1217,13 @@ function applyCrop(t) {
   ref.y = top - y1 * mm;
   setOriginal(key, ref, out, mm);
   app.message('ok', `Picture cropped to ${out.width} × ${out.height} px (${fmt(out.width * mm)} × ${fmt(out.height * mm)} mm).`);
-  imageChanged();
+  imageChanged('Crop picture');
 }
 
 /** Turn the picture by `deg` (clockwise on the screen) about its centre; the axis turns with it. */
 function rotatePicture(t, deg) {
   const key = imageKey(t);
-  const ref = (app.refImages || {})[key];
+  const ref = refOf(key);
   const c = ref && originalOf(key, ref);
   if (!c || !deg) return;
   const mm = mmOf(ref, c);
@@ -1194,7 +1246,7 @@ function rotatePicture(t, deg) {
     if (Math.abs(ref.axis.angle - 90) < 1e-6) ref.axis.angle = 90;
   }
   setOriginal(key, ref, out, mm);
-  imageChanged();
+  imageChanged('Turn picture');
 }
 
 async function rotateDialog(t) {
@@ -1222,7 +1274,7 @@ function maskOf(key, ref) {
 
 function findAxis(t) {
   const key = imageKey(t);
-  const ref = (app.refImages || {})[key];
+  const ref = refOf(key);
   const k = ref && maskOf(key, ref);
   if (!k) return;
   if (k.contrast < 0.15) { app.message('warning', 'Find axis: the object and its background are too alike (too little contrast).'); return; }
@@ -1230,30 +1282,30 @@ function findAxis(t) {
   if (!r) { app.message('warning', 'Find axis: no object found in the picture.'); return; }
   ref.axis = { p: [ref.x + r.c[0] * k.mm, k.top - r.c[1] * k.mm], angle: +r.angle.toFixed(3), score: +r.score.toFixed(3) };
   app.message(r.score > 0.9 ? 'ok' : 'warning', `Axis found: symmetry ${Math.round(r.score * 100)} %${r.score > 0.9 ? '' : ' — the object is not very symmetrical (or the background is uneven)'}.`);
-  imageChanged();
+  imageChanged('Find axis');
 }
 
 function straighten(t) {
-  const ref = (app.refImages || {})[imageKey(t)];
+  const ref = refOf(imageKey(t));
   if (!ref || !ref.axis) return;
   const turn = PIC.straightenTurn(ref.axis.angle, app.prefs.profileStraighten || 'vertical');
-  if (Math.abs(turn) < STRAIGHT) { ref.axis.angle = (app.prefs.profileStraighten || 'vertical') === 'vertical' ? 0 : 90; app.message('info', 'The axis is already straight.'); imageChanged(); return; }
+  if (Math.abs(turn) < STRAIGHT) { ref.axis.angle = (app.prefs.profileStraighten || 'vertical') === 'vertical' ? 0 : 90; app.message('info', 'The axis is already straight.'); imageChanged('Straighten'); return; }
   rotatePicture(t, turn);
   app.message('ok', `Picture turned ${fmt(turn)}°: the axis is ${app.prefs.profileStraighten || 'vertical'}.`);
 }
 
 function axisToZero(t) {
-  const ref = (app.refImages || {})[imageKey(t)];
+  const ref = refOf(imageKey(t));
   if (!ref || !ref.axis) return;
   if (axisTilt(ref.axis.angle) !== 0) { app.message('warning', `The axis is ${fmt(Math.abs(axisTilt(ref.axis.angle)))}° off: ⟂ Straighten first.`); return; }
   if (isVertical(ref.axis.angle)) { const dx = -ref.axis.p[0]; ref.x += dx; ref.axis.p[0] = 0; ref.axis.angle = 0; app.message('ok', 'The axis is on the Z axis (x = 0).'); }
   else { const dy = -ref.axis.p[1]; ref.y += dy; ref.axis.p[1] = 0; ref.axis.angle = 90; app.message('ok', 'The axis is on the X axis (y = 0).'); }
-  imageChanged();
+  imageChanged('Axis to zero');
 }
 
 function baseToZero(t) {
   const key = imageKey(t);
-  const ref = (app.refImages || {})[key];
+  const ref = refOf(key);
   const k = ref && maskOf(key, ref);
   if (!k) return;
   const box = PIC.maskBox(k.m, k.w, k.h);
@@ -1262,13 +1314,13 @@ function baseToZero(t) {
   ref.y -= base;
   if (ref.axis) ref.axis.p[1] -= base;
   app.message('ok', 'The lowest point of the object is on y = 0.');
-  imageChanged();
+  imageChanged('Base to 0');
 }
 
 /** The full-detail picture as a PNG with its resolution, where the user says (the project folder first). */
 async function savePicture(t) {
   const key = imageKey(t);
-  const ref = (app.refImages || {})[key];
+  const ref = refOf(key);
   const c = ref && originalOf(key, ref);
   if (!c) return;
   const dpi = 25.4 / mmOf(ref, c);
@@ -1290,7 +1342,7 @@ async function savePicture(t) {
     ref.file = base;
   }
   app.message('ok', `Saved ${ref.file}: ${c.width} × ${c.height} px at ${fmt(dpi)} dpi (${fmt(c.width / dpi * 25.4)} × ${fmt(c.height / dpi * 25.4)} mm).`);
-  imageChanged();
+  imageChanged('Save picture');
 }
 
 
@@ -1299,7 +1351,7 @@ async function savePicture(t) {
 /** Enter the trace mode: the picture's grey levels on a copy of at most 1500 px, and Otsu's threshold. */
 function startTrace(t) {
   const key = imageKey(t);
-  const ref = (app.refImages || {})[key];
+  const ref = refOf(key);
   const c = ref && originalOf(key, ref);
   if (!c) return;
   const k = Math.min(1, 1500 / Math.max(c.width, c.height));
@@ -1324,7 +1376,7 @@ function startTrace(t) {
 /** The outline for the trace settings: world points (3 decimals), or none with a note. */
 function computeTrace(t) {
   const tr = st.trace;
-  const ref = (app.refImages || {})[tr.key];
+  const ref = refOf(tr.key);
   const m = PIC.objectMask(tr.grey, tr.w, tr.h, tr.threshold, !!(ref && ref.invert));
   const loop = PIC.outerOutline(m, tr.w, tr.h);
   tr.result = null;
@@ -1349,12 +1401,12 @@ function computeTrace(t) {
 
 function traceSection(t) {
   const tr = st.trace;
-  const ref = (app.refImages || {})[tr.key];
+  const ref = refOf(tr.key);
   const box = h('div', { class: 'pe-trace' }, h('h4', {}, 'Profile from the picture ', h('small', { text: '— the outline previewed in orange' })));
   const thr = h('input', { type: 'range', min: '1', max: '254', step: '1', value: String(tr.threshold), title: 'Grey level between object and background (start: Otsu’s automatic one)' });
   const thrVal = h('span', { class: 'pe-val', text: String(tr.threshold) });
   thr.addEventListener('input', () => { tr.threshold = Number(thr.value); thrVal.textContent = thr.value; computeTrace(t); draw(); updateTraceInfo(); });
-  const inv = h('button', { class: ref && ref.invert ? 'on' : null, title: 'Swap object and background (normally the object is what the border of the picture is not)', onclick: () => { ref.invert = !ref.invert; computeTrace(t); imageChanged(); } }, '◑ Invert');
+  const inv = h('button', { class: ref && ref.invert ? 'on' : null, title: 'Swap object and background (normally the object is what the border of the picture is not)', onclick: () => { ref.invert = !ref.invert; computeTrace(t); imageChanged('Invert picture'); } }, '◑ Invert');
   const auto = h('button', { title: 'Back to the automatic threshold', onclick: () => { tr.threshold = tr.otsu; computeTrace(t); draw(); renderSide(t); } }, 'Auto');
   const tol = h('input', { type: 'text', value: String(app.prefs.profileTraceTol || 0.2), class: 'pe-r', title: 'Every point of the traced outline stays within this distance (mm) of the profile: larger, fewer points' });
   tol.addEventListener('change', () => { const v = Number(tol.value); if (!(v > 0)) { tol.value = String(app.prefs.profileTraceTol || 0.2); return; } setPref('profileTraceTol', v); computeTrace(t); draw(); updateTraceInfo(); });
@@ -1394,7 +1446,7 @@ function acceptTrace(t) {
 // (the aspect ratio), about the crossing of the first two lines.
 
 function startCursors(t) {
-  const ref = (app.refImages || {})[imageKey(t)];
+  const ref = refOf(imageKey(t));
   if (!ref) return;
   const W = ref.w * ref.mm, H = ref.h * ref.mm;
   if (!st.cursors || st.cursors.key !== imageKey(t)) st.cursors = { key: imageKey(t), x: [ref.x + W * 0.25, ref.x + W * 0.75], y: [ref.y + H * 0.25, ref.y + H * 0.75] };
@@ -1469,7 +1521,7 @@ function cursorSection(t) {
 
 function applyCursors(t, vx, vy) {
   const key = imageKey(t);
-  const ref = (app.refImages || {})[key];
+  const ref = refOf(key);
   const c = ref && originalOf(key, ref);
   const cur = st.cursors;
   if (!c || !cur) return;
@@ -1504,7 +1556,7 @@ function applyCursors(t, vx, vy) {
   delete ref.dpi;
   setOriginal(key, ref, canvasOut, mm * kx);
   app.message('ok', Math.abs(kx - ky) > 1e-9 ? `Picture scaled ×${fmt(kx)} across and ×${fmt(ky)} up (aspect ratio corrected by ${fmt(ky / kx)}).` : `Picture scaled ×${fmt(kx)}.`);
-  imageChanged();
+  imageChanged('Scale picture (cursors)');
 }
 
 /** Open the tab on a target (from Properties or the Parameters panel). */

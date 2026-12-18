@@ -16,6 +16,9 @@
 //   lists of 2D points, written as `name = [[x, y], ...];` and used as polygon(name). A
 //   point's kind ('s' smooth, 'r2' rounded) makes curves (core/curves.js): the file then
 //   holds the baked points and a // @gui profile comment with the control points.
+// project.pictures = { 'profile:name' | 'node:id': { id, w, h, mm, x, y, … } }: the
+//   reference pictures of the profile editor (their pixels are kept outside the project,
+//   by id); a picture follows its profile when it is renamed, deleted or made.
 
 import { num, variable, bin, isNum, references, rename, evaluate, truthy, ExprError, RESERVED, IDENT, parse, print } from './expr.js';
 import { validateName, evaluateParams, lookupIn, dependencyOrder } from './params.js';
@@ -40,7 +43,7 @@ export const TYPE_LABEL = {
 const zero3 = () => [num(0), num(0), num(0)];
 
 export function newProject() {
-  return { format: FORMAT, params: [], fn: num(64), nextId: 1, nextOffset: 1, counters: {}, root: [], modules: [], sets: [], activeSet: null, profiles: [] };
+  return { format: FORMAT, params: [], fn: num(64), nextId: 1, nextOffset: 1, counters: {}, root: [], modules: [], sets: [], activeSet: null, profiles: [], pictures: {} };
 }
 
 function nextName(p, type) {
@@ -589,6 +592,7 @@ export function renameProfile(p, from, to) {
   const err = validateProfileName(p, to, from);
   if (err) throw new ExprError(err);
   findProfile(p, from).name = to;
+  movePicture(p, `profile:${from}`, `profile:${to}`);
   for (const { node } of walk(trees(p))) {
     if (node.profile === from) node.profile = to;
     if (node.type === 'libcall') for (const k of Object.keys(node.args)) node.args[k] = renameRaw(node.args[k], from, to);
@@ -601,6 +605,14 @@ export function renameProfile(p, from, to) {
 export function deleteProfile(p, name) {
   if (profileUsers(p, name).count) throw new ExprError(`the profile '${name}' is still used`);
   p.profiles = p.profiles.filter((x) => x.name !== name);
+  if (p.pictures) delete p.pictures[`profile:${name}`];
+}
+
+/** The reference picture of one key goes to another (profile renamed, made from an object). */
+function movePicture(p, from, to) {
+  if (!p.pictures || !p.pictures[from] || from === to) return;
+  p.pictures[to] = p.pictures[from];
+  delete p.pictures[from];
 }
 
 /** The inline points of a prism / revolved profile become the profile `name`, which it then uses. */
@@ -610,6 +622,7 @@ export function makeProfile(p, id, name) {
   addProfile(p, name, n.points);
   delete n.points;
   n.profile = name;
+  movePicture(p, `node:${id}`, `profile:${name}`);
 }
 
 /** A prism / revolved profile gets its own copy of its profile's points. */

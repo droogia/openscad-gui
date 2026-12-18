@@ -4,7 +4,7 @@ import { h, formDialog, promptText } from './dom.js';
 import { parseScad, ScadSyntaxError } from '../core/scadparse.js';
 import { print, num, parse, truthy } from '../core/expr.js';
 import * as M from '../core/model.js';
-import { editInTab, moveImage } from './profile-editor.js';
+import { editInTab } from './profile-editor.js';
 
 const fmt = (v) => (Math.abs(v) < 1e-9 ? '0' : String(+v.toFixed(4)));
 
@@ -524,7 +524,7 @@ async function makeProfileDialog(app, n) {
   const name = await promptText('Make profile', 'Name of the profile (an OpenSCAD variable holding the list of points)', M.freeName(app.project, base),
     (v) => M.validateProfileName(app.project, v.trim()));
   if (!name) return;
-  if (app.commit(`Profile ${name.trim()}`, (q) => M.makeProfile(q, n.id, name.trim()))) moveImage(`node:${n.id}`, `profile:${name.trim()}`);
+  app.commit(`Profile ${name.trim()}`, (q) => M.makeProfile(q, n.id, name.trim()));
 }
 
 // ---- a module of an include file: one field per argument, read from the file; the

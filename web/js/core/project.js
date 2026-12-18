@@ -13,7 +13,7 @@ export function hashText(text) {
   return h.toString(16).padStart(8, '0');
 }
 
-/** `extra`: more top-level fields, outside the project (e.g. refImages: the profile editor's reference pictures). */
+/** `extra`: more top-level fields, outside the project (e.g. pictureData: the pixels of the profile editor's reference pictures). */
 export function serialize(project, scadText, scadName, extra = {}) {
   return JSON.stringify({
     app: 'openscad-gui',
@@ -37,7 +37,20 @@ export function deserialize(json) {
   const project = d.project;
   if (project && !project.profiles) project.profiles = [];
   if (project) project.format = FORMAT;
-  return { project, scad: d.scad, scadHash: d.scadHash, refImages: d.refImages && typeof d.refImages === 'object' ? d.refImages : {} };
+  const obj = (x) => (x && typeof x === 'object' ? x : {});
+  const pictureData = { ...obj(d.pictureData) };
+  // v003.0-dev3…dev6 kept whole pictures outside the project (refImages): split them
+  if (project) {
+    if (!project.pictures) project.pictures = {};
+    for (const [key, r] of Object.entries(obj(d.refImages))) {
+      if (!r || !r.data || project.pictures[key]) continue;
+      const { data, ...rest } = r;
+      const id = `pic${Object.keys(pictureData).length + 1}old`;
+      pictureData[id] = data;
+      project.pictures[key] = { ...rest, id };
+    }
+  }
+  return { project, scad: d.scad, scadHash: d.scadHash, pictureData };
 }
 
 /** Base name without .scad / .scadgui.json. */

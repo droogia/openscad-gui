@@ -40,7 +40,7 @@ export function loadProject(project, file, manual = null) {
     }
     file = { ...file, setsFile: nextSets.text != null };
     // the reference pictures of the profile editor (from the .scadgui.json)
-    app.refImages = nextImages || {};
+    app.pictureData = nextImages || {};
   } else {
     // the same project again (manual edits applied): its sets stay
     project.sets = project.sets || [];
@@ -234,7 +234,7 @@ export async function openBrowser() {
 }
 
 export async function finishOpen(d, scadText, file) {
-  nextImages = d.refImages || {};
+  nextImages = d.pictureData || {};
   if (scadText != null && hashText(scadText) !== d.scadHash) {
     // edited outside the GUI: the edited code wins, read back into an object tree
     let r;
@@ -435,8 +435,10 @@ export async function saveBrowser() {
 /** The project as it goes into .scadgui.json: the sets live in OpenSCAD's name.json. */
 /** The profile editor's reference pictures, saved next to the project in the .scadgui.json. */
 function sidecarExtra() {
-  const imgs = app.refImages || {};
-  return Object.keys(imgs).length ? { refImages: imgs } : {};
+  // the pixels of the pictures the project shows (not those only Undo could bring back)
+  const out = {};
+  for (const r of Object.values(app.project.pictures || {})) if (r && app.pictureData[r.id]) out[r.id] = app.pictureData[r.id];
+  return Object.keys(out).length ? { pictureData: out } : {};
 }
 
 function projectForFile() {

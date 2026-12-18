@@ -347,9 +347,31 @@ test('OpenSCAD: a curved profile renders as the GUI computes it', { skip: exe ? 
   assert.ok(maxX > 22);    // the curve bulges past the control point
 });
 
-test('the .scadgui.json carries the reference pictures beside the project', () => {
+test('the .scadgui.json: picture placement in the project, pixels beside it; old files are split', () => {
   const p = M.newProject();
-  const back = deserialize(serialize(p, 'x', 'x.scad', { refImages: { 'profile:a': { data: 'data:image/jpeg;base64,AA', w: 1, h: 1, mm: 1, x: 0, y: 0 } } }));
-  assert.equal(back.refImages['profile:a'].w, 1);
-  assert.deepEqual(deserialize(serialize(p, 'x', 'x.scad')).refImages, {});
+  p.pictures['profile:a'] = { id: 'pic1', w: 1, h: 1, mm: 1, x: 0, y: 0 };
+  const back = deserialize(serialize(p, 'x', 'x.scad', { pictureData: { pic1: 'data:image/jpeg;base64,AA' } }));
+  assert.equal(back.project.pictures['profile:a'].w, 1);
+  assert.equal(back.pictureData.pic1, 'data:image/jpeg;base64,AA');
+  // v003.0-dev3…dev6: refImages with the pixels inside
+  const old = JSON.parse(serialize({ ...M.newProject(), pictures: undefined }, 'x', 'x.scad', { refImages: { 'profile:b': { data: 'data:image/png;base64,BB', w: 2, h: 3, mm: 0.1, x: 1, y: 2 } } }));
+  const d = deserialize(old);
+  const r = d.project.pictures['profile:b'];
+  assert.equal(r.w, 2);
+  assert.equal(r.data, undefined);
+  assert.equal(d.pictureData[r.id], 'data:image/png;base64,BB');
+  assert.deepEqual(deserialize(serialize(M.newProject(), 'x', 'x.scad')).pictureData, {});
+});
+
+test('a picture follows its profile: rename, make from an object, delete', () => {
+  const p = M.newProject();
+  const n = M.insert(p, M.makeNode(p, 'prism'));
+  p.pictures[`node:${n.id}`] = { id: 'pic1' };
+  M.makeProfile(p, n.id, 'a');
+  assert.deepEqual(Object.keys(p.pictures), ['profile:a']);
+  M.renameProfile(p, 'a', 'b');
+  assert.deepEqual(Object.keys(p.pictures), ['profile:b']);
+  M.makeInline(p, n.id);
+  M.deleteProfile(p, 'b');
+  assert.deepEqual(Object.keys(p.pictures), []);
 });

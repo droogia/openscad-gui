@@ -6,7 +6,7 @@ import { validateName, external } from '../core/params.js';
 
 const safeParse = (t) => { try { return parse(t); } catch { return null; } };
 import * as M from '../core/model.js';
-import { editInTab, moveImage } from './profile-editor.js';
+import { editInTab } from './profile-editor.js';
 import { customizerComment, parseListItems, profileLines } from '../core/codegen.js';
 import { formatNumber } from '../core/expr.js';
 
@@ -132,7 +132,7 @@ function profilesSection(app) {
     const name = h('input', { type: 'text', class: 'pname', value: pr.name, title: pr.note || null });
     name.addEventListener('change', () => {
       const v = name.value.trim();
-      try { if (app.commit(`Rename profile ${pr.name}`, (p) => M.renameProfile(p, pr.name, v))) moveImage(`profile:${pr.name}`, `profile:${v}`); }
+      try { app.commit(`Rename profile ${pr.name}`, (p) => M.renameProfile(p, pr.name, v)); }
       catch (e) { name.value = pr.name; app.message('error', `Rename: ${e.message}`); }
     });
     // the evaluated outline: width × height
@@ -151,7 +151,7 @@ function profilesSection(app) {
     const edit = h('button', { class: `x${pr.note ? ' on' : ''}`, title: 'Edit the points as text (paste OpenSCAD text or two columns from a spreadsheet), and the note', onclick: () => profileDialog(app, pr) }, '⋯');
     const del = h('button', {
       class: 'x', title: u.count ? 'Used: cannot be deleted' : 'Delete', disabled: u.count ? true : null,
-      onclick: () => { if (app.commit(`Delete profile ${pr.name}`, (p) => M.deleteProfile(p, pr.name))) delete (app.refImages || {})[`profile:${pr.name}`]; },
+      onclick: () => app.commit(`Delete profile ${pr.name}`, (p) => M.deleteProfile(p, pr.name)),
     }, '✕');
     body.append(h('tr', { class: u.count ? '' : 'unused', title: pr.note || null },
       h('td', {}, name), h('td', { class: 'v', text: `${pr.points.length} points${size}` }), h('td', {}, used), h('td', {}, draw), h('td', {}, edit), h('td', {}, del)));
