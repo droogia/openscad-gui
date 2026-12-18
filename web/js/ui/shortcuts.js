@@ -29,6 +29,11 @@ export const SHORTCUTS = [
     ['F6', 'Open in OpenSCAD'],
     ['Ctrl+Shift+C', 'Copy the view as an image (View → Save the view as PNG…: a file)'],
   ] },
+  { group: 'Profile tab', rows: [
+    ['Drag · click an edge', 'Move a point (Alt: no snap) · add one; Ctrl+click: select several'],
+    ['Del · Tab · arrows · S / C', 'Remove · next · nudge (Shift ×10) · smooth / corner'],
+    ['Ctrl+V, drop · Ctrl+Shift+drag', 'A picture behind the points · move the picture alone'],
+  ] },
   { group: 'Mouse', rows: [
     ['Left drag / right drag / wheel', 'Orbit / pan / zoom'],
     ['Click', 'Select (a group is picked as a whole); Ctrl+click: add to the selection'],

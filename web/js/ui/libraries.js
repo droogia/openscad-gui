@@ -464,6 +464,7 @@ export async function saveAsLibraryShape() {
         name: n, label: label.value.trim(), icon: [...icon.value.trim()][0] || null, help: help.value, file: file.value, replace: replace.checked,
         args: rows.filter((x) => x.isArg.checked).map((x) => ({ name: x.pn, value: values.get(x.pn) ?? 0, help: x.desc.value.trim() })),
         locals: rows.filter((x) => !x.isArg.checked).map((x) => ({ name: x.pn, expr: x.q.expr })),
+        profiles: needs.profiles.map((n) => M.findProfile(app.project, n)),
       };
     };
   }, 'Save');

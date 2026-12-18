@@ -212,3 +212,44 @@ export function readGuiLines(lines) {
 export function samePoints(a, b) {
   return a.length === b.length && a.every((p, i) => Math.abs(p[0] - b[i][0]) < 6e-4 && Math.abs(p[1] - b[i][1]) < 6e-4);
 }
+
+// ---------------------------------------------------------------- fitting a traced outline (v003.0)
+
+import { simplifyClosed, segmentDistance } from './polygon2d.js';
+
+/**
+ * Control points for a dense closed outline (a trace): smooth points, with corners where it
+ * turns sharply (and, with `axis`, at the points on x = 0, so that the cut along the Z axis
+ * stays straight), added where the curve strays, until every traced point is within `tol`
+ * of the baked curve (or `maxPoints` is reached). Returns [[x, y, 's'?], …].
+ */
+export function fitSmooth(dense, tol, { axis = false, res = DEFAULT_RES, corner = 40, maxPoints = 400 } = {}) {
+  const n = dense.length;
+  if (n < 4) return dense.map((p) => [p[0], p[1]]);
+  let idx = simplifyClosed(dense, tol * 1.5);
+  const onAxis = (p) => axis && Math.abs(p[0]) < 1e-6;
+  const kindAt = (k, ids) => {
+    const p = dense[ids[k]], a = dense[ids[(k - 1 + ids.length) % ids.length]], b = dense[ids[(k + 1) % ids.length]];
+    if (onAxis(p)) return null;
+    const u = [p[0] - a[0], p[1] - a[1]], v = [b[0] - p[0], b[1] - p[1]];
+    const turn = Math.abs(Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1])) * 180 / Math.PI;
+    return turn > corner ? null : 's';
+  };
+  const build = (ids) => ids.map((i, k) => { const kd = kindAt(k, ids); return kd ? [dense[i][0], dense[i][1], kd] : [dense[i][0], dense[i][1]]; });
+  const step = Math.max(1, Math.floor(n / 1500)); // the traced points checked
+  for (let round = 0; round < 80 && idx.length < maxPoints; round++) {
+    const ctrl = build(idx);
+    const curve = bake(ctrl, res).points;
+    // the traced point farthest from the curve
+    let worst = -1, wd = tol;
+    for (let j = 0; j < n; j += step) {
+      let d = Infinity;
+      for (let s = 0; s < curve.length && d > wd; s++) d = Math.min(d, segmentDistance(dense[j], curve[s], curve[(s + 1) % curve.length]).d);
+      if (d > wd) { wd = d; worst = j; }
+    }
+    if (worst < 0) return ctrl;
+    if (idx.includes(worst)) break;
+    idx = [...idx, worst].sort((a, b) => a - b);
+  }
+  return build(idx);
+}

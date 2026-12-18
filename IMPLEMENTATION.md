@@ -14,14 +14,16 @@ Notes for whoever continues the development (a person or a new Claude session).
   version with no release yet builds `openscad-gui.exe` and publishes the release (see
   `.github/workflows/build.yml`).
 - **Test builds** during a development round: a version with a dash, e.g. `v003.0-dev1`,
-  `-dev2`, … (tauri/Cargo: `3.0.0`): published as **pre-releases**, so the last stable
-  release stays *Latest*. The final version of the round drops the dash.
+  `-dev2`, … (tauri/Cargo: `3.0.0`): published as **pre-releases** named
+  `openscad-gui-dev.exe`, so the last stable release stays *Latest* and the two programs
+  can sit side by side. The final version of the round drops the dash.
 - **Compatibility**: until the next final release the project format, the `.scadgui.json`
   and the preferences may change without migration; a project of another format opens
   from its `.scad`. The user tries test builds on copies of his projects.
-- **Every change**: tests (`npm test`) added or updated; README, the GUI cheatsheet
-  (`web/cheatsheet.html`, `web/js/ui/shortcuts.js`) and a new section here kept up to
-  date; the cheatsheet must still print on two A4 landscape pages.
+- **Every change**: tests (`npm test`) added or updated. README, the GUI cheatsheet
+  (`web/cheatsheet.html`, `web/js/ui/shortcuts.js`) and a new section here are updated
+  when the user asks (during a development round he says when); the cheatsheet must
+  still print on two A4 landscape pages.
 - **Checks** before a release: `npm test`; for the reader / generator the corpus and
   round-trip tools; for UI the browser harness and the desktop self-tests
   ([tools/README.md](tools/README.md)).
@@ -57,6 +59,11 @@ Notes for whoever continues the development (a person or a new Claude session).
 - [21. Booleans as OpenSCAD, fixes from real files — v002.3](#21-booleans-as-openscad-fixes-from-real-files--v0023)
 - [22. Object types in the tree, comment names — v002.4](#22-object-types-in-the-tree-comment-names--v0024)
 - [23. Branches, snapshots, comments, files changed on disk — v002.5](#23-branches-snapshots-comments-files-changed-on-disk--v0025)
+- [24. Profiles — v003.0](#24-profiles--v0030)
+- [25. The Profile tab — v003.0](#25-the-profile-tab--v0030)
+- [26. Curves — v003.0](#26-curves--v0030)
+- [27. Reference pictures — v003.0](#27-reference-pictures--v0030)
+- [28. Profile from a picture, Shell — v003.0](#28-profile-from-a-picture-shell--v0030)
 
 ## 1. Technology
 
@@ -552,3 +559,124 @@ and by the parametric snapping (always checked against OpenSCAD's real mesh).
   `project.endNote` (end of the file). Both existed already for files read from disk;
   codegen and the reader are unchanged, so the comments round-trip.
 
+
+## 24. Profiles — v003.0
+
+- a) **Model** (`core/model.js`): `project.profiles = [{ name, points: [[Expr, Expr, kind?]],
+  note?, res? }]`. A prism / revolved profile has either `points` (its own) or `profile`
+  (a name). `nodePoints(p, n)` gives the points an object uses (baked for curves).
+  Profiles share OpenSCAD's variable names with parameters: `varList(p)` (params +
+  profiles) is what `validateName` checks against. `usages()` counts profiles that use a
+  parameter; `renameParam` renames inside profiles; `renameProfile` follows into objects,
+  code, library-shape arguments, the file's definitions and modules (`renameRaw`).
+  `makeProfile` / `makeInline` / `useProfile`; `profileUsers`; `deleteProfile` refuses a
+  used one. Copy / paste carry the profiles (the same name and points: shared; else
+  renamed `name_2`). `moduleNeeds` returns the profiles a library shape needs; they are
+  written inside the module (`moduleSource` `opts.profiles`).
+- b) **Generator** (`codegen.js`): after the parameters (and quality), before the file's
+  definitions: `/* [Hidden] */` (unless the last group already is), `// Profiles`, then
+  each profile (`profileLines`): one line when short, else as many points per line as
+  fit, numbers right-aligned in columns when they are at most 5 characters. Objects
+  write `polygon(name);`. Code blocks rendered in the background get the profiles they
+  name (`libraries.js` `libScad`).
+- c) **Reader** (`scadimport.js`): a top-level `name = [[a, b], …]` with 3 or more pairs of
+  numeric expressions is a profile when its names are parameters or numeric library
+  values; otherwise it stays a definition. `polygon(name)` / `polygon(points = name)` in
+  `linear_extrude` / `rotate_extrude` use it. The comment above it is its note (`@gui`
+  lines apart, §26).
+- d) **Project format 3** (format 2 files still open: `FORMATS_READ`).
+- e) **UI**: Properties (`props.js` `pointsSection`: source drop-down, Make profile… /
+  Make inline, the table edits the profile); Parameters panel (`params-panel.js`
+  `profilesSection`: rename, size, used by, ✎, ⋯ text dialog via `parsePointList` —
+  OpenSCAD text or two columns, tab / `;` separated cells may have decimal commas —,
+  delete, add); Dependencies tab (`depview.js`: profiles are items like parameters, box
+  class `profile`).
+
+## 25. The Profile tab — v003.0
+
+- a) `ui/profile-editor.js`, a centre tab (`#profile-page`). The target is
+  `{ kind: 'profile', name }` or `{ kind: 'node', id }`; it follows the selected prism /
+  revolved profile when the selection changes (`target()`); `listIn(p, t)` gives the
+  points list in any project copy (used inside `app.commit`).
+- b) **Canvas**: world ↔ canvas by `st.view` (`ox, oy, s`); grid steps 1-2-5; for a
+  revolved user the Z axis and the forbidden side. Points: square corner, circle smooth,
+  diamond round; hollow when holding an expression (not draggable). Checks from
+  `core/polygon2d.js` (`area`, `crossings`, `duplicates`).
+- c) **Editing**: a drag changes the project in place, `app.refreshScene()` (scene,
+  booleans, viewport only) follows on animation frames, the release pushes one undo step
+  (`st.drag.before`). Edge click inserts and drags. Selection: `st.sel` + `st.multi`
+  (Ctrl+click; valid while it holds `st.sel`): set kinds, drag, nudge, delete together.
+  `movedPt` keeps a point's kind. Keys are handled on the focused canvas and stopped
+  there (F, S, C, Del, Tab, arrows, Esc, Enter in crop; Ctrl+V reaches the page's paste
+  event — `commands.js` lets Ctrl+V through on this tab).
+- d) **3D beside**: `.view-body.pe-split` shows `#viewport` next to the tab when the
+  centre column is at least 1150 px (`applySplit`, ResizeObserver).
+- e) Preferences: `profileSnap`, `profileNumbers`, `profileSplit`, `profileStraighten`,
+  `profileCursorLock`, `profileTraceTol`, `profileTraceSmooth`, `profileShellWall`.
+
+## 26. Curves — v003.0
+
+- a) `core/curves.js`. A control point's third element is its kind: `'s'` smooth,
+  `'r<radius>'` round. Smooth segments: centripetal Catmull-Rom; at a corner end the
+  missing neighbour is the reflection of the other end, so the curve leaves along the
+  chord. Pieces of equal length along the curve, by segment length and by maximum turn
+  (`res = { step, angle }`, default 0.5 mm, 10°). Round: an arc tangent to both edges,
+  which must be straight (else left sharp, with a warning); a radius too large is
+  reduced to fit (an edge shared by two rounded corners gives each half). Output to 3
+  decimals.
+- b) **In the file**: the baked points as the profile's value, the control points in
+  `// @gui profile  step S  angle A` and `// @gui points   x y [smooth|round r], …`
+  lines (`guiLines` / `readGuiLines`). The reader bakes the comment again and compares
+  with the file (`samePoints`, 6e-4): equal → the curves; different → plain points and a
+  warning. Curves need plain numbers (`setPointKind` refuses otherwise; the table too).
+- c) `bakeCurves`, `makeInline` (the baked outline), `simplify` (nearest-first, keeps
+  points that must stay), `fitSmooth` (§28).
+
+## 27. Reference pictures — v003.0
+
+- a) **Storage**: `project.pictures[key]` (`'profile:name'` / `'node:id'`) holds the
+  placement and the rest (`id, w, h, mm, x, y, opacity, name, dpi?, axis?, file?,
+  invert?`): part of the project, so Undo covers every picture change (`imageChanged`
+  pushes `st.base`, the project as it was at the last refresh). The pixels are in
+  `app.pictureData[id]` (JPEG data URLs, at most 3000 px), saved as `pictureData` in the
+  `.scadgui.json` (only the ids in use); a new id for every new set of pixels, so Undo
+  finds the old ones. Files of dev3–dev6 (`refImages`) are split on opening
+  (`deserialize`). A picture follows its profile in the model (rename, make, delete).
+- b) **Full detail**: the pixels of the session are kept as canvases (`originals`, by id);
+  crop, turn, perspective and the aspect correction work on them, then `setOriginal`
+  makes the stored copy.
+- c) **Resolution** (`core/picture.js` `readDpi`): PNG `pHYs` (unit metre), JPEG JFIF
+  density (dpi or dots per cm), else EXIF X/YResolution (72 dpi ignored). `setPngDpi`
+  writes `pHYs` (Save picture: Rust `write_base64` or a download).
+- d) **Loading**: Load… (`B.pickBinary`), the page's `drop` event (browser), the Tauri
+  webview's `onDragDropEvent` (desktop: paths, read with `readBase64`), the page's
+  `paste` event and `navigator.clipboard.read()` (📋 Paste). A paste with no picture
+  runs the usual Paste of objects.
+- e) **Mirror axis**: grey levels → Otsu's threshold → object mask (the class less present
+  along the border; `invert` flips it) → centroid and main directions (second moments)
+  → each candidate refined by the match of the object with its reflection (`findAxis`).
+  Straighten turns the pixels (`straightenTurn`), the axis turning with them; within
+  0.5° counts as straight.
+- f) **Cursors**: two x and two y lines in world units; Apply scales X and Y (one factor
+  when the ratio is locked), resampling the pixels to square ones.
+- g) **Perspective**: 4 clicked corners (ordered TL, TR, BR, BL by `quadOrder`) and a real
+  size → `homography`; the whole picture is resampled (bilinear) into the rectified
+  frame, at most one rectangle beyond each side and 6000 px a side; the bottom-left
+  corner stays in place.
+
+## 28. Profile from a picture, Shell — v003.0
+
+- a) **Trace**: the mask on a copy of at most 1500 px → `contours` (edges between object
+  and background pixels, chained with the object on the left, through the middles of the
+  pixel edges; at a diagonal corner the turn towards the object keeps pixels apart) →
+  `outerOutline` (the largest) → world → the right half (`polygon2d.clipRight`, cut on
+  x = 0), the left half (mirrored first) or the whole outline → corners
+  (`simplifyClosed`: Douglas–Peucker on a closed outline) or smooth points (`fitSmooth`:
+  Douglas–Peucker at 1.5 × the tolerance, smooth points except sharp turns and axis
+  points, then the traced point farthest from the baked curve is added until all are
+  within the tolerance). The slider previews corners; the smooth fit runs on release.
+- b) **Shell** (`core/shell.js`, Manifold `CrossSection`, `app.manifold`): the outline
+  (mirrored for a revolved profile) extended beyond its flat top / bottom edge for an
+  opening, offset inwards (miter), a thicker bottom by cutting the inside, subtracted
+  from the outline, cut at x = 0 again; the largest piece; a ring (prism outline closed
+  all round) is refused; points within 0.01 mm of a line are dropped.

@@ -2,16 +2,16 @@
 
 A visual construction tool for OpenSCAD. Build models from cubes, cylinders, spheres,
 tori, extruded polygons, revolved profiles, text and imported STL files; place and rotate
-them; combine them with union / difference / intersection; and get a clean, readable,
-parametric `.scad` file. OpenSCAD itself stays the engine that renders and exports the
+them; combine them with union / difference / intersection; draw profiles with curves, or
+trace them from a photo or a scan; and get a clean, readable, parametric `.scad` file. OpenSCAD itself stays the engine that renders and exports the
 geometry.
 
 | | |
 |---|---|
 | **Live** (browser mode) | https://droogia.github.io/openscad-gui/ |
 | **Cheatsheet** (keys, tools, colours, files) | https://droogia.github.io/openscad-gui/web/cheatsheet.html |
-| **Desktop application** | `openscad-gui.exe` from the [Releases](https://github.com/droogia/openscad-gui/releases) page |
-| **Status** | **v002.5** — see [IMPLEMENTATION.md](IMPLEMENTATION.md) for what each version added |
+| **Desktop application** | `openscad-gui.exe` from the [Releases](https://github.com/droogia/openscad-gui/releases) page (test builds, marked *Pre-release*: `openscad-gui-dev.exe`) |
+| **Status** | **v003.0** — see [IMPLEMENTATION.md](IMPLEMENTATION.md) for what each version added |
 
 The browser version builds, saves and opens projects. Launching OpenSCAD, rendering,
 checking and exporting need the desktop application, because a web page cannot start
@@ -23,17 +23,18 @@ programs.
 2. [Quick start](#quick-start)
 3. [The window](#the-window)
 4. [Building a model](#building-a-model)
-5. [Placing objects](#placing-objects)
-6. [Parameters and choices](#parameters-and-choices)
-7. [Copies, loops and patterns](#copies-loops-and-patterns)
-8. [Looking at the model](#looking-at-the-model)
-9. [Names and comments](#names-and-comments)
-10. [Files](#files)
-11. [Opening OpenSCAD files written by hand](#opening-openscad-files-written-by-hand)
-12. [Libraries (include files)](#libraries-include-files)
-13. [Keyboard and mouse](#keyboard-and-mouse)
-14. [Preferences](#preferences)
-15. [Installing, building, testing](#openscad)
+5. [Profiles and the Profile tab](#profiles-and-the-profile-tab)
+6. [Placing objects](#placing-objects)
+7. [Parameters and choices](#parameters-and-choices)
+8. [Copies, loops and patterns](#copies-loops-and-patterns)
+9. [Looking at the model](#looking-at-the-model)
+10. [Names and comments](#names-and-comments)
+11. [Files](#files)
+12. [Opening OpenSCAD files written by hand](#opening-openscad-files-written-by-hand)
+13. [Libraries (include files)](#libraries-include-files)
+14. [Keyboard and mouse](#keyboard-and-mouse)
+15. [Preferences](#preferences)
+16. [Installing, building, testing](#openscad)
 
 ## What the generated code looks like
 
@@ -145,8 +146,8 @@ click one to go back (or forward) several steps at once.
 | Cube, Cylinder, Sphere | Centered on their origin; untick *Centered* to place them by corner / base |
 | Regular prism… | 3 or more sides, sized across flats, by corner radius or by side length; a top size makes a frustum (0: a pyramid). Written as `cylinder(…, $fn = 6)`, e.g. `r = nut_af / (2 * cos(30))` |
 | Torus | Ring and tube radius |
-| Prism | A polygon extruded along Z: edit its corners in the point list (✚ inserts a point half way to the next, ✕ removes one) |
-| Revolved profile | A polygon turned around Z by an angle (x = distance from the axis, y = height) |
+| Prism | A polygon extruded along Z: its own points (✚ inserts a point half way to the next, ✕ removes one) or a [profile](#profiles-and-the-profile-tab) |
+| Revolved profile | A polygon turned around Z by an angle (x = distance from the axis, y = height): its own points or a profile |
 | Text | Text, size, height, font (*Choose…* lists the installed fonts, each in its own face), alignment |
 | Import STL | A file next to the `.scad`, or any path; the real mesh is shown, so it can be snapped to |
 | OpenSCAD code | Any OpenSCAD statement, drawn by OpenSCAD in the viewport |
@@ -185,6 +186,108 @@ difference offers to group the difference itself instead.
 Union. Never inside a difference, intersection, hull, minkowski, loop, mirror or scale
 (where it would be subtracted, repeated or changed): then after it. To put an object into
 one, drag it there in the tree or use ⇥ In.
+
+## Profiles and the Profile tab
+
+### Profiles
+
+A **profile** is a named list of 2D points: written once in the `.scad` as
+`name = [[x, y], …];` and used by prisms and revolved profiles as `polygon(name)`. Several
+objects can share one profile: change its points and they all follow.
+
+- **In Properties** (prism, revolved profile): *Points* is *its own points* or a profile;
+  **Make profile…** turns the object's own points into a profile, **Make inline** gives it
+  its own copy back.
+- **In the Parameters panel → Profiles**: rename (the objects follow), size, *Used* (click
+  to select the users), **✎** (the Profile tab), **⋯** (the points as text: paste OpenSCAD
+  text or two columns from a spreadsheet, decimal commas accepted), delete when unused,
+  **+ Add profile…**.
+- Values may be expressions of parameters (`[wall + 2, h]`); a profile and a parameter
+  cannot have the same name.
+- In the file, profiles come after the parameters, under `/* [Hidden] */` (the Customizer
+  cannot edit lists of points), with the numbers in columns. A shape saved to a library
+  carries the profiles it uses inside its module.
+
+### The Profile tab
+
+A 2D editor in the centre, next to Viewport / OpenSCAD render / Dependencies. It edits
+the profile chosen in its bar, or what the selected prism / revolved profile uses.
+**3D beside** shows the viewport next to it (when the centre column is wide enough), so
+the objects follow while you drag.
+
+| On the canvas | Action |
+|---|---|
+| Drag a point | Move it (snap: the step in the bar; Alt: no snap); the 3D view follows |
+| Click an edge | Add a point there (and drag it) |
+| Ctrl+click | Add a point to the selection, or take it out (also on the table's numbers) |
+| Drag one of several selected | Move them together |
+| Del, Tab, arrows | Remove the selected points (3 stay), next point, nudge by the snap step (Shift: ×10) |
+| S / C | Smooth / corner |
+| Wheel, right-drag or drag the background | Zoom about the cursor, pan |
+| F | Fit the outline and the picture |
+| Ctrl+Shift+drag | Move the reference picture alone |
+| Esc | End a tool, deselect |
+
+A point holding an expression is drawn hollow and changed in the table only. Under the
+table: the **kind** of the selected points (corner / smooth / round + radius; greyed with
+none selected), the **checks** (crossing edges in red, no area, two points at the same
+place, x < 0 for a revolved profile) and the **tools**: Reverse, Mirror X / Y, Move…,
+Scale…, Copy (OpenSCAD text), Paste…, Simplify… (tolerance), **Shell…**, Bake curves,
+Make profile….
+
+### Curves
+
+A point of a profile is a **corner** (square), **smooth** (circle: the outline passes
+through it on a curve) or **round r** (diamond: the corner becomes an arc of radius r,
+tangent to both edges, which must be straight). *Segment* and *Max angle* set how fine the
+curves are. OpenSCAD has no curves, so the file holds the baked points, with the control
+points in a comment that brings the curves back when the file is opened:
+
+```
+// @gui profile  step 0.5  angle 10
+// @gui points   0 0 round 2, 20 0, 22 10 smooth, 12 30 smooth, 18 50, 0 50
+vase = [
+    [0, 1.999], [0.586, 0.586], …
+];
+```
+
+A profile with curves holds plain numbers. If its points are edited by hand so that they
+no longer match the comment, it is read as plain points, with a warning. **Bake curves**
+turns the curves into plain points; **Make inline** gives an object the baked outline.
+
+### Shell
+
+**◫ Shell…** turns the outline into a wall of a given thickness: a hollow object once
+revolved. A revolved profile is the right half of the object: the wall is made on the
+whole outline (mirrored about Z) and cut on the axis again. The flat top (and / or
+bottom) can be **open**, leaving a rim of the wall's thickness; the bottom can be
+thicker. Closed all round, a revolved wall is a sealed hollow; a prism outline needs an
+opening. Undo brings the outline back.
+
+### Reference picture
+
+A photo or a scan behind the points, to trace an outline (Picture section of the tab).
+**Load…**, **drop** a PNG / JPEG on the tab, or **Ctrl+V** / **📋 Paste**. The picture is
+kept in the `.scadgui.json` (not in the `.scad`); every change to it can be undone.
+
+| Tool | What it does |
+|---|---|
+| Resolution | A scan's dpi (PNG pHYs, JPEG JFIF or EXIF) gives its real size, bottom-left corner at 0, 0 |
+| ✥ Move | Drag the picture and the points together (Ctrl+Shift+drag: the picture alone) |
+| ⤢ Scale | Click two points of a known distance, give it |
+| ⊞ Cursors | Two vertical and two horizontal lines on known widths and heights; *Lock the aspect ratio* (default) scales both ways, unticked X and Y apart |
+| ⊡ Perspective | Click the 4 corners of something rectangular, give its real width and height: the picture is straightened |
+| ✂ Crop | Drag a rectangle: what is outside is thrown away; scale and place stay |
+| ↻ Rotate… | By an angle |
+| ⌖ Find axis | The mirror axis of the object (magenta), with its symmetry % |
+| ⟂ Straighten | Turn the picture so the axis is vertical (or horizontal) |
+| Axis → Z, Base → 0 | Put the axis on x = 0, the object's lowest point on y = 0 |
+| ◩ Profile from picture | Trace the object's outline: threshold (automatic to start), invert, tolerance, the right half / the left half (mirrored) closed along Z, or the whole outline; smooth points or corners; preview in orange; *Replace the points* |
+| 💾 Save picture… | A PNG with its dpi written in it (the project folder first) |
+
+A typical revolved object from a photo: Load → ⊡ Perspective or ⊞ Cursors (or a scan's
+own dpi) → ⌖ Find axis → ⟂ Straighten → Axis → Z → Base → 0 → ◩ Profile from picture →
+◫ Shell….
 
 ## Placing objects
 
@@ -376,6 +479,7 @@ after it was saved.
 | `*` / `#` / `%` | Hidden / highlight / background |
 | Values at the top (`width = 40;`, `part = "lid";`, `flip = false;`) | Parameters, with their Customizer comments, descriptions and groups |
 | `$fn`, `$fa`, `$fs` | The quality settings |
+| Lists of 3 or more points of numbers or parameters (`outline = [[0, 0], [w, 0], …];`), with a `// @gui profile` comment for curves | Profiles; `polygon(outline)` in an extrusion is a prism / revolved profile using it |
 | A module with no arguments made of known objects | A shape; its calls are linked copies |
 | Other modules and functions of the file | Kept word for word as *Library → This file*; their calls are library shapes |
 | Files it includes (relative or absolute path) | Read too (desktop), with the files they include: their modules become library shapes |
@@ -394,7 +498,7 @@ project's `.scad` was edited outside the GUI, the edited file wins: the tree is 
 from it (GUI-only settings such as locked groups are kept by object name). A file with a
 syntax error opens as manual source: fix it, then *Edit → Apply manual edits*.
 
-**Not read as objects:** vectors and indexing (`p = c ? [1, 2] : [3, 4]; p[0]`) and
+**Not read as objects:** other vectors and indexing (`p = c ? [1, 2] : [3, 4]; p[0]`) and
 assignments inside blocks. The objects that use them stay OpenSCAD code; one parameter per
 value (`ht = grid ? 0 : 1.3;`) makes them objects.
 
@@ -474,6 +578,8 @@ Also in Help → Keyboard shortcuts and in the 📖 GUI cheatsheet.
 | Right-click in the tree | Show this branch, rename, isolate |
 | Shift + arrow button | Moves and sizes ×10, rotations 90° |
 
+The Profile tab has its own keys and mouse: see [the Profile tab](#the-profile-tab).
+
 ## Preferences
 
 File → Preferences:
@@ -536,7 +642,8 @@ npm test
 The tests cover expressions, parameters, offsets, code generation, project files, the
 acceptance test of the specification, reading hand-written files (and the generated code
 back, which must come out identical), booleans as OpenSCAD makes them, parameter sets,
-conditions and *Show this branch*. When `openscad` is on the PATH (or in the `OPENSCAD`
+conditions and *Show this branch*, profiles and their curves, shells, and the picture
+tools (resolution of PNG / JPEG files, outlines, mirror axis, perspective). When `openscad` is on the PATH (or in the `OPENSCAD`
 environment variable) they also compare OpenSCAD's geometry with the viewport's.
 
 ## Repository layout

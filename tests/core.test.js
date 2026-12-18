@@ -989,7 +989,7 @@ test('a group becomes a library module with @gui comments', () => {
   const d = M.wrap(p, [outer.id, hole.id], 'difference');
   d.translate = [num(100), num(0), num(0)];
   const needs = M.moduleNeeds(p, d);
-  assert.deepEqual(needs, { params: ['w', 'wall', 'inner'], blockers: [] });
+  assert.deepEqual(needs, { params: ['w', 'wall', 'inner'], profiles: [], blockers: [] });
   const text = moduleSource(p, d, {
     name: 'square_tube', label: 'Square tube', icon: '□', source: 'Difference 1',
     args: [{ name: 'w', value: 40, help: 'Outside size' }, { name: 'wall', value: 2 }],

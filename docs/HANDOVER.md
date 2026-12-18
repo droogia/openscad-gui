@@ -17,7 +17,12 @@ stays the engine for rendering and export.
 
 CURRENT STATE
 - Stable version: v002.5 (released; I use its openscad-gui.exe for real work, so it must
-  stay untouched).
+  stay untouched). v003.0 is being tested as v003.0-devN pre-releases
+  (openscad-gui-dev.exe); once I have tested it, v003.0 is only a version bump.
+- v003.0 adds profiles (named lists of points for prisms and revolved profiles), the
+  Profile tab (2D editor with curves: smooth and rounded points), Shell, and reference
+  pictures (scan dpi, crop, perspective, measuring cursors, mirror axis, profile traced
+  from a picture). IMPLEMENTATION.md §24–§28.
 - It opens hand-written .scad files. Parameter sets (OpenSCAD's name.json), Customizer
   groups/lists, conditions (if/else, ternaries), "Show this branch", notes and the file
   comment, reload when files change on disk, and a view snapshot all work.
@@ -27,7 +32,7 @@ CURRENT STATE
 
 BEFORE ANYTHING ELSE
 1. Clone the repo and read IMPLEMENTATION.md, starting with "Working on this project",
-   then the version sections (§16–§23 are the recent ones), then README.md and
+   then the version sections (§24–§28 are the recent ones), then README.md and
    tools/README.md.
 2. Run npm test (Node 22.2+; install OpenSCAD in the sandbox for the geometry tests).
 3. Tell me in a few lines what you understood, then wait for my description of the new
@@ -42,16 +47,16 @@ HOW WE WORK
 - Versions:
   - APP_VERSION in web/js/ui/state.js, kept in step with src-tauri/tauri.conf.json and
     src-tauri/Cargo.toml.
-  - Test builds in this round: v003.0-dev1, -dev2, … (tauri/Cargo 3.0.0). CI publishes
-    them as pre-releases, so v002.5 stays "Latest".
+  - Test builds: vNNN.N-devN (tauri/Cargo N.N.0). CI publishes them as pre-releases
+    named openscad-gui-dev.exe, so the stable release stays "Latest" and both exes can
+    sit next to each other.
   - The final version of the round drops the dash.
 - Compatibility: you may break the project format, .scadgui.json and preferences until
   the next final release; I try test builds on copies of my projects.
-- With every change:
-  - update the tests;
-  - update README.md (keep the Live link and the current formatting style), the GUI
-    cheatsheet (web/cheatsheet.html, web/js/ui/shortcuts.js — it must still print on
-    two A4 landscape pages) and a new section in IMPLEMENTATION.md.
+- With every change, update the tests. During development, update README.md (keep the
+  Live link and the current formatting style), the GUI cheatsheet (web/cheatsheet.html,
+  web/js/ui/shortcuts.js — it must still print on two A4 landscape pages) and a new
+  section in IMPLEMENTATION.md only when I ask.
 - Before a release, run the checks in tools/:
   - corpus comparison with OpenSCAD and round trips, for the file reader and the code
     generator;

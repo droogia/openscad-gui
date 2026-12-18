@@ -1430,8 +1430,8 @@ export class History {
 
 /**
  * What an object needs to become a library module: the project parameters it uses
- * (with the ones those use), in dependency order, and what prevents it (linked copies
- * of project shapes, imported STL files with relative paths).
+ * (with the ones those use), in dependency order, the profiles it uses (written inside
+ * the module), and what prevents it (linked copies of project shapes, imported STL files).
  */
 export function moduleNeeds(p, node) {
   const byName = new Map(p.params.map((q) => [q.name, q]));
@@ -1441,14 +1441,20 @@ export function moduleNeeds(p, node) {
     need.add(name);
     for (const r of references(byName.get(name).expr)) visit(r);
   };
+  const profiles = [];
   for (const { node: n } of walk([node])) {
     for (const r of nodeRefs(n)) visit(r);
     if (n.type === 'instance') blockers.push(`“${n.name}” is a linked copy of a project shape: make it independent first`);
     if (n.type === 'import') blockers.push(`“${n.name}” imports an STL file: libraries cannot carry it`);
-    if (n.profile) blockers.push(`“${n.name}” uses the profile ${n.profile}: make its points inline first`);
+    // a profile goes inside the module, with the parameters it uses
+    if (n.profile && !profiles.includes(n.profile)) {
+      const pr = findProfile(p, n.profile);
+      if (!pr) blockers.push(`“${n.name}” uses the profile ${n.profile}, which does not exist`);
+      else { profiles.push(n.profile); for (const r of profileRefs(pr)) visit(r); }
+    }
   }
   const order = dependencyOrder(p.params).map((q) => q.name).filter((n) => need.has(n));
-  return { params: order, blockers };
+  return { params: order, profiles, blockers };
 }
 
 // ---------------------------------------------------------------- copy and paste

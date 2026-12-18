@@ -37,6 +37,7 @@ async function loadManifold() {
     const w = await Module();
     w.setup();
     manifold = w;
+    app.manifold = w; // also for the profile editor's Shell (CrossSection)
     app.refresh();
   } catch (e) {
     app.message('warning', `Real-boolean preview not available (${e.message || e}): differences are shown with ghost parts.`);

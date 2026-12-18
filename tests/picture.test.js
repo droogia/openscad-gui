@@ -149,3 +149,18 @@ test('simplifying a traced outline: every left-out point within the tolerance', 
     }
   }
 });
+
+test('perspective: the homography takes the 4 points where they belong; order of a quad', () => {
+  const src = [[110, 52], [390, 80], [420, 330], [70, 300]];
+  const dst = [[0, 0], [300, 0], [300, 200], [0, 200]];
+  const H = PIC.homography(src, dst);
+  for (let i = 0; i < 4; i++) {
+    const q = PIC.applyH(H, src[i]);
+    assert.ok(Math.abs(q[0] - dst[i][0]) < 1e-6 && Math.abs(q[1] - dst[i][1]) < 1e-6);
+  }
+  // straight lines stay straight: the middle of an edge lands on the edge
+  const m = PIC.applyH(H, [(110 + 390) / 2, (52 + 80) / 2]);
+  assert.ok(Math.abs(m[1]) < 1e-6);
+  assert.equal(PIC.homography([[0, 0], [1, 1], [2, 2], [3, 3]], dst), null);
+  assert.deepEqual(PIC.quadOrder([[70, 300], [390, 80], [110, 52], [420, 330]]), src);
+});

@@ -344,6 +344,7 @@ svg.deps { font-family: var(--mono); }
 .deps-box rect { fill: #1c2420; stroke: #3d4c43; stroke-width: 1.2; }
 .deps-box.offset rect { stroke-dasharray: 4 3; }
 .deps-box.object rect { fill: #1f1c26; stroke: #5b3f78; }
+.deps-box.profile rect { fill: #261f14; stroke: #8a6a2c; }
 .deps-box .deps-name { fill: var(--text); font-size: 14px; }
 .deps-box .deps-val { fill: var(--dim); font-size: 12px; }
 .deps-box:hover rect { stroke: var(--acid-dim); }

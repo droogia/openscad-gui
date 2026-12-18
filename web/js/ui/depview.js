@@ -1,4 +1,4 @@
-// Dependency view: parameters → parameters → objects. Columns by depth (a parameter
+// Dependency view: parameters → parameters (and profiles) → objects. Columns by depth (a parameter
 // that only uses numbers is in the first column); objects on the right. Click a
 // parameter to see what it changes (green) and what it depends on (blue); click an
 // object to select it and see the parameters it uses.
@@ -24,10 +24,13 @@ const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 export function renderDeps(host, app) {
   const p = app.project;
   const ev = app.scene.evaluated;
-  const names = new Set(p.params.map((q) => q.name));
+  // the items of the graph: parameters and profiles (lists of points, which use parameters)
+  const profiles = p.profiles || [];
+  const items = [...p.params, ...profiles.map((pr) => ({ name: pr.name, profile: pr }))];
+  const names = new Set(items.map((q) => q.name));
 
-  // graph: parameter → parameters it uses; objects → parameters they use
-  const uses = new Map(p.params.map((q) => [q.name, [...references(q.expr)].filter((n) => names.has(n))]));
+  // graph: parameter (profile) → parameters it uses; objects → parameters and profiles they use
+  const uses = new Map(items.map((q) => [q.name, [...(q.profile ? M.profileRefs(q.profile) : references(q.expr))].filter((n) => names.has(n))]));
   const objects = [];
   for (const { node } of M.walk(M.trees(p))) {
     const used = new Set([...M.nodeRefs(node)].filter((r) => names.has(r)));
@@ -45,14 +48,14 @@ export function renderDeps(host, app) {
     depth.set(n, d);
     return d;
   };
-  p.params.forEach((q) => depthOf(q.name));
+  items.forEach((q) => depthOf(q.name));
   const maxDepth = Math.max(0, ...depth.values());
   const cols = [];
-  for (const q of p.params) {
+  for (const q of items) {
     const d = depth.get(q.name);
     (cols[d] ||= []).push(q);
   }
-  const objCol = p.params.length ? maxDepth + 1 : 0;
+  const objCol = items.length ? maxDepth + 1 : 0;
 
   // positions
   const pos = new Map();
@@ -70,7 +73,7 @@ export function renderDeps(host, app) {
     else {
       // downstream
       const users = (name) => [
-        ...p.params.filter((q) => uses.get(q.name).includes(name)).map((q) => `p:${q.name}`),
+        ...items.filter((q) => uses.get(q.name).includes(name)).map((q) => `p:${q.name}`),
         ...objects.filter((o) => o.used.includes(name)).map((o) => `n:${o.node.id}`),
       ];
       const stack = focus.kind === 'param' ? [focus.key] : [];
@@ -112,7 +115,7 @@ export function renderDeps(host, app) {
     if (on(from) && on(to) && (up.has(from)) && (up.has(to) || to === focusKey)) return 'up';
     return 'dim';
   };
-  for (const q of p.params) for (const u of uses.get(q.name)) edge(`p:${u}`, `p:${q.name}`, edgeClass(`p:${u}`, `p:${q.name}`));
+  for (const q of items) for (const u of uses.get(q.name)) edge(`p:${u}`, `p:${q.name}`, edgeClass(`p:${u}`, `p:${q.name}`));
   for (const o of objects) for (const u of o.used) edge(`p:${u}`, `n:${o.node.id}`, edgeClass(`p:${u}`, `n:${o.node.id}`));
 
   // boxes
@@ -133,6 +136,11 @@ export function renderDeps(host, app) {
       () => { focus = focusKey === `p:${q.name}` ? null : { kind: 'param', key: q.name }; renderDeps(host, app); },
       `${q.name} = ${print(q.expr)}${ev.values.has(q.name) ? ` = ${fmt(ev.values.get(q.name))}` : ''}\nClick: what it changes (green) and what it depends on (blue)`);
   }
+  for (const { profile: pr } of items.filter((q) => q.profile)) {
+    box(`p:${pr.name}`, pr.name, `${pr.points.length} pts`, 'profile',
+      () => { focus = focusKey === `p:${pr.name}` ? null : { kind: 'param', key: pr.name }; renderDeps(host, app); },
+      `Profile ${pr.name}: ${pr.points.length} points${M.isCurved(pr) ? ', with curves' : ''}\nClick: what it changes (green) and what it depends on (blue)`);
+  }
   for (const o of objects) {
     box(`n:${o.node.id}`, o.node.name, M.TYPE_LABEL[o.node.type] || o.node.type, 'object',
       () => { focus = { kind: 'node', key: o.node.id }; app.select([o.node.id]); },
@@ -140,10 +148,10 @@ export function renderDeps(host, app) {
   }
 
   host.replaceChildren();
-  if (!p.params.length) {
+  if (!items.length) {
     const d = document.createElement('div');
     d.className = 'deps-empty';
-    d.textContent = 'No parameters yet: the graph shows how parameters feed other parameters and objects.';
+    d.textContent = 'No parameters or profiles yet: the graph shows how parameters feed other parameters, profiles and objects.';
     host.append(d);
     return;
   }

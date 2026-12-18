@@ -20,6 +20,7 @@ import * as P2 from '../core/polygon2d.js';
 import * as CV from '../core/curves.js';
 import * as PIC from '../core/picture.js';
 import * as B from './backend.js';
+import { shellProfile } from '../core/shell.js';
 import { $, app } from './state.js';
 import { setPref } from './layout.js';
 import { changed } from './tools.js';
@@ -312,6 +313,7 @@ function renderSide(t) {
     h('button', { title: 'Copy the points as OpenSCAD text', onclick: () => copyPoints(t) }, '⧉ Copy'),
     h('button', { title: 'Replace the points: paste OpenSCAD text or two columns from a spreadsheet', onclick: () => replaceDialog(t) }, '⎘ Paste…'),
     h('button', { title: 'Remove points that lie (almost) on the line through their neighbours', onclick: () => simplifyDialog(t) }, '⌁ Simplify…'),
+    h('button', { title: 'Make the outline a wall of a given thickness (a hollow object once revolved), open at the top and/or the bottom', onclick: () => shellDialog(t) }, '◫ Shell…'),
     curvedT ? h('button', { title: 'Replace the curves by the plain points written to the file (the curves are gone; Undo brings them back)', onclick: () => app.commit(`Bake curves of ${t.name}`, (p) => M.bakeCurves(p, t.name)) }, '▦ Bake curves') : null,
     t.kind === 'node'
       ? h('button', { title: 'Turn these points into a named profile that other objects can use', onclick: () => makeProfile(t) }, 'Make profile…')
@@ -393,14 +395,24 @@ function draw() {
   const overlay = () => {
     // the traced outline (orange), and the measuring cursors
     if (st.mode === 'trace' && st.trace && st.trace.result) {
-      const R = st.trace.result.map(toScreen);
+      const R = st.trace.result.map(toScreen), K = (st.trace.curve || st.trace.result).map(toScreen);
       ctx.save();
       ctx.strokeStyle = '#ff9a3c'; ctx.fillStyle = '#ff9a3c'; ctx.lineWidth = 2.5;
-      ctx.beginPath(); R.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke();
-      R.forEach(([x, y]) => { ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill(); });
+      ctx.beginPath(); K.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke();
+      // control points: a circle for smooth, a square for a corner
+      R.forEach(([x, y], i) => { ctx.beginPath(); if (st.trace.result[i][2]) ctx.arc(x, y, 4, 0, Math.PI * 2); else ctx.rect(x - 3.5, y - 3.5, 7, 7); ctx.fill(); });
       ctx.restore();
     }
     drawCursors(C);
+    if (st.mode === 'persp' && st.persp && st.persp.length) {
+      const P = st.persp.map(toScreen);
+      ctx.save();
+      ctx.strokeStyle = '#ff4fd8'; ctx.fillStyle = '#ff4fd8'; ctx.lineWidth = 2;
+      ctx.beginPath(); P.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); if (P.length === 4) ctx.closePath(); ctx.stroke();
+      ctx.font = `bold ${Math.round((parseFloat(C('--ui')) || 16) * 0.9)}px ${C('--sans')}`;
+      P.forEach(([x, y], i) => { ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.fill(); ctx.fillText(String(i + 1), x + 9, y - 9); });
+      ctx.restore();
+    }
     // the picture's mirror axis, and the crop being drawn (over everything)
     if (ref && ref.axis) {
       const a = (ref.axis.angle * Math.PI) / 180, d = [Math.sin(a), -Math.cos(a)];
@@ -544,6 +556,7 @@ function draw() {
     'scale-a': 'SCALE PICTURE: click the first point of a known distance (Esc: cancel)',
     'scale-b': 'SCALE PICTURE: click the second point',
     trace: 'PROFILE FROM PICTURE: set the threshold; the orange outline replaces the points on ✓ (Esc: cancel)',
+    persp: `PERSPECTIVE: click the 4 corners of a rectangle in the picture (${(st.persp || []).length} of 4); Esc cancels`,
     cursors: 'CURSORS: drag the amber (vertical) and cyan (horizontal) lines; give their real distances on the right (Esc ends)',
     crop: st.cropRect ? 'CROP: Enter or ✓ Apply crop keeps the rectangle; drag again to redraw; Esc cancels' : 'CROP: drag a rectangle around what to keep (Esc: cancel)',
   }[st.mode];
@@ -601,6 +614,12 @@ function onDown(e) {
     if (st.mode === 'crop') { st.cropRect = [w, w]; st.drag = { crop: true }; return; }
     if (st.mode === 'cursors') { const hc = hitCursor(...pos); if (hc) { st.drag = { cursor: hc }; return; } }
     if (st.mode === 'scale-a') { st.scaleA = w; st.mode = 'scale-b'; draw(); return; }
+    if (st.mode === 'persp') {
+      st.persp = [...(st.persp || []), w];
+      draw();
+      if (st.persp.length === 4) perspectiveDialog(t);
+      return;
+    }
     if (st.mode === 'scale-b') { finishScale(t, st.scaleA, w); return; }
   }
   const hh = hit(...pos);
@@ -749,7 +768,7 @@ function onKey(e) {
   const k = e.key;
   const stop = () => { e.preventDefault(); e.stopPropagation(); };
   if (k === 'f' || k === 'F') { stop(); st.fitPending = true; draw(); return; }
-  if (k === 'Escape') { stop(); if (st.mode) { st.mode = null; st.cropRect = null; st.trace = null; renderSide(t); } else { st.sel = null; st.multi = new Set(); markRow(); } draw(); return; }
+  if (k === 'Escape') { stop(); if (st.mode) { st.mode = null; st.cropRect = null; st.trace = null; st.persp = []; renderSide(t); } else { st.sel = null; st.multi = new Set(); markRow(); } draw(); return; }
   if (k === 'Enter' && st.mode === 'crop') { stop(); applyCrop(t); return; }
   // Ctrl+V on the canvas: a picture from the clipboard (the page's paste event)
   if ((e.ctrlKey || e.metaKey) && (k === 'v' || k === 'V')) { e.stopPropagation(); return; }
@@ -972,6 +991,137 @@ async function simplifyDialog(t) {
   app.commit(`Simplify (${removed} point${removed === 1 ? '' : 's'} removed)`, (p) => { const l = listIn(p, t); const k = keep.map((i) => l[i]); l.splice(0, l.length, ...k); });
 }
 
+// ---------------------------------------------------------------- perspective (v003.0)
+
+/** The real size of the rectangle whose 4 corners were clicked; then the picture is straightened. */
+async function perspectiveDialog(t) {
+  const q = st.persp;
+  const d = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  // a first guess: the average of the opposite sides, as measured now
+  const ord = PIC.quadOrder(q.map(([x, y]) => [x, -y])).map(([x, y]) => [x, -y]);
+  const gw = (d(ord[0], ord[1]) + d(ord[3], ord[2])) / 2, gh = (d(ord[0], ord[3]) + d(ord[1], ord[2])) / 2;
+  const r = await formDialog('Correct the perspective', (form) => {
+    const w = h('input', { type: 'text', value: fmt(gw) }), hh = h('input', { type: 'text', value: fmt(gh) });
+    form.append(h('label', { text: 'Real width (mm)' }), w, h('label', { text: 'Real height (mm)' }), hh,
+      h('div', { class: 'hint', text: 'The 4 corners become a true rectangle of this size; the whole picture is straightened with it. Its bottom-left corner stays where it is.' }));
+    return () => { const a = Number(w.value), b = Number(hh.value); return a > 0 && b > 0 ? [a, b] : { error: 'two numbers greater than 0' }; };
+  }, 'Straighten');
+  st.mode = null;
+  const pts = st.persp;
+  st.persp = [];
+  if (!r) { draw(); renderSide(t); return; }
+  app.message('info', 'Correcting the perspective…');
+  setTimeout(() => applyPerspective(t, pts, r[0], r[1]), 30);
+}
+
+function applyPerspective(t, worldPts, W, Hmm) {
+  const key = imageKey(t);
+  const ref = refOf(key);
+  const c = ref && originalOf(key, ref);
+  if (!c) return;
+  const mm = mmOf(ref, c);
+  const top = ref.y + c.height * mm;
+  // the corners in the picture's pixels (y down), in order TL, TR, BR, BL
+  const src = PIC.quadOrder(worldPts.map(([x, y]) => [(x - ref.x) / mm, (top - y) / mm]));
+  const blWorld = [ref.x + src[3][0] * mm, top - src[3][1] * mm];
+  // the output keeps about the same detail; at most 6000 px a side
+  let mo = mm;
+  const Wp = () => W / mo, Hp = () => Hmm / mo;
+  const dstOf = () => [[0, 0], [Wp(), 0], [Wp(), Hp()], [0, Hp()]];
+  let Hf = PIC.homography(src, dstOf());
+  if (!Hf) { app.message('error', 'Perspective: three of the corners are on a line.'); draw(); renderSide(t); return; }
+  // where the whole picture goes, but not farther than one rectangle beyond each side
+  const corners = [[0, 0], [c.width, 0], [c.width, c.height], [0, c.height]].map((p) => PIC.applyH(Hf, p));
+  const box = () => {
+    const xs = corners.map((p) => p[0]), ys = corners.map((p) => p[1]);
+    return [Math.max(Math.min(...xs), -Wp()), Math.max(Math.min(...ys), -Hp()), Math.min(Math.max(...xs), 2 * Wp()), Math.min(Math.max(...ys), 2 * Hp())];
+  };
+  let [bx, by, ex, ey] = box();
+  const k = Math.max(1, (ex - bx) / 6000, (ey - by) / 6000);
+  if (k > 1) {
+    mo *= k;
+    Hf = PIC.homography(src, dstOf());
+    corners.splice(0, 4, ...[[0, 0], [c.width, 0], [c.width, c.height], [0, c.height]].map((p) => PIC.applyH(Hf, p)));
+    [bx, by, ex, ey] = box();
+  }
+  const ow = Math.max(1, Math.round(ex - bx)), oh = Math.max(1, Math.round(ey - by));
+  const Hi = PIC.homography(dstOf(), src);
+  const sctx = c.getContext('2d', { willReadFrequently: true });
+  const S = sctx.getImageData(0, 0, c.width, c.height).data;
+  const out = document.createElement('canvas');
+  out.width = ow; out.height = oh;
+  const octx = out.getContext('2d');
+  const img = octx.createImageData(ow, oh);
+  const D = img.data;
+  const sw = c.width, sh = c.height;
+  for (let v = 0; v < oh; v++) {
+    for (let u = 0; u < ow; u++) {
+      const X = u + bx + 0.5, Y = v + by + 0.5;
+      const w = Hi[6] * X + Hi[7] * Y + Hi[8];
+      const sx = (Hi[0] * X + Hi[1] * Y + Hi[2]) / w - 0.5, sy = (Hi[3] * X + Hi[4] * Y + Hi[5]) / w - 0.5;
+      const o = 4 * (v * ow + u);
+      if (!(sx >= 0 && sy >= 0 && sx < sw - 1 && sy < sh - 1)) { D[o] = D[o + 1] = D[o + 2] = D[o + 3] = 255; continue; }
+      const x0 = sx | 0, y0 = sy | 0, fx = sx - x0, fy = sy - y0;
+      const i00 = 4 * (y0 * sw + x0), i10 = i00 + 4, i01 = i00 + 4 * sw, i11 = i01 + 4;
+      for (let ch = 0; ch < 3; ch++) {
+        D[o + ch] = (S[i00 + ch] * (1 - fx) + S[i10 + ch] * fx) * (1 - fy) + (S[i01 + ch] * (1 - fx) + S[i11 + ch] * fx) * fy;
+      }
+      D[o + 3] = 255;
+    }
+  }
+  octx.putImageData(img, 0, 0);
+  // the rectangle's bottom-left corner (dest 0, Hp) stays where it was clicked
+  ref.x = blWorld[0] + bx * mo;
+  ref.y = blWorld[1] - (oh - (Hp() - by)) * mo;
+  delete ref.axis;
+  delete ref.dpi;
+  setOriginal(key, ref, out, mo);
+  app.message('ok', `Perspective corrected: the rectangle is ${fmt(W)} × ${fmt(Hmm)} mm (${ow} × ${oh} px).`);
+  imageChanged('Perspective');
+}
+
+// ---------------------------------------------------------------- shell (v003.0)
+
+/** The outline becomes a wall of thickness t: Manifold's CrossSection offset. */
+async function shellDialog(t) {
+  if (!app.manifold) { app.message('warning', 'Shell needs the geometry engine (Manifold), which is not loaded (yet).'); return; }
+  const list = listIn(app.project, t);
+  const vals = values(list, evOf(t));
+  if (vals.some((v) => !v)) { app.message('error', 'Shell: some points cannot be computed.'); return; }
+  const revolved = usersOf(t).some((u) => u.type === 'revolve');
+  const r = await formDialog('Shell: a wall of the outline', (form) => {
+    const wall = h('input', { type: 'text', value: String(app.prefs.profileShellWall || 2) });
+    const bottom = h('input', { type: 'text', value: '', placeholder: 'as the wall' });
+    const top = h('input', { type: 'checkbox', checked: 'checked' });
+    const bot = h('input', { type: 'checkbox' });
+    form.append(
+      h('label', { text: 'Wall (mm)' }), wall,
+      h('label', { text: 'Bottom (mm)' }), bottom,
+      h('label', { text: 'Open' }), h('div', { class: 'pe-res' }, h('label', { class: 'pe-check' }, top, ' at the top'), h('label', { class: 'pe-check' }, bot, ' at the bottom')),
+      h('div', { class: 'hint', text: `${revolved ? 'A revolved profile is the right half of the object: the wall is made on the whole outline (mirrored about the Z axis) and cut on the axis again. Closed all round it revolves into a sealed hollow. ' : 'A prism outline needs an opening (a closed ring cannot be one outline). '}The opening is the flat top (bottom) edge; a rim of the wall’s thickness stays around it.${M.isCurved(profileOf(t)) ? ' The curves are baked: the result is plain points.' : ''}` }));
+    return () => {
+      const w = Number(wall.value), b = bottom.value.trim() ? Number(bottom.value) : w;
+      if (!(w > 0)) return { error: 'the wall must be a number greater than 0' };
+      if (!(b >= w)) return { error: 'the bottom must be at least as thick as the wall' };
+      return { t: w, bottom: b, openTop: top.checked, openBottom: bot.checked };
+    };
+  }, 'Make the wall');
+  if (!r) return;
+  setPref('profileShellWall', r.t);
+  let res;
+  try { res = shellProfile(app.manifold, outlineOf(t, vals).points, { ...r, revolved }); }
+  catch (e) { app.message('error', `Shell: ${e.message}.`); return; }
+  for (const w of res.warnings) app.message('warning', `Shell: ${w}.`);
+  st.sel = null; st.multi = new Set();
+  app.commit(`Shell ${r.t} mm`, (p) => {
+    const l = listIn(p, t);
+    l.splice(0, l.length, ...res.points.map(([x, y]) => [num(x), num(y)]));
+    const pr = t.kind === 'profile' ? M.findProfile(p, t.name) : null;
+    if (pr) delete pr.res;
+  });
+  app.message('ok', `Shell: a wall of ${fmt(r.t)} mm, ${res.points.length} points. Undo brings the outline back.`);
+}
+
 // ---------------------------------------------------------------- the reference picture (dev3, dev4)
 //
 // project.pictures[key] = { id (its pixels: app.pictureData[id], ≤ 3000 px, JPEG data URL), w, h (its pixels), mm (mm per
@@ -1096,7 +1246,8 @@ function imageSection(t) {
       modeBtn('crop', '✂ Crop', 'Drag a rectangle around what to keep; the rest is thrown away (the scale stays)'),
       h('button', { class: st.mode === 'cursors' ? 'on' : null, title: 'Two vertical and two horizontal lines to put on known widths and heights: scales X and Y (the aspect ratio too)', onclick: () => (st.mode === 'cursors' ? (st.mode = null, draw(), renderSide(t)) : startCursors(t)) }, '⊞ Cursors'),
       st.mode === 'crop' && st.cropRect ? h('button', { class: 'primary', onclick: () => applyCrop(t) }, '✓ Apply crop') : null,
-      h('button', { title: 'Turn the picture by an angle you give', onclick: () => rotateDialog(t) }, '↻ Rotate…')),
+      h('button', { title: 'Turn the picture by an angle you give', onclick: () => rotateDialog(t) }, '↻ Rotate…'),
+      h('button', { class: st.mode === 'persp' ? 'on' : null, title: 'Correct the perspective: click the 4 corners of something rectangular in the picture, then give its real width and height', onclick: () => { st.mode = st.mode === 'persp' ? null : 'persp'; st.persp = []; draw(); renderSide(t); canvas.focus(); } }, '⊡ Perspective')),
     h('div', { class: 'pe-tools' },
       h('button', { title: 'Find the mirror axis of the object in the picture (object and background are told apart by contrast)', onclick: () => findAxis(t) }, '⌖ Find axis'),
       h('button', { title: 'Turn the picture so that its axis is vertical (or horizontal)', disabled: ax ? null : true, onclick: () => straighten(t) }, '⟂ Straighten'), straightTo,
@@ -1374,7 +1525,8 @@ function startTrace(t) {
 }
 
 /** The outline for the trace settings: world points (3 decimals), or none with a note. */
-function computeTrace(t) {
+/** quick: while the threshold slider moves (plain points; the smooth fit waits for the release). */
+function computeTrace(t, quick = false) {
   const tr = st.trace;
   const ref = refOf(tr.key);
   const m = PIC.objectMask(tr.grey, tr.w, tr.h, tr.threshold, !!(ref && ref.invert));
@@ -1393,10 +1545,18 @@ function computeTrace(t) {
     else { pts = P2.clipRight(pts, 0); tr.note = tr.part === 'left' ? 'the left half, mirrored to x ≥ 0' : ''; }
   } else tr.note = '';
   const tol = Math.max(Number(app.prefs.profileTraceTol) || 0.2, 0.001);
-  const keep = P2.simplifyClosed(pts, tol);
   const r3 = (v) => { const x = Math.round(v * 1000) / 1000; return Object.is(x, -0) ? 0 : x; };
-  tr.result = keep.map((i) => [r3(half ? Math.max(pts[i][0], 0) : pts[i][0]), r3(pts[i][1])]);
+  if (half) pts = pts.map(([x, y]) => [Math.max(x, 0), y]);
+  if (traceSmooth(t) && !quick) {
+    // smooth points: few, the curve through them within the tolerance; corners where it turns sharply
+    const pr = profileOf(t);
+    tr.result = CV.fitSmooth(pts, tol, { axis: half, res: (pr && pr.res) || CV.DEFAULT_RES }).map(([x, y, k]) => (k ? [r3(x), r3(y), k] : [r3(x), r3(y)]));
+  } else {
+    tr.result = P2.simplifyClosed(pts, tol).map((i) => [r3(pts[i][0]), r3(pts[i][1])]);
+  }
   if (tr.result.length < 3) { tr.result = null; tr.note = 'Too small an outline.'; }
+  // what is drawn: the curve the points make
+  tr.curve = tr.result && tr.result.some((p) => p[2]) ? CV.bake(tr.result, (profileOf(t) && profileOf(t).res) || CV.DEFAULT_RES).points : tr.result;
 }
 
 function traceSection(t) {
@@ -1405,7 +1565,8 @@ function traceSection(t) {
   const box = h('div', { class: 'pe-trace' }, h('h4', {}, 'Profile from the picture ', h('small', { text: '— the outline previewed in orange' })));
   const thr = h('input', { type: 'range', min: '1', max: '254', step: '1', value: String(tr.threshold), title: 'Grey level between object and background (start: Otsu’s automatic one)' });
   const thrVal = h('span', { class: 'pe-val', text: String(tr.threshold) });
-  thr.addEventListener('input', () => { tr.threshold = Number(thr.value); thrVal.textContent = thr.value; computeTrace(t); draw(); updateTraceInfo(); });
+  thr.addEventListener('input', () => { tr.threshold = Number(thr.value); thrVal.textContent = thr.value; computeTrace(t, true); draw(); updateTraceInfo(); });
+  thr.addEventListener('change', () => { computeTrace(t); draw(); updateTraceInfo(); });
   const inv = h('button', { class: ref && ref.invert ? 'on' : null, title: 'Swap object and background (normally the object is what the border of the picture is not)', onclick: () => { ref.invert = !ref.invert; computeTrace(t); imageChanged('Invert picture'); } }, '◑ Invert');
   const auto = h('button', { title: 'Back to the automatic threshold', onclick: () => { tr.threshold = tr.otsu; computeTrace(t); draw(); renderSide(t); } }, 'Auto');
   const tol = h('input', { type: 'text', value: String(app.prefs.profileTraceTol || 0.2), class: 'pe-r', title: 'Every point of the traced outline stays within this distance (mm) of the profile: larger, fewer points' });
@@ -1413,12 +1574,17 @@ function traceSection(t) {
   const part = h('select', { title: 'For a revolved profile: one half of a symmetrical object, closed along the Z axis (the left half is mirrored to x ≥ 0). For a prism: the whole outline.' },
     [['right', 'right half, closed along Z'], ['left', 'left half (mirrored), closed along Z'], ['whole', 'whole outline']].map(([v, l]) => h('option', { value: v, selected: tr.part === v ? 'selected' : null }, l)));
   part.addEventListener('change', () => { tr.part = part.value; computeTrace(t); draw(); updateTraceInfo(); });
+  const pointsKind = h('select', { title: 'Smooth: a few smooth points whose curve follows the outline within the tolerance (corners where it turns sharply). Corners: plain points. Curves belong to profiles: own points are corners.', disabled: t.kind === 'profile' ? null : true },
+    h('option', { value: 'smooth', selected: traceSmooth(t) ? 'selected' : null }, 'smooth curves'),
+    h('option', { value: 'corners', selected: traceSmooth(t) ? null : 'selected' }, 'corners'));
+  pointsKind.addEventListener('change', () => { setPref('profileTraceSmooth', pointsKind.value === 'smooth'); computeTrace(t); draw(); updateTraceInfo(); });
   const info = h('div', { class: 'note pe-trace-info' });
   const accept = h('button', { class: 'primary', title: 'Replace the points with the traced outline (Undo brings them back)', onclick: () => acceptTrace(t) }, '✓ Replace the points');
   box.append(
     h('div', { class: 'pe-res' }, h('label', { text: 'Threshold' }), thr, thrVal, auto, inv),
     h('div', { class: 'pe-res' }, h('label', { text: 'Tolerance' }), tol, h('label', { text: 'mm' })),
     h('div', { class: 'pe-res' }, h('label', { text: 'Part' }), part),
+    h('div', { class: 'pe-res' }, h('label', { text: 'Points' }), pointsKind),
     info,
     h('div', { class: 'pe-tools' }, accept, h('button', { onclick: () => { st.mode = null; st.trace = null; draw(); renderSide(t); } }, 'Cancel')));
   function updateTraceInfo() {
@@ -1431,11 +1597,20 @@ function traceSection(t) {
   return box;
 }
 
+/** Smooth points for the trace: a profile only (curves belong to profiles), as the user chose. */
+const traceSmooth = (t) => t.kind === 'profile' && (app.prefs.profileTraceSmooth ?? true);
+
 function acceptTrace(t) {
   const r = st.trace && st.trace.result;
   if (!r) return;
-  st.mode = null; st.trace = null; st.sel = null;
-  app.commit(`Profile from picture (${r.length} points)`, (p) => { const l = listIn(p, t); l.splice(0, l.length, ...r.map(([x, y]) => [num(x), num(y)])); });
+  st.mode = null; st.trace = null; st.sel = null; st.multi = new Set();
+  app.commit(`Profile from picture (${r.length} points)`, (p) => {
+    const l = listIn(p, t);
+    l.splice(0, l.length, ...r.map(([x, y, k]) => (k ? [num(x), num(y), k] : [num(x), num(y)])));
+    const pr = t.kind === 'profile' ? M.findProfile(p, t.name) : null;
+    if (pr && M.isCurved(pr) && !pr.res) pr.res = { ...CV.DEFAULT_RES };
+    if (pr && !M.isCurved(pr)) delete pr.res;
+  });
   app.message('ok', `The points are the traced outline: ${r.length} points. Undo brings the old ones back.`);
 }
 

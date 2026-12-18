@@ -9,7 +9,7 @@ import { join } from 'node:path';
 
 import { parse, print, num } from '../web/js/core/expr.js';
 import * as M from '../web/js/core/model.js';
-import { generate } from '../web/js/core/codegen.js';
+import { generate, moduleSource } from '../web/js/core/codegen.js';
 import { importScad } from '../web/js/core/scadimport.js';
 import { serialize, deserialize } from '../web/js/core/project.js';
 import * as G from '../web/js/core/geometry.js';
@@ -194,9 +194,15 @@ test('project files: format 3 keeps the profiles; format 2 files still open', ()
   assert.equal(old.project.format, M.FORMAT);
 });
 
-test('a shape using a profile cannot become a library module until it is inline', () => {
+test('a library shape carries the profiles it uses, with their parameters', () => {
   const { project: p } = importScad(KNOB);
-  assert.match(M.moduleNeeds(p, p.root[0]).blockers.join(), /uses the profile custom_profile/);
+  const needs = M.moduleNeeds(p, p.root[0]);
+  assert.deepEqual(needs.blockers, []);
+  assert.deepEqual(needs.profiles, ['custom_profile']);
+  assert.deepEqual(needs.params, ['wall']);
+  const text = moduleSource(p, p.root[0], { name: 'knob', args: [{ name: 'wall', value: 2 }], locals: [], profiles: [M.findProfile(p, 'custom_profile')] });
+  assert.match(text, /module knob\(wall = 2\) \{\n {4}custom_profile = \[\n/);
+  assert.match(text, /polygon\(custom_profile\);/);
 });
 
 function findOpenSCAD() {
@@ -374,4 +380,21 @@ test('a picture follows its profile: rename, make from an object, delete', () =>
   M.makeInline(p, n.id);
   M.deleteProfile(p, 'b');
   assert.deepEqual(Object.keys(p.pictures), []);
+});
+
+test('curves: a traced outline fitted with smooth points stays within the tolerance', () => {
+  // a circle-ish blob, densely sampled, cut along the axis on the left
+  const dense = [];
+  for (let k = 0; k <= 200; k++) { const a = -Math.PI / 2 + (Math.PI * k) / 200; dense.push([20 * Math.cos(a) * (1 + 0.15 * Math.sin(3 * a)), 25 + 25 * Math.sin(a)]); }
+  dense[0][0] = 0; dense[200][0] = 0;
+  const ctrl = CV.fitSmooth(dense, 0.2, { axis: true });
+  assert.ok(ctrl.length < 30, `${ctrl.length} control points`);
+  assert.ok(ctrl.some((p) => p[2] === 's'));
+  assert.ok(ctrl.filter((p) => Math.abs(p[0]) < 1e-9).every((p) => !p[2]));       // the axis ends are corners
+  const curve = CV.bake(ctrl).points;
+  for (const p of dense) {
+    let d = Infinity;
+    for (let i = 0; i < curve.length; i++) d = Math.min(d, P2.segmentDistance(p, curve[i], curve[(i + 1) % curve.length]).d);
+    assert.ok(d <= 0.2 + 1e-9, `${p} is ${d} away`);
+  }
 });

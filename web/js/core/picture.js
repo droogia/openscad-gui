@@ -313,3 +313,49 @@ export function outerOutline(m, w, h) {
   }
   return best;
 }
+
+// ---------------------------------------------------------------- perspective (v003.0)
+
+/**
+ * The homography that takes the 4 points `src` to the 4 points `dst` ([[x, y], …], in
+ * order): a 3 × 3 matrix as 9 numbers (row by row, the last one 1), or null when the
+ * points are degenerate (three on a line).
+ */
+export function homography(src, dst) {
+  const A = [], b = [];
+  for (let i = 0; i < 4; i++) {
+    const [x, y] = src[i], [u, v] = dst[i];
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u);
+    A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v);
+  }
+  // Gaussian elimination with partial pivoting
+  for (let c = 0; c < 8; c++) {
+    let p = c;
+    for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    if (Math.abs(A[p][c]) < 1e-12) return null;
+    [A[c], A[p]] = [A[p], A[c]]; [b[c], b[p]] = [b[p], b[c]];
+    for (let r = 0; r < 8; r++) {
+      if (r === c) continue;
+      const f = A[r][c] / A[c][c];
+      if (!f) continue;
+      for (let k = c; k < 8; k++) A[r][k] -= f * A[c][k];
+      b[r] -= f * b[c];
+    }
+  }
+  return [...b.map((v, i) => v / A[i][i]), 1];
+}
+
+/** A point through a homography. */
+export function applyH(H, [x, y]) {
+  const w = H[6] * x + H[7] * y + H[8];
+  return [(H[0] * x + H[1] * y + H[2]) / w, (H[3] * x + H[4] * y + H[5]) / w];
+}
+
+/** 4 points in the order top-left, top-right, bottom-right, bottom-left (pixels, y down). */
+export function quadOrder(pts) {
+  const c = [pts.reduce((s, p) => s + p[0], 0) / 4, pts.reduce((s, p) => s + p[1], 0) / 4];
+  const round = [...pts].sort((a, b) => Math.atan2(a[1] - c[1], a[0] - c[0]) - Math.atan2(b[1] - c[1], b[0] - c[0]));
+  let k = 0;
+  round.forEach((p, i) => { if (p[0] + p[1] < round[k][0] + round[k][1]) k = i; });
+  return [0, 1, 2, 3].map((i) => round[(k + i) % 4]);
+}
