@@ -106,3 +106,46 @@ test('mirror axis: found within a fraction of a degree, straightened the short w
   assert.equal(PIC.straightenTurn(170), -10);
   assert.equal(PIC.findAxis(new Uint8Array(100), 10, 10), null);
 });
+
+import * as P2 from '../web/js/core/polygon2d.js';
+import * as CV from '../web/js/core/curves.js';
+
+test('outline of the object: the largest loop, holes ignored; the half right of the axis', () => {
+  const w = 12, h = 10, m = new Uint8Array(w * h);
+  for (let y = 2; y < 8; y++) for (let x = 2; x < 10; x++) m[y * w + x] = 1;   // 8 × 6 block
+  m[4 * w + 5] = 0; m[4 * w + 6] = 0;                                         // a hole
+  m[0 * w + 0] = 1;                                                           // a speck
+  const loops = PIC.contours(m, w, h);
+  assert.equal(loops.length, 3);
+  const o = PIC.outerOutline(m, w, h);
+  assert.equal(o.length, 8);                       // the corners cut at 45°
+  assert.equal(Math.abs(P2.area(o)), 47.5);
+  const xs = o.map((p) => p[0]), ys = o.map((p) => p[1]);
+  assert.deepEqual([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)], [2, 10, 2, 8]);
+  // the vase of the axis test: its right half, cut along its axis
+  const v = vase(200, 200, 0);
+  const out = PIC.outerOutline(v, 200, 200).map(([x, y]) => [x - 100, 200 - y]);
+  const half = P2.clipRight(out, 0);
+  assert.ok(half.every((p) => p[0] >= 0));
+  assert.ok(Math.abs(Math.abs(P2.area(half)) - Math.abs(P2.area(out)) / 2) < Math.abs(P2.area(out)) * 0.01);
+  const keep = CV.simplify(half, 0.7);
+  assert.ok(keep.length < half.length / 3 && keep.length > 8);
+  // diagonal neighbours: two loops, not a figure of eight
+  const d = new Uint8Array(16); d[0] = 1; d[5] = 1;
+  assert.equal(PIC.contours(d, 4, 4).length, 2);
+});
+
+test('simplifying a traced outline: every left-out point within the tolerance', () => {
+  const v = vase(200, 200, 0);
+  const o = PIC.outerOutline(v, 200, 200);
+  for (const tol of [0.6, 1.5]) {
+    const keep = P2.simplifyClosed(o, tol);
+    const s = keep.map((i) => o[i]);
+    assert.ok(keep.length < o.length / 2);
+    for (const p of o) {
+      let d = Infinity;
+      for (let i = 0; i < s.length; i++) d = Math.min(d, P2.segmentDistance(p, s[i], s[(i + 1) % s.length]).d);
+      assert.ok(d <= tol + 1e-9);
+    }
+  }
+});

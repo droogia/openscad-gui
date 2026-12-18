@@ -2,7 +2,7 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v003.0-dev4';
+export const APP_VERSION = 'v003.0-dev5';
 export const DEFAULT_PREFS = {
   ghostOpacity: 0.28,  // the red ghosts of subtracted parts
   overhangShow: false, // View → Overhangs
@@ -31,6 +31,7 @@ export const DEFAULT_PREFS = {
   profileNumbers: true,   // Profile tab: point numbers
   profileSplit: true,     // Profile tab: the 3D viewport beside the editor
   profileStraighten: 'vertical', // Profile tab: Straighten makes a picture's axis vertical or horizontal
+  profileTraceTol: 0.2,   // Profile tab: Profile from picture keeps every traced point within this (mm)
   layout: {},  // panel sizes in px: left, right (columns), tree, msg, params (heights)
 };
 export const $ = (id) => document.getElementById(id);

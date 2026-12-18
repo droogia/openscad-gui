@@ -306,6 +306,8 @@ function renderSide(t) {
       : null,
   );
   side.append(tools);
+  if (st.mode === 'trace' && st.trace && st.trace.key === imageKey(t)) side.append(traceSection(t));
+  if (st.mode === 'cursors' && st.cursors) side.append(cursorSection(t));
   side.append(imageSection(t));
   markRow();
 }
@@ -376,6 +378,16 @@ function draw() {
     }
   }
   const overlay = () => {
+    // the traced outline (orange), and the measuring cursors
+    if (st.mode === 'trace' && st.trace && st.trace.result) {
+      const R = st.trace.result.map(toScreen);
+      ctx.save();
+      ctx.strokeStyle = '#ff9a3c'; ctx.fillStyle = '#ff9a3c'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); R.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke();
+      R.forEach(([x, y]) => { ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill(); });
+      ctx.restore();
+    }
+    drawCursors(C);
     // the picture's mirror axis, and the crop being drawn (over everything)
     if (ref && ref.axis) {
       const a = (ref.axis.angle * Math.PI) / 180, d = [Math.sin(a), -Math.cos(a)];
@@ -517,6 +529,8 @@ function draw() {
     'move-image': 'MOVE PICTURE: drag it; Esc ends',
     'scale-a': 'SCALE PICTURE: click the first point of a known distance (Esc: cancel)',
     'scale-b': 'SCALE PICTURE: click the second point',
+    trace: 'PROFILE FROM PICTURE: set the threshold; the orange outline replaces the points on ✓ (Esc: cancel)',
+    cursors: 'CURSORS: drag the amber (vertical) and cyan (horizontal) lines; give their real distances on the right (Esc ends)',
     crop: st.cropRect ? 'CROP: Enter or ✓ Apply crop keeps the rectangle; drag again to redraw; Esc cancels' : 'CROP: drag a rectangle around what to keep (Esc: cancel)',
   }[st.mode];
   status.textContent = modeText || `${sel}   ·   grid ${fmt(step)} mm${curved ? `   ·   ${outline.length} points written` : ''}`;
@@ -561,6 +575,7 @@ function onDown(e) {
     const w = toWorld(...pos);
     if (st.mode === 'move-image') { st.drag = { image: true, start: w, x: ref.x, y: ref.y, axis: ref.axis ? [...ref.axis.p] : null }; return; }
     if (st.mode === 'crop') { st.cropRect = [w, w]; st.drag = { crop: true }; return; }
+    if (st.mode === 'cursors') { const hc = hitCursor(...pos); if (hc) { st.drag = { cursor: hc }; return; } }
     if (st.mode === 'scale-a') { st.scaleA = w; st.mode = 'scale-b'; draw(); return; }
     if (st.mode === 'scale-b') { finishScale(t, st.scaleA, w); return; }
   }
@@ -592,6 +607,11 @@ function onDown(e) {
 
 function onMove(e) {
   const pos = [e.offsetX, e.offsetY];
+  if (!st.drag && st.mode === 'cursors') {
+    const hc = hitCursor(...pos);
+    canvas.style.cursor = hc ? (hc.axis === 'x' ? 'ew-resize' : 'ns-resize') : 'default';
+    return;
+  }
   if (!st.drag) {
     const hh = hit(...pos);
     const key = hh ? `${hh.kind}${hh.i}` : '';
@@ -610,6 +630,12 @@ function onMove(e) {
     return;
   }
   if (st.drag.crop) { st.cropRect[1] = toWorld(...pos); draw(); return; }
+  if (st.drag.cursor) {
+    const w = toWorld(...pos), d = st.drag.cursor;
+    st.cursors[d.axis][d.i] = d.axis === 'x' ? w[0] : w[1];
+    draw();
+    return;
+  }
   if (st.drag.pan) {
     st.view.ox = st.drag.ox - (pos[0] - st.drag.x) / st.view.s;
     st.view.oy = st.drag.oy + (pos[1] - st.drag.y) / st.view.s;
@@ -630,6 +656,7 @@ function onUp() {
   st.drag = null;
   if (d && d.image) { imageChanged(); return; }
   if (d && d.crop) { draw(); return; }
+  if (d && d.cursor) { renderSide(target()); return; }
   if (!d || d.pan) return;
   if (d.moved && JSON.stringify(app.project) !== d.before) {
     app.history.push(d.before, d.label);
@@ -670,7 +697,7 @@ function onKey(e) {
   const k = e.key;
   const stop = () => { e.preventDefault(); e.stopPropagation(); };
   if (k === 'f' || k === 'F') { stop(); st.fitPending = true; draw(); return; }
-  if (k === 'Escape') { stop(); if (st.mode) { st.mode = null; st.cropRect = null; renderSide(t); } else { st.sel = null; markRow(); } draw(); return; }
+  if (k === 'Escape') { stop(); if (st.mode) { st.mode = null; st.cropRect = null; st.trace = null; renderSide(t); } else { st.sel = null; markRow(); } draw(); return; }
   if (k === 'Enter' && st.mode === 'crop') { stop(); applyCrop(t); return; }
   // Ctrl+V on the canvas: a picture from the clipboard (the page's paste event)
   if ((e.ctrlKey || e.metaKey) && (k === 'v' || k === 'V')) { e.stopPropagation(); return; }
@@ -996,6 +1023,7 @@ function imageSection(t) {
       modeBtn('move-image', '✥ Move', 'Drag the picture to place it (Esc ends)'),
       modeBtn('scale-a', '⤢ Scale', 'Click two points of the picture whose real distance you know, then give it'),
       modeBtn('crop', '✂ Crop', 'Drag a rectangle around what to keep; the rest is thrown away (the scale stays)'),
+      h('button', { class: st.mode === 'cursors' ? 'on' : null, title: 'Two vertical and two horizontal lines to put on known widths and heights: scales X and Y (the aspect ratio too)', onclick: () => (st.mode === 'cursors' ? (st.mode = null, draw(), renderSide(t)) : startCursors(t)) }, '⊞ Cursors'),
       st.mode === 'crop' && st.cropRect ? h('button', { class: 'primary', onclick: () => applyCrop(t) }, '✓ Apply crop') : null,
       h('button', { title: 'Turn the picture by an angle you give', onclick: () => rotateDialog(t) }, '↻ Rotate…')),
     h('div', { class: 'pe-tools' },
@@ -1004,6 +1032,7 @@ function imageSection(t) {
       h('button', { title: 'Move the picture so that its (vertical) axis is on the Z axis, x = 0 — a horizontal axis goes on y = 0', disabled: ax ? null : true, onclick: () => axisToZero(t) }, nearVertical(ax ? ax.angle : 0) ? 'Axis → Z' : 'Axis → X'),
       h('button', { title: 'Move the picture so that the lowest point of the object is on y = 0', onclick: () => baseToZero(t) }, 'Base → 0')),
     h('div', { class: 'pe-tools' },
+      h('button', { class: `primary${st.mode === 'trace' ? ' on' : ''}`, title: 'Trace the outline of the object in the picture and make it the points (a preview first)', onclick: () => startTrace(t) }, '◩ Profile from picture'),
       h('button', { title: 'Save the picture as a PNG with its resolution (dpi) in the file, e.g. in the project folder', onclick: () => savePicture(t) }, '💾 Save picture…'),
       load, paste,
       h('button', { title: 'Remove the picture', onclick: () => { delete app.refImages[key]; originals.delete(key); st.mode = null; imageChanged(); } }, '✕ Remove')),
@@ -1242,6 +1271,204 @@ async function savePicture(t) {
     ref.file = base;
   }
   app.message('ok', `Saved ${ref.file}: ${c.width} × ${c.height} px at ${fmt(dpi)} dpi (${fmt(c.width / dpi * 25.4)} × ${fmt(c.height / dpi * 25.4)} mm).`);
+  imageChanged();
+}
+
+
+// ---------------------------------------------------------------- the profile from the picture (dev5)
+
+/** Enter the trace mode: the picture's grey levels on a copy of at most 1500 px, and Otsu's threshold. */
+function startTrace(t) {
+  const key = imageKey(t);
+  const ref = (app.refImages || {})[key];
+  const c = ref && originalOf(key, ref);
+  if (!c) return;
+  const k = Math.min(1, 1500 / Math.max(c.width, c.height));
+  const w = Math.max(1, Math.round(c.width * k)), hh = Math.max(1, Math.round(c.height * k));
+  const small = document.createElement('canvas');
+  small.width = w; small.height = hh;
+  const g = small.getContext('2d', { willReadFrequently: true });
+  g.drawImage(c, 0, 0, w, hh);
+  const grey = PIC.grey(g.getImageData(0, 0, w, hh).data);
+  const o = PIC.otsu(grey);
+  if (o.contrast < 0.15) { app.message('warning', 'Profile from picture: the object and its background are too alike (too little contrast). A scan on a plain background, or a cropped picture, works best.'); return; }
+  const mm = mmOf(ref, c) / k;
+  const revolved = usersOf(t).some((u) => u.type === 'revolve');
+  st.trace = { key, grey, w, h: hh, mm, x0: ref.x, top: ref.y + hh * mm, threshold: o.threshold, otsu: o.threshold, half: revolved, result: null, note: '' };
+  st.mode = 'trace';
+  st.cropRect = null;
+  computeTrace(t);
+  renderSide(t);
+  draw();
+}
+
+/** The outline for the trace settings: world points (3 decimals), or none with a note. */
+function computeTrace(t) {
+  const tr = st.trace;
+  const ref = (app.refImages || {})[tr.key];
+  const m = PIC.objectMask(tr.grey, tr.w, tr.h, tr.threshold, !!(ref && ref.invert));
+  const loop = PIC.outerOutline(m, tr.w, tr.h);
+  tr.result = null;
+  if (!loop) { tr.note = 'No object at this threshold.'; return; }
+  let pts = loop.map(([x, y]) => [tr.x0 + x * tr.mm, tr.top - y * tr.mm]);
+  if (tr.half) {
+    const xs = pts.map((p) => p[0]);
+    if (Math.max(...xs) <= 0) { tr.note = 'The object is left of the Z axis: nothing at x ≥ 0 (⌖ Find axis, Axis → Z).'; return; }
+    if (Math.min(...xs) >= 0) tr.note = 'The outline does not reach the Z axis: the whole of it is kept (⌖ Find axis, Axis → Z to cut it on the axis).';
+    else { pts = P2.clipRight(pts, 0); tr.note = ''; }
+  } else tr.note = '';
+  const tol = Math.max(Number(app.prefs.profileTraceTol) || 0.2, 0.001);
+  const keep = P2.simplifyClosed(pts, tol);
+  const r3 = (v) => { const x = Math.round(v * 1000) / 1000; return Object.is(x, -0) ? 0 : x; };
+  tr.result = keep.map((i) => [r3(Math.max(tr.half && pts[i][0] < 0 ? 0 : pts[i][0], tr.half ? 0 : -Infinity)), r3(pts[i][1])]);
+  if (tr.result.length < 3) { tr.result = null; tr.note = 'Too small an outline.'; }
+}
+
+function traceSection(t) {
+  const tr = st.trace;
+  const ref = (app.refImages || {})[tr.key];
+  const box = h('div', { class: 'pe-trace' }, h('h4', {}, 'Profile from the picture ', h('small', { text: '— the outline previewed in orange' })));
+  const thr = h('input', { type: 'range', min: '1', max: '254', step: '1', value: String(tr.threshold), title: 'Grey level between object and background (start: Otsu’s automatic one)' });
+  const thrVal = h('span', { class: 'pe-val', text: String(tr.threshold) });
+  thr.addEventListener('input', () => { tr.threshold = Number(thr.value); thrVal.textContent = thr.value; computeTrace(t); draw(); updateTraceInfo(); });
+  const inv = h('button', { class: ref && ref.invert ? 'on' : null, title: 'Swap object and background (normally the object is what the border of the picture is not)', onclick: () => { ref.invert = !ref.invert; computeTrace(t); imageChanged(); } }, '◑ Invert');
+  const auto = h('button', { title: 'Back to the automatic threshold', onclick: () => { tr.threshold = tr.otsu; computeTrace(t); draw(); renderSide(t); } }, 'Auto');
+  const tol = h('input', { type: 'text', value: String(app.prefs.profileTraceTol || 0.2), class: 'pe-r', title: 'Every point of the traced outline stays within this distance (mm) of the profile: larger, fewer points' });
+  tol.addEventListener('change', () => { const v = Number(tol.value); if (!(v > 0)) { tol.value = String(app.prefs.profileTraceTol || 0.2); return; } setPref('profileTraceTol', v); computeTrace(t); draw(); updateTraceInfo(); });
+  const part = h('select', { title: 'For a revolved profile: the half right of the Z axis, closed along it. For a prism: the whole outline.' },
+    h('option', { value: 'half', selected: tr.half ? 'selected' : null }, 'right of the Z axis (x ≥ 0)'),
+    h('option', { value: 'whole', selected: tr.half ? null : 'selected' }, 'whole outline'));
+  part.addEventListener('change', () => { tr.half = part.value === 'half'; computeTrace(t); draw(); updateTraceInfo(); });
+  const info = h('div', { class: 'note pe-trace-info' });
+  const accept = h('button', { class: 'primary', title: 'Replace the points with the traced outline (Undo brings them back)', onclick: () => acceptTrace(t) }, '✓ Replace the points');
+  box.append(
+    h('div', { class: 'pe-res' }, h('label', { text: 'Threshold' }), thr, thrVal, auto, inv),
+    h('div', { class: 'pe-res' }, h('label', { text: 'Tolerance' }), tol, h('label', { text: 'mm' })),
+    h('div', { class: 'pe-res' }, h('label', { text: 'Part' }), part),
+    info,
+    h('div', { class: 'pe-tools' }, accept, h('button', { onclick: () => { st.mode = null; st.trace = null; draw(); renderSide(t); } }, 'Cancel')));
+  function updateTraceInfo() {
+    const r = tr.result;
+    info.textContent = r ? `${r.length} points, ${fmt(Math.max(...r.map((p) => p[0])) - Math.min(...r.map((p) => p[0])))} × ${fmt(Math.max(...r.map((p) => p[1])) - Math.min(...r.map((p) => p[1])))} mm${tr.note ? ` — ${tr.note}` : ''}` : tr.note || 'No outline.';
+    info.classList.toggle('bad', !r);
+    accept.disabled = r ? null : true;
+  }
+  updateTraceInfo();
+  return box;
+}
+
+function acceptTrace(t) {
+  const r = st.trace && st.trace.result;
+  if (!r) return;
+  st.mode = null; st.trace = null; st.sel = null;
+  app.commit(`Profile from picture (${r.length} points)`, (p) => { const l = listIn(p, t); l.splice(0, l.length, ...r.map(([x, y]) => [num(x), num(y)])); });
+  app.message('ok', `The points are the traced outline: ${r.length} points. Undo brings the old ones back.`);
+}
+
+// ---------------------------------------------------------------- measuring cursors (dev5)
+//
+// Two vertical lines and two horizontal ones over the picture: each pair measures a
+// distance; giving the real ones scales the picture, X and Y apart when both are given
+// (the aspect ratio), about the crossing of the first two lines.
+
+function startCursors(t) {
+  const ref = (app.refImages || {})[imageKey(t)];
+  if (!ref) return;
+  const W = ref.w * ref.mm, H = ref.h * ref.mm;
+  if (!st.cursors || st.cursors.key !== imageKey(t)) st.cursors = { key: imageKey(t), x: [ref.x + W * 0.25, ref.x + W * 0.75], y: [ref.y + H * 0.25, ref.y + H * 0.75] };
+  st.mode = 'cursors';
+  draw(); renderSide(t); canvas.focus();
+}
+
+/** The cursor line near a canvas position: { axis: 'x' | 'y', i } or null. */
+function hitCursor(sx, sy) {
+  const c = st.cursors;
+  if (!c) return null;
+  let best = null, bd = 9;
+  c.x.forEach((v, i) => { const d = Math.abs(toScreen([v, 0])[0] - sx); if (d < bd) { bd = d; best = { axis: 'x', i }; } });
+  c.y.forEach((v, i) => { const d = Math.abs(toScreen([0, v])[1] - sy); if (d < bd) { bd = d; best = { axis: 'y', i }; } });
+  return best;
+}
+
+function drawCursors(C) {
+  const c = st.cursors;
+  if (st.mode !== 'cursors' || !c) return;
+  const [w, hh] = size();
+  ctx.save();
+  ctx.lineWidth = 2;
+  const font = parseFloat(C('--ui')) || 16;
+  ctx.font = `bold ${font}px ${C('--mono')}`;
+  ctx.strokeStyle = C('--amber'); ctx.fillStyle = C('--amber');
+  const xs = c.x.map((v) => toScreen([v, 0])[0]);
+  xs.forEach((sx) => { ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, hh); ctx.stroke(); });
+  const dx = `↔ ${fmt(Math.abs(c.x[1] - c.x[0]))} mm`;
+  ctx.fillText(dx, (xs[0] + xs[1]) / 2 - ctx.measureText(dx).width / 2, 40);
+  ctx.beginPath(); ctx.moveTo(xs[0], 48); ctx.lineTo(xs[1], 48); ctx.stroke();
+  ctx.strokeStyle = C('--cyan'); ctx.fillStyle = C('--cyan');
+  const ys = c.y.map((v) => toScreen([0, v])[1]);
+  ys.forEach((sy) => { ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(w, sy); ctx.stroke(); });
+  const dy = `↕ ${fmt(Math.abs(c.y[1] - c.y[0]))} mm`;
+  ctx.fillText(dy, w - ctx.measureText(dy).width - 60, (ys[0] + ys[1]) / 2 + font / 3);
+  ctx.beginPath(); ctx.moveTo(w - 40, ys[0]); ctx.lineTo(w - 40, ys[1]); ctx.stroke();
+  ctx.restore();
+}
+
+function cursorSection(t) {
+  const c = st.cursors;
+  const box = h('div', { class: 'pe-trace' }, h('h4', {}, 'Measuring cursors ', h('small', { text: '— drag the lines onto two known widths and heights' })));
+  const fx = h('input', { type: 'text', class: 'pe-r', placeholder: fmt(Math.abs(c.x[1] - c.x[0])), title: 'The real distance between the two vertical (amber) lines, in mm' });
+  const fy = h('input', { type: 'text', class: 'pe-r', placeholder: fmt(Math.abs(c.y[1] - c.y[0])), title: 'The real distance between the two horizontal (cyan) lines, in mm' });
+  const apply = () => {
+    const vx = fx.value.trim() ? Number(fx.value) : null, vy = fy.value.trim() ? Number(fy.value) : null;
+    if ((vx != null && !(vx > 0)) || (vy != null && !(vy > 0))) { app.message('error', 'The distances must be numbers greater than 0.'); return; }
+    if (vx == null && vy == null) { app.message('info', 'Give at least one real distance.'); return; }
+    applyCursors(t, vx, vy);
+  };
+  [fx, fy].forEach((inp) => inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); }));
+  box.append(
+    h('div', { class: 'pe-res' }, h('label', { text: '↔ amber' }), fx, h('label', { text: 'mm' }), h('label', { text: '↕ cyan' }), fy, h('label', { text: 'mm' })),
+    h('div', { class: 'note', text: 'Both: X and Y are scaled apart (the aspect ratio is corrected). One: the picture is scaled the same both ways. The crossing of the left amber and the lower cyan line stays in place.' }),
+    h('div', { class: 'pe-tools' }, h('button', { class: 'primary', onclick: apply }, '✓ Apply'), h('button', { onclick: () => { st.mode = null; draw(); renderSide(t); } }, 'Close')));
+  return box;
+}
+
+function applyCursors(t, vx, vy) {
+  const key = imageKey(t);
+  const ref = (app.refImages || {})[key];
+  const c = ref && originalOf(key, ref);
+  const cur = st.cursors;
+  if (!c || !cur) return;
+  const dx = Math.abs(cur.x[1] - cur.x[0]), dy = Math.abs(cur.y[1] - cur.y[0]);
+  if (dx < 1e-9 || dy < 1e-9) { app.message('error', 'The lines of a pair are on top of each other.'); return; }
+  let kx = vx != null ? vx / dx : null, ky = vy != null ? vy / dy : null;
+  if (kx == null) kx = ky;
+  if (ky == null) ky = kx;
+  const ax = Math.min(...cur.x), ay = Math.min(...cur.y);
+  const mm = mmOf(ref, c);
+  let canvasOut = c;
+  if (Math.abs(kx - ky) > 1e-9) {
+    // square pixels again: the height is stretched by ky / kx
+    canvasOut = document.createElement('canvas');
+    canvasOut.width = c.width;
+    canvasOut.height = Math.max(1, Math.round((c.height * ky) / kx));
+    const g = canvasOut.getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(c, 0, 0, canvasOut.width, canvasOut.height);
+  }
+  ref.x = ax + (ref.x - ax) * kx;
+  ref.y = ay + (ref.y - ay) * ky;
+  if (ref.axis) {
+    const a = (ref.axis.angle * Math.PI) / 180;
+    const d = [Math.sin(a) * kx, -Math.cos(a) * ky];
+    let ang = (Math.atan2(d[0], -d[1]) * 180) / Math.PI;
+    ang = ((ang % 180) + 180) % 180;
+    ref.axis = { ...ref.axis, p: [ax + (ref.axis.p[0] - ax) * kx, ay + (ref.axis.p[1] - ay) * ky], angle: +ang.toFixed(3) };
+  }
+  cur.x = cur.x.map((v) => ax + (v - ax) * kx);
+  cur.y = cur.y.map((v) => ay + (v - ay) * ky);
+  delete ref.dpi;
+  setOriginal(key, ref, canvasOut, mm * kx);
+  app.message('ok', Math.abs(kx - ky) > 1e-9 ? `Picture scaled ×${fmt(kx)} across and ×${fmt(ky)} up (aspect ratio corrected by ${fmt(ky / kx)}).` : `Picture scaled ×${fmt(kx)}.`);
   imageChanged();
 }
 

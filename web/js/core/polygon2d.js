@@ -54,3 +54,47 @@ export function segmentDistance(p, a, b) {
   const q = [a[0] + t * dx, a[1] + t * dy];
   return { d: Math.hypot(p[0] - q[0], p[1] - q[1]), t, q };
 }
+
+/** The part of a closed outline at x ≥ x0 (Sutherland–Hodgman): the cut runs along x = x0. */
+export function clipRight(pts, x0 = 0) {
+  const out = [];
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i], b = pts[(i + 1) % n];
+    const ina = a[0] >= x0, inb = b[0] >= x0;
+    if (ina) out.push(a);
+    if (ina !== inb) {
+      const t = (x0 - a[0]) / (b[0] - a[0]);
+      out.push([x0, a[1] + t * (b[1] - a[1])]);
+    }
+  }
+  return out;
+}
+
+/**
+ * Ramer–Douglas–Peucker on a closed outline: the indices of the points kept, so that every
+ * point left out is within `tol` of the simplified outline. Split at the two points
+ * farthest apart, so that the closing edge is handled like the others.
+ */
+export function simplifyClosed(pts, tol) {
+  const n = pts.length;
+  if (n <= 3) return pts.map((_, i) => i);
+  // the point farthest from point 0, then the one farthest from that
+  const far = (i0) => { let b = i0, bd = -1; pts.forEach((p, i) => { const d = (p[0] - pts[i0][0]) ** 2 + (p[1] - pts[i0][1]) ** 2; if (d > bd) { bd = d; b = i; } }); return b; };
+  const a = far(0), b = far(a);
+  const keep = new Uint8Array(n);
+  keep[a] = keep[b] = 1;
+  const run = (i, j) => {
+    // the points from i to j (going round), exclusive
+    let best = -1, bd = tol;
+    for (let k = (i + 1) % n; k !== j; k = (k + 1) % n) {
+      const { d } = segmentDistance(pts[k], pts[i], pts[j]);
+      if (d > bd) { bd = d; best = k; }
+    }
+    if (best >= 0) { keep[best] = 1; run(i, best); run(best, j); }
+  };
+  run(a, b); run(b, a);
+  const out = [];
+  for (let i = 0; i < n; i++) if (keep[i]) out.push(i);
+  return out;
+}

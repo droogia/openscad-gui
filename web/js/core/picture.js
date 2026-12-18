@@ -234,3 +234,82 @@ export function straightenTurn(angle, to = 'vertical') {
   if (d > 90) d -= 180;
   return d;
 }
+
+// ---------------------------------------------------------------- the outline of the object (dev5)
+
+/**
+ * The outlines of the object pixels: closed loops [[x, y], …] through the middles of the
+ * pixel edges between object and background (0..w, 0..h; a pixel's corner square cut at
+ * 45°, as marching squares would). Outer outlines and holes alike.
+ */
+export function contours(m, w, h) {
+  const at = (x, y) => (x >= 0 && y >= 0 && x < w && y < h ? m[y * w + x] : 0);
+  // edges between an object pixel and a background one, oriented with the object on the left
+  // (y down): keyed by their start corner
+  const next = new Map();
+  const key = (x, y) => y * (w + 1) + x;
+  const add = (x0, y0, x1, y1) => {
+    const k = key(x0, y0);
+    const l = next.get(k);
+    if (l) l.push(key(x1, y1)); else next.set(k, [key(x1, y1)]);
+  };
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!m[y * w + x]) continue;
+      if (!at(x, y - 1)) add(x + 1, y, x, y);         // top edge, right to left
+      if (!at(x, y + 1)) add(x, y + 1, x + 1, y + 1); // bottom, left to right
+      if (!at(x - 1, y)) add(x, y, x, y + 1);         // left, downwards
+      if (!at(x + 1, y)) add(x + 1, y + 1, x + 1, y); // right, upwards
+    }
+  }
+  const loops = [];
+  const xy = (k) => [k % (w + 1), Math.floor(k / (w + 1))];
+  for (const [start] of next) {
+    while (next.get(start) && next.get(start).length) {
+      const loop = [];
+      let k = start, prev = null;
+      for (let guard = 0; guard < 4 * (w + 1) * (h + 1); guard++) {
+        const outs = next.get(k);
+        if (!outs || !outs.length) break;
+        // at a corner shared by two diagonal pixels, turn the same way every time
+        let i = 0;
+        if (outs.length > 1 && prev != null) {
+          const [px, py] = xy(prev), [cx, cy] = xy(k);
+          const din = [cx - px, cy - py];
+          i = outs.findIndex((o) => { const [ox, oy] = xy(o); const d = [ox - cx, oy - cy]; return din[0] * d[1] - din[1] * d[0] < 0; }); // the sharp turn (towards the object): diagonal pixels stay apart
+          if (i < 0) i = 0;
+        }
+        const n = outs.splice(i, 1)[0];
+        loop.push(xy(k));
+        prev = k;
+        k = n;
+        if (k === start) break;
+      }
+      // the middles of the pixel edges: 45° steps instead of a staircase
+      if (loop.length >= 4) loops.push(straighten(loop.map((p, i) => { const q = loop[(i + 1) % loop.length]; return [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; })));
+    }
+  }
+  return loops;
+}
+
+/** Drop the corners in the middle of straight runs. */
+function straighten(loop) {
+  const out = [];
+  const n = loop.length;
+  for (let i = 0; i < n; i++) {
+    const a = loop[(i - 1 + n) % n], b = loop[i], c = loop[(i + 1) % n];
+    if (Math.abs((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])) > 1e-9) out.push(b);
+  }
+  return out;
+}
+
+/** The outline of the largest object: the loop with the largest area (its holes are ignored). */
+export function outerOutline(m, w, h) {
+  let best = null, ba = 0;
+  for (const l of contours(m, w, h)) {
+    let a = 0;
+    for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; a += p[0] * q[1] - q[0] * p[1]; }
+    if (Math.abs(a) > ba) { ba = Math.abs(a); best = l; }
+  }
+  return best;
+}
