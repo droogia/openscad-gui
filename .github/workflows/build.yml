@@ -5,7 +5,8 @@ name: Build
 # release yet, i.e. on the first push after a version bump. It can also be built by
 # hand from the Actions tab (Run workflow): then it is only an artifact.
 # A version with a dash (v003.0-dev1) is a test build: published as a pre-release, so the
-# last stable release stays marked Latest.
+# last stable release stays marked Latest, and its program is called openscad-gui-dev.exe,
+# so that it can sit next to the stable openscad-gui.exe.
 
 on:
   push:
@@ -65,7 +66,9 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item src-tauri/target/release/openscad-gui.exe dist/
+          # a test build (a dash in the version) is openscad-gui-dev.exe
+          $name = if ('${{ needs.version.outputs.tag }}'.Contains('-')) { 'openscad-gui-dev.exe' } else { 'openscad-gui.exe' }
+          Copy-Item src-tauri/target/release/openscad-gui.exe "dist/$name"
           Get-ChildItem dist
       - uses: actions/upload-artifact@v4
         with:
