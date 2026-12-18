@@ -427,7 +427,8 @@ export function bindUi() {
     if (ctrl && e.shiftKey && k === 'c') return run('copyImage');
     if (ctrl && !e.shiftKey && k === 'c') { if (window.getSelection()?.toString()) return; return run('copy'); } // copying text stays text
     if (ctrl && !e.shiftKey && k === 'x') return run('cut');
-    if (ctrl && !e.shiftKey && k === 'v') return run('paste');
+    // on the Profile tab, Ctrl+V lets the page's paste event look for a picture first (profile-editor.js)
+    if (ctrl && !e.shiftKey && k === 'v') { if (activeTab() === 'profile') return; return run('paste'); }
     if (e.key === 'Delete') return run('delete');
     if (e.key === 'Escape') { if (app.viewport.measureState) stopMeasure(); else if (app.viewport.snapState) stopFaceSnap(); else if (app.viewport.isolate) isolate(true); else app.select([]); return; }
     if (!ctrl && 'xyz'.includes(k) && k.length === 1 && app.viewport.snapState?.mode === 'axis') {

@@ -18,6 +18,8 @@ import { profileLines } from '../core/codegen.js';
 import * as M from '../core/model.js';
 import * as P2 from '../core/polygon2d.js';
 import * as CV from '../core/curves.js';
+import * as PIC from '../core/picture.js';
+import * as B from './backend.js';
 import { $, app } from './state.js';
 import { setPref } from './layout.js';
 import { changed } from './tools.js';
@@ -36,10 +38,12 @@ const st = {
   drag: null,          // { i, before, moved, start: [x, y] } | { pan: true, x, y, ox, oy }
   built: false,
   fitPending: true,
-  mode: null,          // reference picture: 'move-image' | 'scale-a' | 'scale-b'
+  mode: null,          // reference picture: 'move-image' | 'scale-a' | 'scale-b' | 'crop'
   scaleA: null,        // the first point of 'scale-b' (world)
 };
 const imgCache = new Map(); // data URL → HTMLImageElement
+// the full-detail pictures of this session (key → canvas): crops and turns start from them
+const originals = new Map();
 let page, canvas, ctx, bar, side, status;
 
 // ---------------------------------------------------------------- what is edited
@@ -134,6 +138,9 @@ const toWorld = (sx, sy) => { const [w, hh] = size(); return [st.view.ox + (sx -
 
 function fit(pts) {
   const ok = pts.filter(Boolean);
+  // the reference picture too
+  const ref = st.target && (app.refImages || {})[imageKey(st.target)];
+  if (ref) ok.push([ref.x, ref.y], [ref.x + ref.w * ref.mm, ref.y + ref.h * ref.mm]);
   const [w, hh] = size();
   if (!ok.length) { st.view = { ox: 0, oy: 0, s: Math.min(w, hh) / 60 }; return; }
   const xs = ok.map((q) => q[0]), ys = ok.map((q) => q[1]);
@@ -171,6 +178,7 @@ function build() {
   canvas.addEventListener('keydown', onKey);
   canvas.addEventListener('dblclick', onDouble);
   st.built = true;
+  listenForPictures();
   // for the browser checks (tools/browser): the state and the world → canvas transform
   app.profileEditor = { state: st, toScreen: (p) => toScreen(p) };
 }
@@ -211,7 +219,7 @@ function renderBar(t) {
   bar.replaceChildren(
     h('span', { class: 'tb-label', text: 'Edit' }), sel,
     h('span', { class: 'tgroup' },
-      h('button', { title: 'Fit the outline in the view (F)', onclick: () => { st.fitPending = true; draw(); } }, 'Fit'),
+      h('button', { title: 'Fit the outline and the picture in the view (F)', onclick: () => { st.fitPending = true; draw(); } }, 'Fit'),
       snap,
       tog('Numbers', 'profileNumbers', 'Show the point numbers'),
       tog('3D beside', 'profileSplit', 'Show the 3D viewport next to the editor (when the centre column is wide enough), so the objects follow while you drag')),
@@ -367,6 +375,33 @@ function draw() {
       ctx.globalAlpha = 1;
     }
   }
+  const overlay = () => {
+    // the picture's mirror axis, and the crop being drawn (over everything)
+    if (ref && ref.axis) {
+      const a = (ref.axis.angle * Math.PI) / 180, d = [Math.sin(a), -Math.cos(a)];
+      const big = 1e5;
+      const p1 = toScreen([ref.axis.p[0] - d[0] * big, ref.axis.p[1] - d[1] * big]), p2 = toScreen([ref.axis.p[0] + d[0] * big, ref.axis.p[1] + d[1] * big]);
+      ctx.save();
+      ctx.setLineDash([12, 6]);
+      ctx.strokeStyle = '#ff4fd8';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.stroke();
+      ctx.restore();
+    }
+    if (st.cropRect) {
+      const [a, b] = st.cropRect;
+      const p = toScreen([Math.min(a[0], b[0]), Math.max(a[1], b[1])]), q = toScreen([Math.max(a[0], b[0]), Math.min(a[1], b[1])]);
+      ctx.save();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+      const [w2, h2] = size();
+      ctx.fillRect(0, 0, w2, p[1]); ctx.fillRect(0, q[1], w2, h2 - q[1]); ctx.fillRect(0, p[1], p[0], q[1] - p[1]); ctx.fillRect(q[0], p[1], w2 - q[0], q[1] - p[1]);
+      ctx.setLineDash([8, 5]);
+      ctx.strokeStyle = '#ffb000';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(p[0], p[1], q[0] - p[0], q[1] - p[1]);
+      ctx.restore();
+    }
+  };
 
   // grid, with labels
   const step = gridStep(st.view.s);
@@ -477,7 +512,13 @@ function draw() {
     ctx.fillText(label, bx, by + font + 2);
   }
   const sel = st.sel != null && list[st.sel] ? `point ${st.sel + 1}: ${print(list[st.sel][0])}, ${print(list[st.sel][1])}${CV.parseKind(list[st.sel][2]) ? ` ${CV.kindText(list[st.sel][2])}` : ''}${isNumPt(list[st.sel]) ? '' : ' (expression: edit it in the table)'}` : 'no point selected';
-  const modeText = { 'move-image': 'MOVE PICTURE: drag it; Esc ends', 'scale-a': 'SCALE PICTURE: click the first point of a known distance (Esc: cancel)', 'scale-b': 'SCALE PICTURE: click the second point' }[st.mode];
+  overlay();
+  const modeText = {
+    'move-image': 'MOVE PICTURE: drag it; Esc ends',
+    'scale-a': 'SCALE PICTURE: click the first point of a known distance (Esc: cancel)',
+    'scale-b': 'SCALE PICTURE: click the second point',
+    crop: st.cropRect ? 'CROP: Enter or ✓ Apply crop keeps the rectangle; drag again to redraw; Esc cancels' : 'CROP: drag a rectangle around what to keep (Esc: cancel)',
+  }[st.mode];
   status.textContent = modeText || `${sel}   ·   grid ${fmt(step)} mm${curved ? `   ·   ${outline.length} points written` : ''}`;
   status.classList.toggle('mode', !!modeText);
 }
@@ -518,7 +559,8 @@ function onDown(e) {
   const ref = (app.refImages || {})[imageKey(t)];
   if (st.mode && ref) {
     const w = toWorld(...pos);
-    if (st.mode === 'move-image') { st.drag = { image: true, start: w, x: ref.x, y: ref.y }; return; }
+    if (st.mode === 'move-image') { st.drag = { image: true, start: w, x: ref.x, y: ref.y, axis: ref.axis ? [...ref.axis.p] : null }; return; }
+    if (st.mode === 'crop') { st.cropRect = [w, w]; st.drag = { crop: true }; return; }
     if (st.mode === 'scale-a') { st.scaleA = w; st.mode = 'scale-b'; draw(); return; }
     if (st.mode === 'scale-b') { finishScale(t, st.scaleA, w); return; }
   }
@@ -559,9 +601,15 @@ function onMove(e) {
   if (st.drag.image) {
     const ref = (app.refImages || {})[imageKey(target())];
     const w = toWorld(...pos);
-    if (ref) { ref.x = st.drag.x + w[0] - st.drag.start[0]; ref.y = st.drag.y + w[1] - st.drag.start[1]; draw(); }
+    if (ref) {
+      const dx = w[0] - st.drag.start[0], dy = w[1] - st.drag.start[1];
+      ref.x = st.drag.x + dx; ref.y = st.drag.y + dy;
+      if (ref.axis && st.drag.axis) ref.axis.p = [st.drag.axis[0] + dx, st.drag.axis[1] + dy];
+      draw();
+    }
     return;
   }
+  if (st.drag.crop) { st.cropRect[1] = toWorld(...pos); draw(); return; }
   if (st.drag.pan) {
     st.view.ox = st.drag.ox - (pos[0] - st.drag.x) / st.view.s;
     st.view.oy = st.drag.oy + (pos[1] - st.drag.y) / st.view.s;
@@ -581,6 +629,7 @@ function onUp() {
   const d = st.drag;
   st.drag = null;
   if (d && d.image) { imageChanged(); return; }
+  if (d && d.crop) { draw(); return; }
   if (!d || d.pan) return;
   if (d.moved && JSON.stringify(app.project) !== d.before) {
     app.history.push(d.before, d.label);
@@ -621,7 +670,10 @@ function onKey(e) {
   const k = e.key;
   const stop = () => { e.preventDefault(); e.stopPropagation(); };
   if (k === 'f' || k === 'F') { stop(); st.fitPending = true; draw(); return; }
-  if (k === 'Escape') { stop(); if (st.mode) { st.mode = null; renderSide(t); } else { st.sel = null; markRow(); } draw(); return; }
+  if (k === 'Escape') { stop(); if (st.mode) { st.mode = null; st.cropRect = null; renderSide(t); } else { st.sel = null; markRow(); } draw(); return; }
+  if (k === 'Enter' && st.mode === 'crop') { stop(); applyCrop(t); return; }
+  // Ctrl+V on the canvas: a picture from the clipboard (the page's paste event)
+  if ((e.ctrlKey || e.metaKey) && (k === 'v' || k === 'V')) { e.stopPropagation(); return; }
   if (!list || st.sel == null) return;
   if ((k === 's' || k === 'S' || k === 'c' || k === 'C') && !e.ctrlKey && !e.metaKey) {
     stop();
@@ -825,61 +877,204 @@ async function simplifyDialog(t) {
   app.commit(`Simplify (${removed} point${removed === 1 ? '' : 's'} removed)`, (p) => { const l = listIn(p, t); const k = keep.map((i) => l[i]); l.splice(0, l.length, ...k); });
 }
 
-// ---------------------------------------------------------------- the reference picture (dev3)
+// ---------------------------------------------------------------- the reference picture (dev3, dev4)
+//
+// app.refImages[key] = { data (≤ 3000 px, JPEG data URL), w, h (its pixels), mm (mm per
+// pixel), x, y (world position of its bottom-left corner), opacity, name, dpi?: { value,
+// source }, axis?: { p: [x, y] (world), angle (0 vertical, positive: the top leans left),
+// score }, file? }. The full-detail picture of this session is in `originals`.
+
+const STORE_MAX = 3000;
+
+/** The full-detail canvas of a picture (the stored copy when the session has none). */
+function originalOf(key, ref) {
+  let c = originals.get(key);
+  if (c) return c;
+  const img = imgCache.get(ref.data);
+  if (!img || !img.complete) return null;
+  c = document.createElement('canvas');
+  c.width = img.naturalWidth; c.height = img.naturalHeight;
+  c.getContext('2d').drawImage(img, 0, 0);
+  originals.set(key, c);
+  return c;
+}
+
+/** mm per pixel of the full-detail canvas. */
+const mmOf = (ref, c) => (ref.mm * ref.w) / c.width;
+
+/** A new full-detail canvas for the picture: the stored copy is made again from it. */
+function setOriginal(key, ref, c, mmPerPx) {
+  originals.set(key, c);
+  const k = Math.min(1, STORE_MAX / Math.max(c.width, c.height));
+  const w = Math.max(1, Math.round(c.width * k)), hh = Math.max(1, Math.round(c.height * k));
+  const small = document.createElement('canvas');
+  small.width = w; small.height = hh;
+  const g = small.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(c, 0, 0, w, hh);
+  ref.data = small.toDataURL('image/jpeg', 0.9);
+  ref.w = w; ref.h = hh;
+  ref.mm = (mmPerPx * c.width) / w;
+}
+
+/** A picture from a file's bytes (Load, a drop, a paste): its own resolution when it has one. */
+function loadBytes(t, bytes, name) {
+  if (!t) { app.message('info', 'Choose a profile or select a prism / revolved profile first: the picture goes behind its points.'); return; }
+  const type = bytes[0] === 0x89 ? 'image/png' : bytes[0] === 0xff && bytes[1] === 0xd8 ? 'image/jpeg' : '';
+  const url = URL.createObjectURL(new Blob([bytes], type ? { type } : {}));
+  const img = new Image();
+  img.onload = () => {
+    URL.revokeObjectURL(url);
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth; c.height = img.naturalHeight;
+    const g = c.getContext('2d');
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0);
+    const dpi = PIC.readDpi(bytes);
+    const key = imageKey(t);
+    const ref = { opacity: 0.5, name, x: 0, y: 0 };
+    let mm;
+    if (dpi) {
+      // a scan: its real size, the bottom-left corner at 0, 0
+      mm = 25.4 / dpi.dpiX;
+      ref.dpi = { value: +dpi.dpiX.toFixed(2), source: dpi.source };
+      if (Math.abs(dpi.dpiX - dpi.dpiY) > 0.5) app.message('warning', `${name}: ${fmt(dpi.dpiX)} × ${fmt(dpi.dpiY)} dpi, not the same both ways: the horizontal one is used.`);
+    } else {
+      // as wide as 80 % of the view, centred
+      const [vw, vh] = size();
+      mm = Math.min((vw * 0.8) / st.view.s / c.width, (vh * 0.8) / st.view.s / c.height);
+    }
+    setOriginal(key, ref, c, mm);
+    if (!dpi) { ref.x = st.view.ox - (ref.w * ref.mm) / 2; ref.y = st.view.oy - (ref.h * ref.mm) / 2; }
+    app.refImages = app.refImages || {};
+    app.refImages[key] = ref;
+    st.mode = null;
+    app.message('info', dpi
+      ? `Picture ${name}: ${fmt(ref.dpi.value)} dpi (${dpi.source}), ${fmt(c.width * mm)} × ${fmt(c.height * mm)} mm, its bottom-left corner at 0, 0.`
+      : `Picture ${name}: no resolution in the file — use ⤢ Scale (two points of a known distance) and ✥ Move to put it in place.`);
+    if (dpi) { st.view = null; fitPicture(ref); }
+    imageChanged();
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); app.message('error', `${name}: not a picture this program can read (PNG or JPEG).`); };
+  img.src = url;
+}
+
+/** The view shows the whole picture. */
+function fitPicture(ref) {
+  const [w, hh] = size();
+  const W = ref.w * ref.mm, H = ref.h * ref.mm;
+  st.view = { ox: ref.x + W / 2, oy: ref.y + H / 2, s: Math.min((w - 60) / W, (hh - 60) / H) };
+  st.fitPending = false;
+}
 
 function imageSection(t) {
   const key = imageKey(t);
   const ref = (app.refImages || {})[key];
   const box = h('div', { class: 'pe-image' }, h('h4', {}, 'Picture ', h('small', { text: '— behind the points, to trace an outline' })));
-  const load = h('button', { title: 'A photo or drawing (PNG, JPEG…) to trace; kept in the .scadgui.json, not in the .scad', onclick: () => loadImage(t) }, ref ? 'Replace…' : 'Load…');
-  if (!ref) { box.append(h('div', { class: 'pe-tools' }, load)); return box; }
+  const load = h('button', { title: 'A photo or scan (PNG, JPEG) to trace; a scan’s resolution gives its real size. Also: drop a picture file on the canvas, or Ctrl+V on the canvas.', onclick: () => pickPicture(t) }, ref ? 'Replace…' : 'Load…');
+  const paste = h('button', { title: 'A picture from the clipboard (also: Ctrl+V on the canvas)', onclick: () => pasteFromClipboard(t) }, '📋 Paste');
+  if (!ref) {
+    box.append(h('div', { class: 'pe-tools' }, load, paste),
+      h('div', { class: 'note', text: 'Or drop a picture file on the canvas, or press Ctrl+V on it.' }));
+    return box;
+  }
   const op = h('input', { type: 'range', min: '0.05', max: '1', step: '0.05', value: String(ref.opacity ?? 0.5), title: 'How strongly the picture shows' });
   op.addEventListener('input', () => { ref.opacity = Number(op.value); draw(); });
   op.addEventListener('change', () => imageChanged());
-  const modeBtn = (mode, label, title) => h('button', { class: st.mode === mode || (mode === 'scale-a' && st.mode === 'scale-b') ? 'on' : null, title, onclick: () => { st.mode = st.mode === mode ? null : mode; st.scaleA = null; draw(); renderSide(target()); canvas.focus(); } }, label);
+  const modeBtn = (mode, label, title) => h('button', {
+    class: st.mode === mode || (mode === 'scale-a' && st.mode === 'scale-b') ? 'on' : null, title,
+    onclick: () => { st.mode = st.mode === mode || (mode === 'scale-a' && st.mode === 'scale-b') ? null : mode; st.scaleA = null; st.cropRect = null; draw(); renderSide(target()); canvas.focus(); },
+  }, label);
+  const straightTo = h('select', { title: 'Straighten makes the axis vertical (for revolved profiles) or horizontal' },
+    h('option', { value: 'vertical', selected: (app.prefs.profileStraighten || 'vertical') === 'vertical' ? 'selected' : null }, 'vertical'),
+    h('option', { value: 'horizontal', selected: app.prefs.profileStraighten === 'horizontal' ? 'selected' : null }, 'horizontal'));
+  straightTo.addEventListener('change', () => setPref('profileStraighten', straightTo.value));
+  const ax = ref.axis;
+  const axisLine = ax ? `Axis: symmetry ${Math.round(ax.score * 100)} %, ${axisTilt(ax.angle) === 0 ? (isVertical(ax.angle) ? 'vertical' : 'horizontal') : `${fmt(Math.abs(axisTilt(ax.angle)))}° from ${nearVertical(ax.angle) ? 'vertical' : 'horizontal'}`}` : 'No axis yet: ⌖ Find axis.';
   box.append(
     h('div', { class: 'pe-tools' },
       modeBtn('move-image', '✥ Move', 'Drag the picture to place it (Esc ends)'),
       modeBtn('scale-a', '⤢ Scale', 'Click two points of the picture whose real distance you know, then give it'),
-      load,
-      h('button', { title: 'Remove the picture', onclick: () => { delete app.refImages[key]; st.mode = null; imageChanged(); } }, '✕ Remove')),
+      modeBtn('crop', '✂ Crop', 'Drag a rectangle around what to keep; the rest is thrown away (the scale stays)'),
+      st.mode === 'crop' && st.cropRect ? h('button', { class: 'primary', onclick: () => applyCrop(t) }, '✓ Apply crop') : null,
+      h('button', { title: 'Turn the picture by an angle you give', onclick: () => rotateDialog(t) }, '↻ Rotate…')),
+    h('div', { class: 'pe-tools' },
+      h('button', { title: 'Find the mirror axis of the object in the picture (object and background are told apart by contrast)', onclick: () => findAxis(t) }, '⌖ Find axis'),
+      h('button', { title: 'Turn the picture so that its axis is vertical (or horizontal)', disabled: ax ? null : true, onclick: () => straighten(t) }, '⟂ Straighten'), straightTo,
+      h('button', { title: 'Move the picture so that its (vertical) axis is on the Z axis, x = 0 — a horizontal axis goes on y = 0', disabled: ax ? null : true, onclick: () => axisToZero(t) }, nearVertical(ax ? ax.angle : 0) ? 'Axis → Z' : 'Axis → X'),
+      h('button', { title: 'Move the picture so that the lowest point of the object is on y = 0', onclick: () => baseToZero(t) }, 'Base → 0')),
+    h('div', { class: 'pe-tools' },
+      h('button', { title: 'Save the picture as a PNG with its resolution (dpi) in the file, e.g. in the project folder', onclick: () => savePicture(t) }, '💾 Save picture…'),
+      load, paste,
+      h('button', { title: 'Remove the picture', onclick: () => { delete app.refImages[key]; originals.delete(key); st.mode = null; imageChanged(); } }, '✕ Remove')),
     h('div', { class: 'pe-res' }, h('label', { text: 'Opacity' }), op),
-    h('div', { class: 'note', text: `${ref.w} × ${ref.h} px, ${fmt(ref.mm)} mm per pixel (${fmt(ref.w * ref.mm)} × ${fmt(ref.h * ref.mm)} mm)` }));
+    h('div', { class: 'note', text: `${axisLine}` }),
+    h('div', { class: 'note', text: `${ref.name ? `${ref.name}: ` : ''}${fmt(ref.w * ref.mm)} × ${fmt(ref.h * ref.mm)} mm, ${ref.dpi ? `${fmt(ref.dpi.value)} dpi from the file` : `${fmt(25.4 / mmOf(ref, originalOf(key, ref) || { width: ref.w }))} dpi`}${originals.has(key) ? '' : ' (reopened: the stored copy, up to 3000 px)'}` }));
   return box;
 }
 
-/** Choose a picture; it is reduced to 2000 px at most and placed over the view. */
-function loadImage(t) {
-  const input = h('input', { type: 'file', accept: 'image/*' });
-  input.addEventListener('change', () => {
-    const f = input.files && input.files[0];
-    if (!f) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
-        const w = Math.max(1, Math.round(img.naturalWidth * k)), hh = Math.max(1, Math.round(img.naturalHeight * k));
-        const c = document.createElement('canvas');
-        c.width = w; c.height = hh;
-        const g = c.getContext('2d');
-        g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, hh);
-        g.drawImage(img, 0, 0, w, hh);
-        const data = c.toDataURL('image/jpeg', 0.85);
-        // as wide as 80 % of the view, centred
-        const [vw, vh] = size();
-        const mm = Math.min((vw * 0.8) / st.view.s / w, (vh * 0.8) / st.view.s / hh);
-        app.refImages = app.refImages || {};
-        app.refImages[imageKey(t)] = { data, w, h: hh, mm, x: st.view.ox - (w * mm) / 2, y: st.view.oy - (hh * mm) / 2, opacity: 0.5, name: f.name };
-        app.message('info', `Picture ${f.name}: use ⤢ Scale (two points of a known distance) and ✥ Move to put it in place.`);
-        imageChanged();
-      };
-      img.onerror = () => app.message('error', `${f.name}: not a picture this browser can read.`);
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(f);
-  });
-  input.click();
+// an axis within half a degree counts as straight (finding it again after Straighten wobbles a little)
+const STRAIGHT = 0.5;
+const axisTilt = (a) => { const v = PIC.straightenTurn(a, 'vertical'), hz = PIC.straightenTurn(a, 'horizontal'); const t = Math.abs(v) <= Math.abs(hz) ? v : hz; return Math.abs(t) < STRAIGHT ? 0 : t; };
+const nearVertical = (a) => Math.abs(PIC.straightenTurn(a, 'vertical')) <= 45;
+const isVertical = (a) => Math.abs(PIC.straightenTurn(a, 'vertical')) < STRAIGHT;
+
+function pickPicture(t) {
+  B.pickBinary('image/png,image/jpeg,.png,.jpg,.jpeg').then((f) => { if (f) loadBytes(t, f.bytes, f.name); });
+}
+
+/** The 📋 Paste button: the Clipboard API (the browser may ask once). */
+async function pasteFromClipboard(t) {
+  try {
+    for (const item of await navigator.clipboard.read()) {
+      const type = item.types.find((x) => x.startsWith('image/'));
+      if (type) { loadBytes(t, new Uint8Array(await (await item.getType(type)).arrayBuffer()), 'pasted picture'); return; }
+    }
+    app.message('info', 'There is no picture in the clipboard.');
+  } catch (e) {
+    app.message('warning', `The clipboard cannot be read here (${e.message}): press Ctrl+V on the canvas instead.`);
+  }
+}
+
+/** A picture pasted (Ctrl+V) while the Profile tab is shown; anything else goes to the usual Paste. */
+function onPaste(e) {
+  if (!page || !page.classList.contains('active') || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return;
+  const items = [...(e.clipboardData?.items || [])];
+  const item = items.find((x) => x.kind === 'file' && x.type.startsWith('image/'));
+  e.preventDefault();
+  if (!item) { app.run('paste'); return; }
+  item.getAsFile().arrayBuffer().then((buf) => loadBytes(target(), new Uint8Array(buf), 'pasted picture'));
+}
+
+/** A picture file dropped on the editor (the browser; the desktop app goes through onDesktopDrop). */
+function onDrop(e) {
+  const f = [...(e.dataTransfer?.files || [])].find((x) => /^image\//.test(x.type) || /\.(png|jpe?g)$/i.test(x.name));
+  if (!f) return;
+  e.preventDefault();
+  f.arrayBuffer().then((buf) => loadBytes(target(), new Uint8Array(buf), f.name));
+}
+
+/** The desktop app: files dropped on the window come as paths. */
+function onDesktopDrop(paths) {
+  if (!page || !page.classList.contains('active')) return false;
+  const p = paths.find((x) => /\.(png|jpe?g)$/i.test(x));
+  if (!p) return false;
+  B.readBase64(p).then((b64) => {
+    const bin = atob(b64), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    loadBytes(target(), bytes, p.split(/[\\/]/).pop());
+  }, (err) => app.message('error', `${p}: ${err}`));
+  return true;
+}
+
+function listenForPictures() {
+  document.addEventListener('paste', onPaste);
+  page.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+  page.addEventListener('drop', onDrop);
+  const wv = window.__TAURI__ && window.__TAURI__.webview;
+  if (wv && wv.getCurrentWebview) {
+    wv.getCurrentWebview().onDragDropEvent((ev) => { if (ev.payload && ev.payload.type === 'drop') onDesktopDrop(ev.payload.paths || []); }).catch(() => {});
+  }
 }
 
 /** The second point of Scale: the real distance between the two clicks. */
@@ -895,7 +1090,158 @@ async function finishScale(t, a, b) {
   ref.x = a[0] + (ref.x - a[0]) * k;
   ref.y = a[1] + (ref.y - a[1]) * k;
   ref.mm *= k;
+  if (ref.axis) ref.axis.p = [a[0] + (ref.axis.p[0] - a[0]) * k, a[1] + (ref.axis.p[1] - a[1]) * k];
+  delete ref.dpi;
   app.message('ok', `Picture scaled ×${fmt(k)}: ${fmt(ref.mm)} mm per pixel.`);
+  imageChanged();
+}
+
+/** Keep only the rectangle: the rest is gone, what is kept stays in place and at its scale. */
+function applyCrop(t) {
+  const key = imageKey(t);
+  const ref = (app.refImages || {})[key];
+  const c = ref && originalOf(key, ref);
+  const r = st.cropRect;
+  st.mode = null; st.cropRect = null;
+  if (!c || !r) { draw(); renderSide(t); return; }
+  const mm = mmOf(ref, c);
+  const top = ref.y + c.height * mm;
+  let x0 = Math.floor((Math.min(r[0][0], r[1][0]) - ref.x) / mm), x1 = Math.ceil((Math.max(r[0][0], r[1][0]) - ref.x) / mm);
+  let y0 = Math.floor((top - Math.max(r[0][1], r[1][1])) / mm), y1 = Math.ceil((top - Math.min(r[0][1], r[1][1])) / mm);
+  x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(c.width, x1); y1 = Math.min(c.height, y1);
+  if (x1 - x0 < 4 || y1 - y0 < 4) { app.message('info', 'Crop: the rectangle is (almost) outside the picture.'); draw(); renderSide(t); return; }
+  const out = document.createElement('canvas');
+  out.width = x1 - x0; out.height = y1 - y0;
+  out.getContext('2d').drawImage(c, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+  ref.x += x0 * mm;
+  ref.y = top - y1 * mm;
+  setOriginal(key, ref, out, mm);
+  app.message('ok', `Picture cropped to ${out.width} × ${out.height} px (${fmt(out.width * mm)} × ${fmt(out.height * mm)} mm).`);
+  imageChanged();
+}
+
+/** Turn the picture by `deg` (clockwise on the screen) about its centre; the axis turns with it. */
+function rotatePicture(t, deg) {
+  const key = imageKey(t);
+  const ref = (app.refImages || {})[key];
+  const c = ref && originalOf(key, ref);
+  if (!c || !deg) return;
+  const mm = mmOf(ref, c);
+  const r = (deg * Math.PI) / 180, cos = Math.abs(Math.cos(r)), sin = Math.abs(Math.sin(r));
+  const W = Math.ceil(c.width * cos + c.height * sin), H = Math.ceil(c.width * sin + c.height * cos);
+  const out = document.createElement('canvas');
+  out.width = W; out.height = H;
+  const g = out.getContext('2d');
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, H);
+  g.translate(W / 2, H / 2); g.rotate(r); g.drawImage(c, -c.width / 2, -c.height / 2);
+  // the centre stays where it is
+  const cx = ref.x + (c.width * mm) / 2, cy = ref.y + (c.height * mm) / 2;
+  ref.x = cx - (W * mm) / 2; ref.y = cy - (H * mm) / 2;
+  if (ref.axis) {
+    // clockwise on the screen is clockwise in the world (y up) too
+    const px = ref.axis.p[0] - cx, py = ref.axis.p[1] - cy;
+    ref.axis.p = [cx + px * Math.cos(r) + py * Math.sin(r), cy - px * Math.sin(r) + py * Math.cos(r)];
+    ref.axis.angle = ((((ref.axis.angle - deg) % 180) + 180) % 180);
+    if (Math.abs(ref.axis.angle) < 1e-6 || Math.abs(ref.axis.angle - 180) < 1e-6) ref.axis.angle = 0;
+    if (Math.abs(ref.axis.angle - 90) < 1e-6) ref.axis.angle = 90;
+  }
+  setOriginal(key, ref, out, mm);
+  imageChanged();
+}
+
+async function rotateDialog(t) {
+  const v = await promptText('Rotate the picture', 'Angle in degrees (positive: clockwise)', '90', (x) => (Number.isFinite(Number(x)) && x.trim() !== '' ? null : 'a number'));
+  if (v == null) return;
+  rotatePicture(t, Number(v));
+  app.message('ok', `Picture turned ${fmt(Number(v))}°.`);
+}
+
+/** Object and background of the picture, on a copy of at most 900 px: { m, w, h, mm, top, contrast }. */
+function maskOf(key, ref) {
+  const c = originalOf(key, ref);
+  if (!c) return null;
+  const k = Math.min(1, 900 / Math.max(c.width, c.height));
+  const w = Math.max(1, Math.round(c.width * k)), hh = Math.max(1, Math.round(c.height * k));
+  const small = document.createElement('canvas');
+  small.width = w; small.height = hh;
+  const g = small.getContext('2d', { willReadFrequently: true });
+  g.drawImage(c, 0, 0, w, hh);
+  const grey = PIC.grey(g.getImageData(0, 0, w, hh).data);
+  const o = PIC.otsu(grey);
+  const mm = mmOf(ref, c) / k;
+  return { m: PIC.objectMask(grey, w, hh, o.threshold, !!ref.invert), w, h: hh, mm, top: ref.y + hh * mm, contrast: o.contrast };
+}
+
+function findAxis(t) {
+  const key = imageKey(t);
+  const ref = (app.refImages || {})[key];
+  const k = ref && maskOf(key, ref);
+  if (!k) return;
+  if (k.contrast < 0.15) { app.message('warning', 'Find axis: the object and its background are too alike (too little contrast).'); return; }
+  const r = PIC.findAxis(k.m, k.w, k.h, app.prefs.profileStraighten || 'vertical');
+  if (!r) { app.message('warning', 'Find axis: no object found in the picture.'); return; }
+  ref.axis = { p: [ref.x + r.c[0] * k.mm, k.top - r.c[1] * k.mm], angle: +r.angle.toFixed(3), score: +r.score.toFixed(3) };
+  app.message(r.score > 0.9 ? 'ok' : 'warning', `Axis found: symmetry ${Math.round(r.score * 100)} %${r.score > 0.9 ? '' : ' — the object is not very symmetrical (or the background is uneven)'}.`);
+  imageChanged();
+}
+
+function straighten(t) {
+  const ref = (app.refImages || {})[imageKey(t)];
+  if (!ref || !ref.axis) return;
+  const turn = PIC.straightenTurn(ref.axis.angle, app.prefs.profileStraighten || 'vertical');
+  if (Math.abs(turn) < STRAIGHT) { ref.axis.angle = (app.prefs.profileStraighten || 'vertical') === 'vertical' ? 0 : 90; app.message('info', 'The axis is already straight.'); imageChanged(); return; }
+  rotatePicture(t, turn);
+  app.message('ok', `Picture turned ${fmt(turn)}°: the axis is ${app.prefs.profileStraighten || 'vertical'}.`);
+}
+
+function axisToZero(t) {
+  const ref = (app.refImages || {})[imageKey(t)];
+  if (!ref || !ref.axis) return;
+  if (axisTilt(ref.axis.angle) !== 0) { app.message('warning', `The axis is ${fmt(Math.abs(axisTilt(ref.axis.angle)))}° off: ⟂ Straighten first.`); return; }
+  if (isVertical(ref.axis.angle)) { const dx = -ref.axis.p[0]; ref.x += dx; ref.axis.p[0] = 0; ref.axis.angle = 0; app.message('ok', 'The axis is on the Z axis (x = 0).'); }
+  else { const dy = -ref.axis.p[1]; ref.y += dy; ref.axis.p[1] = 0; ref.axis.angle = 90; app.message('ok', 'The axis is on the X axis (y = 0).'); }
+  imageChanged();
+}
+
+function baseToZero(t) {
+  const key = imageKey(t);
+  const ref = (app.refImages || {})[key];
+  const k = ref && maskOf(key, ref);
+  if (!k) return;
+  const box = PIC.maskBox(k.m, k.w, k.h);
+  if (!box || k.contrast < 0.15) { app.message('warning', 'Base → 0: no object found in the picture (too little contrast).'); return; }
+  const base = k.top - (box.y1 + 1) * k.mm;
+  ref.y -= base;
+  if (ref.axis) ref.axis.p[1] -= base;
+  app.message('ok', 'The lowest point of the object is on y = 0.');
+  imageChanged();
+}
+
+/** The full-detail picture as a PNG with its resolution, where the user says (the project folder first). */
+async function savePicture(t) {
+  const key = imageKey(t);
+  const ref = (app.refImages || {})[key];
+  const c = ref && originalOf(key, ref);
+  if (!c) return;
+  const dpi = 25.4 / mmOf(ref, c);
+  const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
+  const bytes = PIC.setPngDpi(new Uint8Array(await blob.arrayBuffer()), dpi);
+  const base = `${app.file.name || 'untitled'}-${t.kind === 'profile' ? t.name : 'points'}.png`;
+  if (B.isDesktop) {
+    const dir = app.file.scadPath ? app.file.scadPath.replace(/[\\/][^\\/]*$/, '') : null;
+    const path = await B.saveDialog(dir ? `${dir}${app.file.scadPath.includes('\\') ? '\\' : '/'}${base}` : base, [{ name: 'PNG picture', extensions: ['png'] }], 'Save the picture');
+    if (!path) return;
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    await B.writeBase64(path, btoa(bin));
+    ref.file = path.split(/[\\/]/).pop();
+  } else {
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+    B.downloadUrl(base, url);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    ref.file = base;
+  }
+  app.message('ok', `Saved ${ref.file}: ${c.width} × ${c.height} px at ${fmt(dpi)} dpi (${fmt(c.width / dpi * 25.4)} × ${fmt(c.height / dpi * 25.4)} mm).`);
   imageChanged();
 }
 
