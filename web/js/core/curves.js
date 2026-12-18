@@ -78,7 +78,7 @@ export function bake(ctrl, res = DEFAULT_RES) {
     const room = (j, other) => len(sub(at(j), P[i])) * (fillet[(j + n) % n] ? 0.5 : 1) * (other ? 1 : 1);
     const avail = Math.min(room(i - 1), room(i + 1));
     let t = f.r / Math.tan(f.theta / 2);
-    if (t > avail + 1e-9) {
+    if (t > avail * (1 + 1e-6) + 1e-6) { // stored numbers have 6 decimals
       const r = avail * Math.tan(f.theta / 2);
       warnings.push(`point ${i + 1}: round ${+f.r.toFixed(3)} does not fit between its edges: ${+r.toFixed(3)} is used`);
       f.r = r;
@@ -132,6 +132,56 @@ export function bake(ctrl, res = DEFAULT_RES) {
   }
   if (out.length > 1 && out[0][0] === out[out.length - 1][0] && out[0][1] === out[out.length - 1][1]) out.pop();
   return { points: out, warnings };
+}
+
+/**
+ * Fillet (v003.0): each corner point in `idx` gets a corner point on each of its edges,
+ * at distance d from it, and becomes round with the radius whose arc ends exactly on them
+ * (r = d · tan(α/2), α the angle between the edges). d is cut to half the shorter edge.
+ * A point is refused when it, or a neighbour, is not a corner, or when its edges are in
+ * line. ctrl: [[x, y, kind?], …] numbers. Returns { points, done: [new index of each
+ * rounded point], refused: [{ i, why }], cut: [{ i, d }] } (i: original index).
+ */
+export function filletCorners(ctrl, idx, d) {
+  const n = ctrl.length;
+  const at = (i) => ctrl[(i + n) % n];
+  const plan = new Map(), refused = [], cut = [];
+  for (const i of [...new Set(idx)].sort((a, b) => a - b)) {
+    const P = ctrl[i];
+    if (!P) continue;
+    if (parseKind(P[2])) { refused.push({ i, why: `already ${kindText(P[2])}` }); continue; }
+    const bad = [i - 1, i + 1].find((j) => parseKind(at(j)[2]));
+    if (bad !== undefined) { refused.push({ i, why: `its neighbour ${((bad + n) % n) + 1} is ${kindText(at(bad)[2])}, not a corner` }); continue; }
+    const a = sub(at(i - 1), P), b = sub(at(i + 1), P);
+    const la = len(a), lb = len(b);
+    if (la < 1e-9 || lb < 1e-9) { refused.push({ i, why: 'it sits on its neighbour' }); continue; }
+    const u = norm(a), v = norm(b);
+    const theta = Math.acos(Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1])));
+    if (theta < 1e-3 || Math.PI - theta < 1e-3) { refused.push({ i, why: 'its edges are in line: no corner to round' }); continue; }
+    const t = Math.min(d, la / 2, lb / 2);
+    if (t < d - 1e-9) cut.push({ i, d: +t.toFixed(6) });
+    plan.set(i, { u, v, t, r: t * Math.tan(theta / 2) });
+  }
+  const r6 = (x) => { const y = +x.toFixed(6); return Object.is(y, -0) ? 0 : y; };
+  const out = [], done = [];
+  const push = (q) => {
+    const last = out[out.length - 1];
+    // two corners cut to half of the edge they share give the same point once
+    if (last && last.length === 2 && q.length === 2 && last[0] === q[0] && last[1] === q[1]) return;
+    out.push(q);
+  };
+  for (let i = 0; i < n; i++) {
+    const f = plan.get(i), P = ctrl[i];
+    if (!f) { push(P.slice()); continue; }
+    push([r6(P[0] + f.u[0] * f.t), r6(P[1] + f.u[1] * f.t)]);
+    done.push(out.length);
+    push([P[0], P[1], `r${r6(f.r)}`]);
+    push([r6(P[0] + f.v[0] * f.t), r6(P[1] + f.v[1] * f.t)]);
+  }
+  // the last point added may be the same as the first
+  const f0 = out[0], fl = out[out.length - 1];
+  if (out.length > 3 && f0.length === 2 && fl.length === 2 && f0[0] === fl[0] && f0[1] === fl[1]) { out.pop(); }
+  return { points: out, done, refused, cut };
 }
 
 /**

@@ -398,3 +398,39 @@ test('curves: a traced outline fitted with smooth points stays within the tolera
     assert.ok(d <= 0.2 + 1e-9, `${p} is ${d} away`);
   }
 });
+
+test('fillet: corner points at distance d, round point whose arc ends on them', async () => {
+  const CV = await import('../web/js/core/curves.js');
+  const sq = [[0, 0], [10, 0], [10, 10], [0, 10]];
+  const r = CV.filletCorners(sq, [2], 3);
+  assert.deepEqual(r.points, [[0, 0], [10, 0], [10, 7], [10, 10, 'r3'], [7, 10], [0, 10]]);
+  assert.deepEqual(r.done, [3]);
+  // the baked arc starts and ends on the new points, with no warning
+  const b = CV.bake(r.points);
+  assert.deepEqual(b.warnings, []);
+  assert.ok(b.points.some((p) => p[0] === 10 && p[1] === 7) && b.points.some((p) => p[0] === 7 && p[1] === 10));
+  assert.ok(!b.points.some((p) => p[0] === 10 && p[1] === 10));
+  // 60° corner: r = d · tan(30°)
+  const tri = [[0, 0], [10, 0], [5, 10 * Math.sin(Math.PI / 3)]];
+  const t = CV.filletCorners(tri, [0], 2);
+  assert.equal(t.points[1][2], `r${+(2 * Math.tan(Math.PI / 6)).toFixed(6)}`);
+  assert.deepEqual(CV.bake(t.points).warnings, []);
+});
+
+test('fillet: refused points, distance cut to half an edge, shared edge', async () => {
+  const CV = await import('../web/js/core/curves.js');
+  const sq = [[0, 0], [10, 0], [10, 10], [0, 10, 's']];
+  const r = CV.filletCorners(sq, [0, 1, 3], 2);
+  assert.deepEqual(r.refused.map((x) => x.i), [0, 3]);
+  assert.match(r.refused[0].why, /neighbour 4 is smooth/);
+  assert.match(r.refused[1].why, /already smooth/);
+  assert.equal(r.done.length, 1);
+  // in line
+  assert.match(CV.filletCorners([[0, 0], [5, 0], [10, 0], [5, 5]], [1], 1).refused[0].why, /in line/);
+  // too long: cut to half of the shorter edge; two neighbours share the midpoint once
+  const all = CV.filletCorners([[0, 0], [4, 0], [4, 4], [0, 4]], [0, 1, 2, 3], 5);
+  assert.equal(all.cut.length, 4);
+  assert.equal(all.points.length, 8);
+  assert.deepEqual(all.points.filter((p) => p[2]).map((p) => p[2]), ['r2', 'r2', 'r2', 'r2']);
+  assert.equal(CV.bake(all.points).warnings.length, 0);
+});

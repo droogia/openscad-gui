@@ -31,7 +31,7 @@ export const SHORTCUTS = [
   ] },
   { group: 'Profile tab', rows: [
     ['Drag · click an edge', 'Move a point (Alt: no snap) · add one; Ctrl+click: select several'],
-    ['Del · Tab · arrows · S / C', 'Remove · next · nudge (Shift ×10) · smooth / corner'],
+    ['Del · Tab · arrows · S / C · R', 'Remove · next · nudge (Shift ×10) · smooth / corner · fillet…'],
     ['Ctrl+V, drop · Ctrl+Shift+drag', 'A picture behind the points · move the picture alone'],
   ] },
   { group: 'Mouse', rows: [

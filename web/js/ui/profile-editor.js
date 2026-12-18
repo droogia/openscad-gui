@@ -236,7 +236,7 @@ function renderBar(t) {
       snap,
       tog('Numbers', 'profileNumbers', 'Show the point numbers'),
       tog('3D beside', 'profileSplit', 'Show the 3D viewport next to the editor (when the centre column is wide enough), so the objects follow while you drag')),
-    h('span', { class: 'pe-help', text: 'Drag a point · click an edge to add one · Del removes · S smooth, C corner · wheel zooms · right-drag or drag the background pans' }),
+    h('span', { class: 'pe-help', text: 'Drag a point · click an edge to add one · Del removes · S smooth, C corner, R fillet · wheel zooms · right-drag or drag the background pans' }),
   );
 }
 
@@ -779,6 +779,7 @@ function onKey(e) {
     setKinds(t, list, k.toLowerCase() === 's' ? 's' : null);
     return;
   }
+  if ((k === 'r' || k === 'R') && !e.ctrlKey && !e.metaKey) { stop(); filletDialog(t); return; }
   if (k === 'Delete' || k === 'Backspace') { stop(); removePoints(t, selection()); return; }
   if (k === 'Tab') { stop(); clickPoint((st.sel + (e.shiftKey ? list.length - 1 : 1)) % list.length, false); markRow(); draw(); return; }
   const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[k];
@@ -955,6 +956,8 @@ function curveSection(t, list) {
   rad.addEventListener('change', () => { if (kind.value !== 'r') kind.value = 'r'; apply(); });
   const label = !sel.length ? 'No point selected' : sel.length === 1 ? `Point ${sel[0] + 1}` : `${sel.length} points`;
   box.append(h('div', { class: 'pe-kind' }, h('label', { text: label }), kind, rad));
+  box.append(h('div', { class: 'pe-kind' }, h('label'),
+    h('button', { title: 'Round the selected corners by a distance (key R): a corner point is added on each edge at that distance, and the corner becomes round with the arc ending on them', disabled: sel.length ? null : true, onclick: () => filletDialog(t) }, '◜ Fillet…')));
   if (M.isCurved(pr)) {
     const res = pr.res || CV.DEFAULT_RES;
     const field = (key, label, title) => {
@@ -971,6 +974,39 @@ function curveSection(t, list) {
       ...field('angle', 'Max angle', 'Largest turn between two pieces of a curve, in degrees')));
   }
   return box;
+}
+
+/** Fillet the selected corners by a distance (v003.0). */
+async function filletDialog(t) {
+  const list = listIn(app.project, t);
+  if (!list) return;
+  if (t.kind !== 'profile') { app.message('info', 'Curves belong to profiles: “Make profile…” first.'); return; }
+  const sel = selection().filter((i) => list[i]);
+  if (!sel.length) { app.message('info', 'Fillet: select the corners to round first (Ctrl+click for several).'); return; }
+  const expr = list.findIndex((pt) => !isNumPt(pt));
+  if (expr >= 0) { app.message('error', `Fillet: point ${expr + 1} holds an expression, and a profile with curves holds plain numbers only.`); return; }
+  const d = await formDialog(sel.length > 1 ? `Fillet ${sel.length} corners` : `Fillet point ${sel[0] + 1}`, (form) => {
+    const inp = h('input', { type: 'text', value: String(app.prefs.profileFilletDist || 2) });
+    form.append(h('label', { text: 'Distance' }), inp,
+      h('div', { class: 'hint', text: 'From the corner to the new point on each edge (mm). It is cut to half of the shorter edge.' }));
+    return () => { const v = Number(inp.value); return v > 0 ? v : { error: 'a number greater than 0' }; };
+  }, 'Fillet');
+  if (!d) return;
+  setPref('profileFilletDist', d);
+  const ctrl = list.map((pt) => [pt[0].v, pt[1].v, ...pt.slice(2)]);
+  const res = CV.filletCorners(ctrl, sel, d);
+  for (const x of res.refused) app.message('warning', `Fillet: point ${x.i + 1} left as it is: ${x.why}.`);
+  for (const x of res.cut) app.message('warning', `Fillet: point ${x.i + 1}: the distance is cut to ${x.d} (half of its shorter edge).`);
+  if (!res.done.length) return;
+  st.sel = res.done[0];
+  st.multi = new Set(res.done);
+  const what = res.done.length > 1 ? `Fillet ${res.done.length} corners` : `Fillet point ${sel.find((i) => !res.refused.some((x) => x.i === i)) + 1}`;
+  app.commit(`${what} (${d})`, (p) => {
+    const l = listIn(p, t);
+    l.splice(0, l.length, ...res.points.map((q) => [num(q[0]), num(q[1]), ...q.slice(2)]));
+    const pr = M.findProfile(p, t.name);
+    if (pr && !pr.res) pr.res = { ...CV.DEFAULT_RES };
+  });
 }
 
 /** Remove the points that are almost on a straight line. */

@@ -2,7 +2,7 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v003.0-dev8';
+export const APP_VERSION = 'v003.0-dev9';
 export const DEFAULT_PREFS = {
   ghostOpacity: 0.28,  // the red ghosts of subtracted parts
   overhangShow: false, // View → Overhangs
@@ -32,6 +32,7 @@ export const DEFAULT_PREFS = {
   profileSplit: true,     // Profile tab: the 3D viewport beside the editor
   profileStraighten: 'vertical', // Profile tab: Straighten makes a picture's axis vertical or horizontal
   profileCursorLock: true, // Profile tab: the measuring cursors keep the picture's aspect ratio
+  profileFilletDist: 2,   // Profile tab: the last distance of Fillet (mm)
   profileShellWall: 2,    // Profile tab: the last wall thickness of Shell (mm)
   profileTraceTol: 0.2,
   profileTraceSmooth: true, // Profile tab: Profile from picture makes smooth points (else corners)   // Profile tab: Profile from picture keeps every traced point within this (mm)
