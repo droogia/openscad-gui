@@ -13,13 +13,15 @@ export function hashText(text) {
   return h.toString(16).padStart(8, '0');
 }
 
-export function serialize(project, scadText, scadName) {
+/** `extra`: more top-level fields, outside the project (e.g. refImages: the profile editor's reference pictures). */
+export function serialize(project, scadText, scadName, extra = {}) {
   return JSON.stringify({
     app: 'openscad-gui',
     format: FORMAT,
     scad: scadName,
     scadHash: hashText(scadText),
     project,
+    ...extra,
   }, null, 1);
 }
 
@@ -35,7 +37,7 @@ export function deserialize(json) {
   const project = d.project;
   if (project && !project.profiles) project.profiles = [];
   if (project) project.format = FORMAT;
-  return { project, scad: d.scad, scadHash: d.scadHash };
+  return { project, scad: d.scad, scadHash: d.scadHash, refImages: d.refImages && typeof d.refImages === 'object' ? d.refImages : {} };
 }
 
 /** Base name without .scad / .scadgui.json. */

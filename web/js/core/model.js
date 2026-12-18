@@ -12,12 +12,15 @@
 //              (difference: first child = base, the others are subtracted)
 //   prism | revolve: points: [[Expr, Expr], ...] (inline), or profile: name of a
 //              project profile (then no points of its own)
-// project.profiles = [{ name, points: [[Expr, Expr], ...], note? }]: named lists of 2D
-//   points, written as `name = [[x, y], ...];` and used as polygon(name)
+// project.profiles = [{ name, points: [[Expr, Expr, kind?], ...], note?, res? }]: named
+//   lists of 2D points, written as `name = [[x, y], ...];` and used as polygon(name). A
+//   point's kind ('s' smooth, 'r2' rounded) makes curves (core/curves.js): the file then
+//   holds the baked points and a // @gui profile comment with the control points.
 
 import { num, variable, bin, isNum, references, rename, evaluate, truthy, ExprError, RESERVED, IDENT, parse, print } from './expr.js';
 import { validateName, evaluateParams, lookupIn, dependencyOrder } from './params.js';
 import * as G from './geometry.js';
+import * as C from './curves.js';
 
 export const FORMAT = 3; // 2 (v002.2): parameter groups and sets, global $fa / $fs, conditions; 3 (v003.0): profiles
 /** Project formats this version reads (format 2 has no profiles: they are simply absent). */
@@ -491,16 +494,58 @@ export function writeSetsFile(p) {
 
 export const findProfile = (p, name) => (p.profiles || []).find((x) => x.name === name) || null;
 
-/** The points of a prism / revolved profile: its own, or its profile's (null: the profile is missing). */
+/** The points of a prism / revolved profile: its own, or its profile's (baked when it has curves; null: missing). */
 export function nodePoints(p, n) {
-  if (n.profile) { const pr = findProfile(p, n.profile); return pr ? pr.points : null; }
+  if (n.profile) {
+    const pr = findProfile(p, n.profile);
+    if (!pr) return null;
+    if (isCurved(pr)) { try { return bakedProfile(pr).points.map(([x, y]) => [num(x), num(y)]); } catch { return null; } }
+    return pr.points;
+  }
   return n.points || null;
+}
+
+/** Does the profile have smooth or rounded points? */
+export const isCurved = (pr) => !!pr && pr.points.some((pt) => C.parseKind(pt[2]));
+
+/**
+ * The baked outline of a profile with curves: { points: [[x, y]] (numbers), warnings }, or
+ * null without curves. Throws ExprError when a control point is not a plain number.
+ */
+export function bakedProfile(pr) {
+  if (!isCurved(pr)) return null;
+  const bad = pr.points.findIndex((pt) => pt[0].t !== 'num' || pt[1].t !== 'num');
+  if (bad >= 0) throw new ExprError(`point ${bad + 1}: a profile with curves holds plain numbers only`);
+  return C.bake(pr.points.map((pt) => [pt[0].v, pt[1].v, pt[2]]), pr.res || C.DEFAULT_RES);
+}
+
+/** The kind of point i of a profile: null (corner), 's' (smooth), 'r<radius>' (rounded). */
+export function setPointKind(p, name, i, kind) {
+  const pr = findProfile(p, name);
+  if (!pr || !pr.points[i]) throw new Error('no such point');
+  if (kind) {
+    const bad = pr.points.findIndex((pt) => pt[0].t !== 'num' || pt[1].t !== 'num');
+    if (bad >= 0) throw new ExprError(`point ${bad + 1} holds an expression: a profile with curves holds plain numbers only`);
+    if (!C.parseKind(kind)) throw new ExprError(`'${kind}' is not a kind of point`);
+    pr.points[i][2] = kind;
+  } else pr.points[i].length = 2;
+  if (!isCurved(pr)) delete pr.res;
+  else if (!pr.res) pr.res = { ...C.DEFAULT_RES };
+}
+
+/** A profile's curves become plain points (the baked outline). */
+export function bakeCurves(p, name) {
+  const pr = findProfile(p, name);
+  const b = bakedProfile(pr);
+  if (!b) return;
+  pr.points = b.points.map(([x, y]) => [num(x), num(y)]);
+  delete pr.res;
 }
 
 /** The names a profile's points use. */
 export function profileRefs(pr) {
   const out = new Set();
-  for (const pt of pr.points) for (const e of pt) for (const r of references(e)) out.add(r);
+  for (const pt of pr.points) for (const e of [pt[0], pt[1]]) for (const r of references(e)) out.add(r);
   return out;
 }
 
@@ -572,7 +617,8 @@ export function makeInline(p, id) {
   const n = find(p, id).node;
   const pr = n.profile ? findProfile(p, n.profile) : null;
   if (!pr) throw new Error(`“${n.name}” does not use a profile`);
-  n.points = JSON.parse(JSON.stringify(pr.points));
+  // curves: the object gets the baked outline (its own points have no curves)
+  n.points = isCurved(pr) ? bakedProfile(pr).points.map(([x, y]) => [num(x), num(y)]) : JSON.parse(JSON.stringify(pr.points)).map((pt) => pt.slice(0, 2));
   delete n.profile;
 }
 
@@ -1109,9 +1155,19 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
         if (r2 >= R) report(n.id, 'r2', 'the tube radius must be smaller than the ring radius');
         info.mesh = G.torusMesh(Math.max(R, r2 * 1.001), r2, fn);
       } else if (n.type === 'prism' || n.type === 'revolve') {
-        const src = nodePoints(p, n);
+        const prof = n.profile ? findProfile(p, n.profile) : null;
+        let src = prof && isCurved(prof) ? null : nodePoints(p, n);
         let pts = [];
-        if (!src) report(n.id, 'profile', `the profile '${n.profile}' does not exist`);
+        if (n.profile && !prof) report(n.id, 'profile', `the profile '${n.profile}' does not exist`);
+        else if (prof && isCurved(prof)) {
+          // curves: the baked outline (plain numbers)
+          try {
+            const b = bakedProfile(prof);
+            for (const w of b.warnings) report(n.id, 'profile', `profile ${prof.name}, ${w}`);
+            pts = b.points;
+            src = pts;
+          } catch (err) { report(n.id, 'profile', `profile ${prof.name}: ${err.message}`); }
+        } else if (!src) report(n.id, 'profile', `the profile '${n.profile}' does not exist`);
         else if (n.profile) {
           // a profile is evaluated at the top level of the file: no loop variables
           const top = evaluator(p, evaluated);
@@ -1458,7 +1514,7 @@ export function pasteClip(p, clip, list, index = list.length) {
   }
   // profiles: the same name and points are shared; others come in renamed (name_2)
   p.profiles = p.profiles || [];
-  const ptsText = (pr) => pr.points.map(([x, y]) => `${print(x)},${print(y)}`).join(';');
+  const ptsText = (pr) => pr.points.map(([x, y, k]) => `${print(x)},${print(y)},${k || ''}`).join(';');
   for (const pr of c.profiles) {
     const same = findProfile(p, pr.name);
     if (same && ptsText(same) === ptsText(pr)) continue;

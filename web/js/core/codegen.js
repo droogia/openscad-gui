@@ -9,6 +9,7 @@
 
 import { print, isNum, num, references, formatNumber } from './expr.js';
 import { dependencyOrder } from './params.js';
+import { bake, guiLines, parseKind, DEFAULT_RES } from './curves.js';
 
 const IND = '    ';
 const CTX = { importPath: (f) => f };
@@ -370,11 +371,19 @@ function call(n, ind, lead) {
  *     ];
  */
 export function profileLines(pr, ind = '') {
+  // curves: the control points in a // @gui comment, the baked outline as the value
+  if (pr.points.some((pt) => parseKind(pt[2])) && pr.points.every((pt) => isNum(pt[0]) && isNum(pt[1]))) {
+    const res = pr.res || DEFAULT_RES;
+    const baked = bake(pr.points.map((pt) => [pt[0].v, pt[1].v, pt[2]]), res).points;
+    return [...guiLines(pr.points.map((pt) => [pt[0].v, pt[1].v, pt[2]]), res).map((l) => `${ind}// ${l}`),
+      ...profileLines({ name: pr.name, points: baked.map(([x, y]) => [num(x), num(y)]) }, ind)];
+  }
   const xs = pr.points.map(([x]) => print(x)), ys = pr.points.map(([, y]) => print(y));
   const one = `${ind}${pr.name} = [${xs.map((x, i) => `[${x}, ${ys[i]}]`).join(', ')}];`;
   if (one.length <= WRAP_AT) return [one];
   // columns as wide as the plain numbers (an expression is simply longer)
-  const width = (list, es) => Math.max(0, ...list.filter((_, i) => isNum(es[i])).map((t) => t.length));
+  // (only for short numbers, as typed by hand; long ones, e.g. baked curves, are not padded)
+  const width = (list, es) => { const w = Math.max(0, ...list.filter((_, i) => isNum(es[i])).map((t) => t.length)); return w <= 5 ? w : 0; };
   const wx = width(xs, pr.points.map(([x]) => x)), wy = width(ys, pr.points.map(([, y]) => y));
   const cells = xs.map((x, i) => `[${x.padStart(wx)}, ${ys[i].padStart(wy)}]`);
   const lines = [`${ind}${pr.name} = [`];

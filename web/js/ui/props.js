@@ -4,7 +4,7 @@ import { h, formDialog, promptText } from './dom.js';
 import { parseScad, ScadSyntaxError } from '../core/scadparse.js';
 import { print, num, parse, truthy } from '../core/expr.js';
 import * as M from '../core/model.js';
-import { editInTab } from './profile-editor.js';
+import { editInTab, moveImage } from './profile-editor.js';
 
 const fmt = (v) => (Math.abs(v) < 1e-9 ? '0' : String(+v.toFixed(4)));
 
@@ -476,6 +476,7 @@ function pointsSection(box, app, n, title, hint) {
     if (!pr) { box.append(h('div', { class: 'note bad', text: `The profile ${n.profile} does not exist: choose another one, or add it in the Parameters panel.` })); return; }
     const k = M.profileUsers(p, pr.name).nodes.length;
     box.append(h('div', { class: 'note', text: k > 1 ? `Profile ${pr.name}, shared by ${k} objects: changing the points changes all of them.` : `Profile ${pr.name}: written once in the .scad as ${pr.name} = [[x, y], …];` }));
+    if (M.isCurved(pr)) box.append(h('div', { class: 'note', text: 'It has curves (smooth or rounded points: ~ ◠): these are its control points, plain numbers only. The Profile tab shows the curves.' }));
     pointsGrid(box, app, pr.points, `profile ${pr.name}`, (q) => M.findProfile(q, pr.name).points, [], app.ev);
   } else {
     pointsGrid(box, app, n.points, n.name, (q) => M.find(q, n.id).node.points, M.scopeOf(p, n.id, 'pt'), app.evFor(n));
@@ -523,7 +524,7 @@ async function makeProfileDialog(app, n) {
   const name = await promptText('Make profile', 'Name of the profile (an OpenSCAD variable holding the list of points)', M.freeName(app.project, base),
     (v) => M.validateProfileName(app.project, v.trim()));
   if (!name) return;
-  app.commit(`Profile ${name.trim()}`, (q) => M.makeProfile(q, n.id, name.trim()));
+  if (app.commit(`Profile ${name.trim()}`, (q) => M.makeProfile(q, n.id, name.trim()))) moveImage(`node:${n.id}`, `profile:${name.trim()}`);
 }
 
 // ---- a module of an include file: one field per argument, read from the file; the

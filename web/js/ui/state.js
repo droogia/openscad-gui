@@ -2,7 +2,7 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v003.0-dev2';
+export const APP_VERSION = 'v003.0-dev3';
 export const DEFAULT_PREFS = {
   ghostOpacity: 0.28,  // the red ghosts of subtracted parts
   overhangShow: false, // View → Overhangs
@@ -49,5 +49,6 @@ export const app = {
   gen: null,
   ev: null,
   keepSourceScroll: false,
+  refImages: {},             // profile editor: reference pictures by 'profile:name' / 'node:id' (saved in the .scadgui.json)
 };
 window.openscadGui = app; // handy for debugging from the WebView console

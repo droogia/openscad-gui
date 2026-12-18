@@ -28,6 +28,7 @@ export async function confirmDiscard() {
 // OpenSCAD's parameter-set file (name.json next to name.scad), read with the project:
 // { text } or null, used by the next loadProject.
 let nextSets = null;
+let nextImages = null; // the reference pictures of the project being opened
 
 export function loadProject(project, file, manual = null) {
   if (!project.modules) project.modules = [];
@@ -38,6 +39,8 @@ export function loadProject(project, file, manual = null) {
       try { project.sets = M.readSetsFile(nextSets.text); } catch (e) { app.message('warning', `${file.name}.json (parameter sets) could not be read: ${e.message}`); }
     }
     file = { ...file, setsFile: nextSets.text != null };
+    // the reference pictures of the profile editor (from the .scadgui.json)
+    app.refImages = nextImages || {};
   } else {
     // the same project again (manual edits applied): its sets stay
     project.sets = project.sets || [];
@@ -45,6 +48,7 @@ export function loadProject(project, file, manual = null) {
   }
   if (!project.sets.some((x) => x.name === project.activeSet)) project.activeSet = null;
   nextSets = null;
+  nextImages = null;
   app.project = project;
   app.history.clear();
   app.selection = [];
@@ -230,6 +234,7 @@ export async function openBrowser() {
 }
 
 export async function finishOpen(d, scadText, file) {
+  nextImages = d.refImages || {};
   if (scadText != null && hashText(scadText) !== d.scadHash) {
     // edited outside the GUI: the edited code wins, read back into an object tree
     let r;
@@ -398,7 +403,7 @@ async function writeAll() {
   app.file.original = null;
   await B.writeText(app.file.scadPath, currentText());
   if (!app.manual?.noModel) {
-    await B.writeText(app.file.jsonPath, serialize(projectForFile(), app.gen.text, `${app.file.name}.scad`));
+    await B.writeText(app.file.jsonPath, serialize(projectForFile(), app.gen.text, `${app.file.name}.scad`, sidecarExtra()));
   }
   // the parameter sets, in OpenSCAD's own file (when there are sets, or there was a file)
   if ((app.project.sets || []).length || app.file.setsFile) {
@@ -418,7 +423,7 @@ export async function saveBrowser() {
     app.refresh();
   }
   B.download(`${app.file.name}.scad`, currentText());
-  if (!app.manual?.noModel) B.download(`${app.file.name}.scadgui.json`, serialize(projectForFile(), app.gen.text, `${app.file.name}.scad`), 'application/json');
+  if (!app.manual?.noModel) B.download(`${app.file.name}.scadgui.json`, serialize(projectForFile(), app.gen.text, `${app.file.name}.scad`, sidecarExtra()), 'application/json');
   const sets = (app.project.sets || []).length > 0;
   if (sets) B.download(`${app.file.name}.json`, M.writeSetsFile(app.project), 'application/json');
   app.file.dirty = false;
@@ -428,6 +433,12 @@ export async function saveBrowser() {
 }
 
 /** The project as it goes into .scadgui.json: the sets live in OpenSCAD's name.json. */
+/** The profile editor's reference pictures, saved next to the project in the .scadgui.json. */
+function sidecarExtra() {
+  const imgs = app.refImages || {};
+  return Object.keys(imgs).length ? { refImages: imgs } : {};
+}
+
 function projectForFile() {
   const { sets, ...rest } = app.project;
   void sets;

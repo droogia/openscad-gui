@@ -240,3 +240,116 @@ test('outline checks: area, crossing edges, points at the same place, distance t
   assert.equal(d.d, 3);
   assert.equal(d.t, 0.5);
 });
+
+// ---------------------------------------------------------------- dev3: curves
+
+import * as CV from '../web/js/core/curves.js';
+
+const near = (a, b, eps = 1e-3) => Math.abs(a - b) <= eps;
+
+test('curves: smooth points are passed through, corners stay, the outline is closed', () => {
+  const ctrl = [[0, 0], [20, 0], [22, 10, 's'], [12, 30, 's'], [18, 50], [0, 50]];
+  const { points, warnings } = CV.bake(ctrl, { step: 0.5, angle: 10 });
+  assert.deepEqual(warnings, []);
+  for (const [x, y] of ctrl) assert.ok(points.some((q) => near(q[0], x) && near(q[1], y)), `${x}, ${y} is on the outline`);
+  assert.ok(points.length > 60 && points.length < 400);
+  // no segment longer than the step (the straight edges between corners excepted)
+  const straight = new Set(['0,0|20,0', '18,50|0,50', '0,50|0,0']);
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i], b = points[(i + 1) % points.length];
+    if (straight.has(`${a}|${b}`)) continue;
+    assert.ok(Math.hypot(b[0] - a[0], b[1] - a[1]) <= 0.5 + 1e-3, `segment ${a} → ${b}`);
+  }
+  // without curves: the points themselves
+  assert.deepEqual(CV.bake([[0, 0], [10, 0], [0, 5]]).points, [[0, 0], [10, 0], [0, 5]]);
+});
+
+test('curves: a rounded corner is an arc of radius r tangent to both edges', () => {
+  const { points, warnings } = CV.bake([[0, 0], [20, 0, 'r5'], [20, 20], [0, 20]], { step: 0.5, angle: 5 });
+  assert.deepEqual(warnings, []);
+  assert.ok(points.some((q) => near(q[0], 15) && near(q[1], 0)));   // tangent on the bottom edge
+  assert.ok(points.some((q) => near(q[0], 20) && near(q[1], 5)));   // tangent on the right edge
+  assert.ok(!points.some((q) => near(q[0], 20) && near(q[1], 0)));  // the sharp corner is gone
+  for (const q of points.filter((p) => p[0] > 15 + 1e-6 && p[1] < 5 - 1e-6)) assert.ok(near(Math.hypot(q[0] - 15, q[1] - 5), 5, 2e-3));
+  // too large for its edges: the largest that fits, with a warning
+  const big = CV.bake([[0, 0], [10, 0, 'r50'], [10, 10], [0, 10]]);
+  assert.match(big.warnings[0], /point 2: round 50 does not fit/);
+  // next to a smooth point: left sharp, with a warning
+  assert.match(CV.bake([[0, 0], [10, 0, 'r2'], [12, 10, 's'], [0, 10]]).warnings[0], /needs straight edges/);
+});
+
+test('curves: written as baked points with a // @gui profile comment, read back with their kinds', () => {
+  const p = M.newProject();
+  M.addProfile(p, 'vase', [[0, 0], [20, 0], [22, 10], [12, 30], [18, 50], [0, 50]].map(([x, y]) => [num(x), num(y)]), 'a vase');
+  M.setPointKind(p, 'vase', 2, 's');
+  M.setPointKind(p, 'vase', 3, 's');
+  M.setPointKind(p, 'vase', 0, 'r2');
+  const n = M.insert(p, M.makeNode(p, 'revolve'));
+  M.useProfile(p, n.id, 'vase');
+  const t = generate(p, { title: 'v' }).text;
+  assert.match(t, /\/\/ a vase\n\/\/ @gui profile {2}step 0\.5 {2}angle 10\n\/\/ @gui points {3}0 0 round 2, 20 0, 22 10 smooth, 12 30 smooth, 18 50, 0 50\nvase = \[\n/);
+  const r = importScad(t);
+  assert.deepEqual(r.report.warnings, []);
+  const pr = r.project.profiles[0];
+  assert.equal(pr.note, 'a vase');
+  assert.deepEqual(pr.points.map((pt) => pt[2] || ''), ['r2', '', 's', 's', '', '']);
+  assert.equal(generate(r.project, { title: 'v' }).text, t);
+  // the scene draws the baked outline
+  const s = M.evaluateScene(r.project, {});
+  assert.deepEqual(s.errors, []);
+  // a hand edit of the points: plain points, a warning
+  const edited = t.replace(/vase = \[\n( {4})\[/, 'vase = [\n$1[0.5, 0], [');
+  const r2 = importScad(edited);
+  assert.match(r2.report.warnings[0], /no longer match its \/\/ @gui profile comment/);
+  assert.equal(M.isCurved(r2.project.profiles[0]), false);
+});
+
+test('curves: plain numbers only; bake; make inline; simplify', () => {
+  const p = M.newProject();
+  M.addParam(p, 'w', num(20));
+  M.addProfile(p, 'a', [[num(0), num(0)], [parse('w'), num(0)], [num(10), num(10)]]);
+  assert.throws(() => M.setPointKind(p, 'a', 2, 's'), /plain numbers only/);
+  M.addProfile(p, 'b', pts([[0, 0], [20, 0], [20, 20], [0, 20]]));
+  M.setPointKind(p, 'b', 1, 'r4');
+  assert.equal(M.findProfile(p, 'b').res.step, 0.5);
+  const n = M.insert(p, M.makeNode(p, 'prism'));
+  M.useProfile(p, n.id, 'b');
+  const baked = M.bakedProfile(M.findProfile(p, 'b')).points.length;
+  M.makeInline(p, n.id);
+  assert.equal(n.points.length, baked);            // the object gets the outline
+  assert.ok(n.points.every((pt) => pt.length === 2));
+  M.bakeCurves(p, 'b');
+  assert.equal(M.isCurved(M.findProfile(p, 'b')), false);
+  assert.equal(M.findProfile(p, 'b').points.length, baked);
+  M.setPointKind(p, 'b', 0, null);                // a corner already: nothing changes
+  // simplify: the points on the straight bottom edge go, the corners stay
+  const keep = CV.simplify([[0, 0], [5, 0.01], [10, 0], [10, 10], [0, 10]], 0.05);
+  assert.deepEqual(keep, [0, 2, 3, 4]);
+  assert.deepEqual(CV.simplify([[0, 0], [5, 0.01], [10, 0], [10, 10], [0, 10]], 0.05, (i) => i === 1), [0, 1, 2, 3, 4]);
+});
+
+test('OpenSCAD: a curved profile renders as the GUI computes it', { skip: exe ? false : 'OpenSCAD not found' }, () => {
+  const p = M.newProject();
+  M.addProfile(p, 'vase', [[0, 0], [20, 0], [22, 10], [12, 30], [18, 50], [0, 50]].map(([x, y]) => [num(x), num(y)]));
+  M.setPointKind(p, 'vase', 2, 's');
+  M.setPointKind(p, 'vase', 3, 's');
+  const n = M.insert(p, M.makeNode(p, 'prism'));
+  M.useProfile(p, n.id, 'vase');
+  n.center = false;
+  const dir = mkdtempSync(join(tmpdir(), 'curves-'));
+  const f = join(dir, 'v.scad');
+  writeFileSync(f, generate(p).text);
+  execFileSync(exe, ['-o', `${f}.stl`, '--export-format', 'asciistl', f], { stdio: 'pipe' });
+  let maxX = -Infinity;
+  for (const m of readFileSync(`${f}.stl`, 'utf8').matchAll(/vertex\s+(\S+)\s+(\S+)\s+(\S+)/g)) maxX = Math.max(maxX, Number(m[1]));
+  const mesh = M.evaluateScene(p, {}).nodes.get(n.id).mesh;
+  assert.ok(Math.abs(G.meshBounds(mesh).max[0] - maxX) < 1e-3);
+  assert.ok(maxX > 22);    // the curve bulges past the control point
+});
+
+test('the .scadgui.json carries the reference pictures beside the project', () => {
+  const p = M.newProject();
+  const back = deserialize(serialize(p, 'x', 'x.scad', { refImages: { 'profile:a': { data: 'data:image/jpeg;base64,AA', w: 1, h: 1, mm: 1, x: 0, y: 0 } } }));
+  assert.equal(back.refImages['profile:a'].w, 1);
+  assert.deepEqual(deserialize(serialize(p, 'x', 'x.scad')).refImages, {});
+});

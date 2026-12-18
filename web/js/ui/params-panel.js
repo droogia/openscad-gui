@@ -6,7 +6,7 @@ import { validateName, external } from '../core/params.js';
 
 const safeParse = (t) => { try { return parse(t); } catch { return null; } };
 import * as M from '../core/model.js';
-import { editInTab } from './profile-editor.js';
+import { editInTab, moveImage } from './profile-editor.js';
 import { customizerComment, parseListItems, profileLines } from '../core/codegen.js';
 import { formatNumber } from '../core/expr.js';
 
@@ -132,7 +132,7 @@ function profilesSection(app) {
     const name = h('input', { type: 'text', class: 'pname', value: pr.name, title: pr.note || null });
     name.addEventListener('change', () => {
       const v = name.value.trim();
-      try { app.commit(`Rename profile ${pr.name}`, (p) => M.renameProfile(p, pr.name, v)); }
+      try { if (app.commit(`Rename profile ${pr.name}`, (p) => M.renameProfile(p, pr.name, v))) moveImage(`profile:${pr.name}`, `profile:${v}`); }
       catch (e) { name.value = pr.name; app.message('error', `Rename: ${e.message}`); }
     });
     // the evaluated outline: width × height
@@ -151,7 +151,7 @@ function profilesSection(app) {
     const edit = h('button', { class: `x${pr.note ? ' on' : ''}`, title: 'Edit the points as text (paste OpenSCAD text or two columns from a spreadsheet), and the note', onclick: () => profileDialog(app, pr) }, '⋯');
     const del = h('button', {
       class: 'x', title: u.count ? 'Used: cannot be deleted' : 'Delete', disabled: u.count ? true : null,
-      onclick: () => app.commit(`Delete profile ${pr.name}`, (p) => M.deleteProfile(p, pr.name)),
+      onclick: () => { if (app.commit(`Delete profile ${pr.name}`, (p) => M.deleteProfile(p, pr.name))) delete (app.refImages || {})[`profile:${pr.name}`]; },
     }, '✕');
     body.append(h('tr', { class: u.count ? '' : 'unused', title: pr.note || null },
       h('td', {}, name), h('td', { class: 'v', text: `${pr.points.length} points${size}` }), h('td', {}, used), h('td', {}, draw), h('td', {}, edit), h('td', {}, del)));
@@ -174,10 +174,12 @@ async function profileDialog(app, pr, newName = '') {
   const title = pr ? `Profile “${pr.name}”` : `New profile “${newName}”`;
   const r = await formDialog(title, (form) => {
     const ta = h('textarea', { class: 'libcode', rows: 14, spellcheck: 'false' });
-    ta.value = pr ? profileLines(pr).join('\n') : `${newName} = [\n    [0, 0], [20, 0], [20, 10], [0, 10]\n];`;
+    // with curves: the control points (their kinds stay when the number of points does not change)
+    const curved = pr && M.isCurved(pr);
+    ta.value = pr ? profileLines(curved ? { name: pr.name, points: pr.points.map((pt) => pt.slice(0, 2)) } : pr).join('\n') : `${newName} = [\n    [0, 0], [20, 0], [20, 10], [0, 10]\n];`;
     const note = h('input', { type: 'text', value: pr && pr.note ? pr.note : '', placeholder: 'optional: a comment line above it in the .scad' });
     form.append(
-      h('div', { class: 'hint', text: 'OpenSCAD text [[x, y], …] (the name and ; may stay), or two columns — one point per line, as copied from a spreadsheet. Values may use parameters.' }),
+      h('div', { class: 'hint', text: `OpenSCAD text [[x, y], …] (the name and ; may stay), or two columns — one point per line, as copied from a spreadsheet. Values may use parameters.${curved ? ' This profile has curves: these are its control points; with the same number of points their kinds (smooth, round) stay, otherwise they become corners.' : ''}` }),
       ta, h('label', { text: 'Note' }), note);
     setTimeout(() => ta.focus(), 0);
     return () => {
@@ -185,6 +187,10 @@ async function profileDialog(app, pr, newName = '') {
       try { pts = M.parsePointList(ta.value); } catch (e) { return { error: e.message }; }
       const known = new Set([...app.project.params.map((q) => q.name), ...external().keys()]);
       for (const pt of pts) for (const e of pt) for (const n of references(e)) if (!known.has(n)) return { error: `unknown parameter '${n}'` };
+      if (curved && pts.length === pr.points.length) {
+        if (pts.some((pt) => pt[0].t !== 'num' || pt[1].t !== 'num')) return { error: 'a profile with curves holds plain numbers only' };
+        pts.forEach((pt, i) => { if (pr.points[i][2]) pt[2] = pr.points[i][2]; });
+      }
       return { pts, note: note.value.trim() };
     };
   }, pr ? 'Save' : 'Add');

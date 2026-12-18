@@ -497,3 +497,9 @@ button.small { padding: 1px 8px; margin-left: 6px; }
 /* the 3D viewport beside the Profile tab */
 .view-body.pe-split #viewport { display: block; left: 62%; border-left: 1px solid var(--line); }
 .view-body.pe-split #profile-page { right: 38%; }
+.pe-kind, .pe-res { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 6px 0; }
+.pe-kind label, .pe-res label { color: var(--dim); }
+.pe-r { width: 5em; font-family: var(--mono); }
+.pe-res input[type=range] { flex: 1; min-width: 6em; }
+.pe-status.mode { color: var(--amber); font-weight: bold; }
+.pe-image { margin-top: 6px; }
