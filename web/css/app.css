@@ -472,3 +472,28 @@ textarea.wide-text { grid-column: 1 / -1; width: 100%; resize: vertical; font-fa
 .modal:has(textarea.wide-text) { width: min(90vw, 56em); max-width: none; }
 .modal .form:has(textarea.wide-text) > * { grid-column: 1 / -1; }
 button.small { padding: 1px 8px; margin-left: 6px; }
+
+/* ---------------------------------------------------------------- profile editor (v003.0) */
+#profile-page.active { display: flex; flex-direction: column; }
+.pe-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+.pe-bar .tgroup { display: inline-flex; gap: 4px; align-items: center; }
+.pe-bar select { max-width: 26em; }
+.pe-help { color: var(--dim); font-size: .85em; }
+.pe-main { flex: 1; display: flex; min-height: 0; }
+.pe-draw { flex: 1; position: relative; min-width: 0; user-select: none; }
+.pe-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+.pe-canvas:focus { box-shadow: inset 0 0 0 1px var(--acid-dim); }
+.pe-status { position: absolute; left: 10px; bottom: 26px; font-family: var(--mono); font-size: .9em; color: var(--dim); pointer-events: none; }
+.pe-side { width: 18em; flex: 0 0 auto; overflow: auto; padding: 6px 10px; border-left: 1px solid var(--line); }
+.pe-side h4 { color: var(--acid); margin: 8px 0 5px; font-size: .82em; text-transform: uppercase; letter-spacing: 1px; font-weight: normal; }
+.pe-side h4 small { text-transform: none; letter-spacing: 0; color: var(--dim); }
+.pe-points .pe-idx { cursor: pointer; }
+.pe-points .pe-idx.sel { color: var(--amber); font-weight: bold; }
+.pe-points input.expr-val { color: var(--cyan); }
+.pe-checks { margin: 8px 0; font-size: .92em; }
+.pe-checks .ok { color: var(--dim); }
+.pe-checks .bad { color: var(--red); }
+.pe-tools { display: flex; flex-wrap: wrap; gap: 4px; }
+/* the 3D viewport beside the Profile tab */
+.view-body.pe-split #viewport { display: block; left: 62%; border-left: 1px solid var(--line); }
+.view-body.pe-split #profile-page { right: 38%; }

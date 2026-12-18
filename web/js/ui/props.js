@@ -4,6 +4,7 @@ import { h, formDialog, promptText } from './dom.js';
 import { parseScad, ScadSyntaxError } from '../core/scadparse.js';
 import { print, num, parse, truthy } from '../core/expr.js';
 import * as M from '../core/model.js';
+import { editInTab } from './profile-editor.js';
 
 const fmt = (v) => (Math.abs(v) < 1e-9 ? '0' : String(+v.toFixed(4)));
 
@@ -466,6 +467,7 @@ function pointsSection(box, app, n, title, hint) {
   box.append(row('Points', src));
   const pr = n.profile ? M.findProfile(p, n.profile) : null;
   box.append(flags([
+    h('button', { title: 'Edit these points on the 2D canvas of the Profile tab', onclick: () => editInTab(n.profile ? { kind: 'profile', name: n.profile } : { kind: 'node', id: n.id }) }, '✎ Profile tab'),
     n.profile
       ? h('button', { title: 'Give this object its own copy of the profile’s points (the profile stays for the others)', disabled: pr ? null : true, onclick: () => app.commit(`${n.name}: profile made inline`, (q) => M.makeInline(q, n.id)) }, 'Make inline')
       : h('button', { title: 'Turn these points into a named profile, written once in the .scad and usable by other objects', onclick: () => makeProfileDialog(app, n) }, 'Make profile…'),

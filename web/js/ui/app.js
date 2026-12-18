@@ -12,6 +12,7 @@ import { renderProps, editCode } from './props.js';
 import { renderParams } from './params-panel.js';
 import { renderSource } from './source-panel.js';
 import { renderDeps } from './depview.js';
+import { renderProfileEditor } from './profile-editor.js';
 import { MenuBar } from './menu.js';
 import { bindUi, menus } from './commands.js';
 import { checkDisk, confirmDiscard, reopenLast, scheduleAutoWrite } from './files.js';
@@ -79,11 +80,20 @@ app.refresh = function refresh() {
   renderSource($('source'), app);
   renderMessages();
   if ($('deps-page').classList.contains('active')) renderDeps($('deps-page'), app);
+  if ($('profile-page').classList.contains('active')) renderProfileEditor();
   app.viewport.update(app.scene, app.selection, gizmoTarget());
   for (const id of ['left', 'params-panel']) $(id).classList.toggle('locked', !!app.manual);
   updateButtons();
   updateTitle();
   app.keepSourceScroll = false;
+};
+
+/** The scene and the 3D view only (a drag in the profile editor): the panels wait for the end of the drag. */
+app.refreshScene = function refreshScene() {
+  app.scene = M.evaluateScene(app.project, { importMesh, libMesh });
+  computeBooleans();
+  app.ev = M.evaluator(app.project, app.scene.evaluated);
+  app.viewport.update(app.scene, app.selection, gizmoTarget());
 };
 
 /**

@@ -224,3 +224,19 @@ test('OpenSCAD: a file with a profile and the code generated from it agree', { s
   };
   assert.deepEqual(bounds(b), bounds(a));
 });
+
+import * as P2 from '../web/js/core/polygon2d.js';
+
+test('outline checks: area, crossing edges, points at the same place, distance to an edge', () => {
+  const sq = [[0, 0], [10, 0], [10, 10], [0, 10]];
+  assert.equal(P2.area(sq), 100);
+  assert.equal(P2.area([...sq].reverse()), -100);
+  assert.deepEqual(P2.crossings(sq), []);
+  assert.deepEqual(P2.crossings([[0, 0], [10, 10], [10, 0], [0, 10]]), [[0, 2]]);   // a bow tie
+  // the knob of the tests above crosses itself: its closing edge cuts edge 3 → 4
+  assert.deepEqual(P2.crossings([[0, 29.6], [2.8, 33], [8, 31], [11.1, 25], [11.7, 25.8], [20, 17.5], [30, 10], [39.5, 8.5], [39.6, 12], [42, 16], [51, 18.6]]), [[2, 10]]);
+  assert.deepEqual(P2.duplicates([[0, 0], [1, 0], [0, 0]]), [[0, 2]]);
+  const d = P2.segmentDistance([5, 3], [0, 0], [10, 0]);
+  assert.equal(d.d, 3);
+  assert.equal(d.t, 0.5);
+});

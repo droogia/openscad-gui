@@ -49,6 +49,7 @@
         <button class="tab active" data-tab="viewport">Viewport</button>
         <button class="tab" data-tab="render">OpenSCAD render</button>
         <button class="tab" data-tab="deps">Dependencies</button>
+        <button class="tab" data-tab="profile" title="Edit the points of a profile, or of the selected prism / revolved profile, on a 2D canvas">Profile</button>
         <span class="head-tools" id="view-tools">
           <span class="tgroup" title="Gizmo">
             <button data-view="gizmo-move" id="gz-move" class="on" title="Move gizmo (T)">✥ Move</button>
@@ -72,6 +73,7 @@
       <div class="panel-body view-body">
         <div id="viewport" class="tab-page active" data-page="viewport"><div id="measure-panel" hidden></div></div>
         <div id="deps-page" class="tab-page" data-page="deps"></div>
+        <div id="profile-page" class="tab-page" data-page="profile"></div>
         <div id="render-page" class="tab-page" data-page="render">
           <div id="render-bar">
             <button id="render-btn" title="Let OpenSCAD render the model (F5)">⟳ Render with OpenSCAD (F5)</button>

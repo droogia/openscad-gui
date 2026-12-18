@@ -1,6 +1,7 @@
 // Menus, commands and keyboard shortcuts.
 
 import * as M from '../core/model.js';
+import { renderProfileEditor, applySplit } from './profile-editor.js';
 import { showBranch } from '../core/branch.js';
 import { print } from '../core/expr.js';
 import * as B from './backend.js';
@@ -132,6 +133,7 @@ export function menus() {
       { cmd: 'tabViewport', label: 'Viewport', check: () => activeTab() === 'viewport' },
       { cmd: 'tabRender', label: 'OpenSCAD render', check: () => activeTab() === 'render' },
       { cmd: 'tabDeps', label: 'Dependencies', check: () => activeTab() === 'deps' },
+      { cmd: 'tabProfile', label: 'Profile editor', check: () => activeTab() === 'profile' },
     ] },
     { title: 'OpenSCAD', items: [
       { cmd: 'launch', icon: '↗', label: 'Open in OpenSCAD', key: 'F6', desktop: true },
@@ -186,6 +188,8 @@ export function showTab(name, autoRender = true) {
   $('view-tools').style.visibility = name === 'viewport' ? 'visible' : 'hidden';
   if (name === 'viewport') app.viewport.resize();
   if (name === 'deps') renderDeps($('deps-page'), app);
+  if (name === 'profile') renderProfileEditor();
+  applySplit();
 }
 
 // ---------------------------------------------------------------- commands and keys
@@ -238,7 +242,7 @@ export const COMMANDS = {
   axisSnap: () => faceSnap('axis'),
   toggleCenter: () => setPref('snapCenter', !app.prefs.snapCenter),
   measure: () => measure(),
-  tabViewport: () => showTab('viewport'), tabRender: () => showTab('render'), tabDeps: () => showTab('deps'),
+  tabViewport: () => showTab('viewport'), tabRender: () => showTab('render'), tabDeps: () => showTab('deps'), tabProfile: () => showTab('profile'),
   sectionOff: () => setSection(null), sectionX: () => setSection(0), sectionY: () => setSection(1), sectionZ: () => setSection(2),
   sectionFlip: () => setSection(app.viewport.section?.axis ?? null, true),
   shortcuts: shortcutsDialog, about: aboutDialog,

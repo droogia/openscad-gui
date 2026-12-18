@@ -2,7 +2,7 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v003.0-dev1';
+export const APP_VERSION = 'v003.0-dev2';
 export const DEFAULT_PREFS = {
   ghostOpacity: 0.28,  // the red ghosts of subtracted parts
   overhangShow: false, // View → Overhangs
@@ -27,6 +27,9 @@ export const DEFAULT_PREFS = {
   reopenLast: true,       // open the last project at start-up (desktop)
   bed: { show: true, x: 340, y: 320, z: 340 }, // printer build volume, centred on the origin
   libraries: [],   // full paths of the include files (OpenSCAD libraries)
+  profileSnap: 0.5,       // Profile tab: dragged points land on multiples of this (0: no snap)
+  profileNumbers: true,   // Profile tab: point numbers
+  profileSplit: true,     // Profile tab: the 3D viewport beside the editor
   layout: {},  // panel sizes in px: left, right (columns), tree, msg, params (heights)
 };
 export const $ = (id) => document.getElementById(id);

@@ -6,6 +6,7 @@ import { validateName, external } from '../core/params.js';
 
 const safeParse = (t) => { try { return parse(t); } catch { return null; } };
 import * as M from '../core/model.js';
+import { editInTab } from './profile-editor.js';
 import { customizerComment, parseListItems, profileLines } from '../core/codegen.js';
 import { formatNumber } from '../core/expr.js';
 
@@ -122,10 +123,10 @@ function profilesSection(app) {
   const profiles = project.profiles || [];
   const wrap = h('div', { class: 'profiles' });
   const table = h('table', { class: 'ptable' },
-    h('thead', {}, h('tr', {}, ['Profile', 'Points', 'Used', '', ''].map((t) => h('th', { text: t })))));
+    h('thead', {}, h('tr', {}, ['Profile', 'Points', 'Used', '', '', ''].map((t) => h('th', { text: t })))));
   const body = h('tbody');
   table.append(body);
-  if (!profiles.length) body.append(h('tr', {}, h('td', { colspan: 5, class: 'empty-hint', text: 'No profiles. A prism or revolved profile can turn its points into one (Make profile… in Properties), or add one below.' })));
+  if (!profiles.length) body.append(h('tr', {}, h('td', { colspan: 6, class: 'empty-hint', text: 'No profiles. A prism or revolved profile can turn its points into one (Make profile… in Properties), or add one below.' })));
   for (const pr of profiles) {
     const u = M.profileUsers(project, pr.name);
     const name = h('input', { type: 'text', class: 'pname', value: pr.name, title: pr.note || null });
@@ -146,13 +147,14 @@ function profilesSection(app) {
       class: 'used', title: users.length ? `Used by:\n${users.join('\n')}\nClick to select these objects.` : 'Not used',
       onclick: () => { if (u.nodes.length) app.select(u.nodes.map((x) => x.id)); },
     }, u.count ? String(u.count) : 'unused');
+    const draw = h('button', { class: 'x', title: 'Edit on the 2D canvas of the Profile tab', onclick: () => editInTab({ kind: 'profile', name: pr.name }) }, '✎');
     const edit = h('button', { class: `x${pr.note ? ' on' : ''}`, title: 'Edit the points as text (paste OpenSCAD text or two columns from a spreadsheet), and the note', onclick: () => profileDialog(app, pr) }, '⋯');
     const del = h('button', {
       class: 'x', title: u.count ? 'Used: cannot be deleted' : 'Delete', disabled: u.count ? true : null,
       onclick: () => app.commit(`Delete profile ${pr.name}`, (p) => M.deleteProfile(p, pr.name)),
     }, '✕');
     body.append(h('tr', { class: u.count ? '' : 'unused', title: pr.note || null },
-      h('td', {}, name), h('td', { class: 'v', text: `${pr.points.length} points${size}` }), h('td', {}, used), h('td', {}, edit), h('td', {}, del)));
+      h('td', {}, name), h('td', { class: 'v', text: `${pr.points.length} points${size}` }), h('td', {}, used), h('td', {}, draw), h('td', {}, edit), h('td', {}, del)));
   }
   wrap.append(h('div', { class: 'sect-title', text: 'Profiles — lists of points for prisms and revolved profiles' }), table);
   const nm = h('input', { type: 'text', placeholder: 'new_profile' });
