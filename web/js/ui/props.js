@@ -5,6 +5,7 @@ import { parseScad, ScadSyntaxError } from '../core/scadparse.js';
 import { print, num, parse, truthy } from '../core/expr.js';
 import * as M from '../core/model.js';
 import { editInTab } from './profile-editor.js';
+import { setPref } from './layout.js';
 
 const fmt = (v) => (Math.abs(v) < 1e-9 ? '0' : String(+v.toFixed(4)));
 
@@ -477,10 +478,26 @@ function pointsSection(box, app, n, title, hint) {
     const k = M.profileUsers(p, pr.name).nodes.length;
     box.append(h('div', { class: 'note', text: k > 1 ? `Profile ${pr.name}, shared by ${k} objects: changing the points changes all of them.` : `Profile ${pr.name}: written once in the .scad as ${pr.name} = [[x, y], …];` }));
     if (M.isCurved(pr)) box.append(h('div', { class: 'note', text: 'It has curves (smooth or rounded points: ~ ◠): these are its control points, plain numbers only. The Profile tab shows the curves.' }));
-    pointsGrid(box, app, pr.points, `profile ${pr.name}`, (q) => M.findProfile(q, pr.name).points, [], app.ev);
+    pointsList(box, app, pr.points, () => pointsGrid(box, app, pr.points, `profile ${pr.name}`, (q) => M.findProfile(q, pr.name).points, [], app.ev));
   } else {
-    pointsGrid(box, app, n.points, n.name, (q) => M.find(q, n.id).node.points, M.scopeOf(p, n.id, 'pt'), app.evFor(n));
+    pointsList(box, app, n.points, () => pointsGrid(box, app, n.points, n.name, (q) => M.find(q, n.id).node.points, M.scopeOf(p, n.id, 'pt'), app.evFor(n)));
   }
+}
+
+/** The list of points, collapsible (v003.0): open by default up to 12 points; the choice is remembered. */
+function pointsList(box, app, pts, grid) {
+  const pref = app.prefs.propsPointsOpen;
+  const open = pref == null ? pts.length <= 12 : !!pref;
+  const num = pts.every((pt) => pt[0].t === 'num' && pt[1].t === 'num');
+  let size = '';
+  if (num && pts.length) {
+    const xs = pts.map((pt) => pt[0].v), ys = pts.map((pt) => pt[1].v);
+    const f = (v) => String(+v.toFixed(3));
+    size = ` · ${f(Math.max(...xs) - Math.min(...xs))} × ${f(Math.max(...ys) - Math.min(...ys))}`;
+  }
+  box.append(h('button', { class: 'pts-toggle', title: open ? 'Hide the list of points' : 'Show the list of points', onclick: () => { setPref('propsPointsOpen', !open); app.refresh(); } },
+    `${open ? '▾' : '▸'} ${pts.length} points${size}`));
+  if (open) grid();
 }
 
 /** A table of 2D points: X, Y (expressions), insert after, remove. `locate(project)` gives the list in a project. */

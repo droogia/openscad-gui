@@ -31,6 +31,8 @@ export const SHORTCUTS = [
   ] },
   { group: 'Profile tab', rows: [
     ['Drag · click an edge', 'Move a point (Alt: no snap) · add one; Ctrl+click: select several'],
+    ['Shift+click · Shift+drag · Ctrl+A', 'Select the points between · inside a rectangle · all'],
+    ['Right-click · right-drag', 'Menu (point, edge or view) · move the picture alone'],
     ['Del · Tab · arrows · S / C · R', 'Remove · next · nudge (Shift ×10) · smooth / corner · fillet…'],
     ['Ctrl+V, drop · Ctrl+Shift+drag', 'A picture behind the points · move the picture alone'],
   ] },

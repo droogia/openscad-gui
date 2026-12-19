@@ -419,12 +419,18 @@ test('fillet: corner points at distance d, round point whose arc ends on them', 
 
 test('fillet: refused points, distance cut to half an edge, shared edge', async () => {
   const CV = await import('../web/js/core/curves.js');
+  // a smooth neighbour is fine: the new corner points give the round one straight edges
   const sq = [[0, 0], [10, 0], [10, 10], [0, 10, 's']];
   const r = CV.filletCorners(sq, [0, 1, 3], 2);
-  assert.deepEqual(r.refused.map((x) => x.i), [0, 3]);
-  assert.match(r.refused[0].why, /neighbour 4 is smooth/);
-  assert.match(r.refused[1].why, /already smooth/);
-  assert.equal(r.done.length, 1);
+  assert.deepEqual(r.refused.map((x) => x.i), [3]);
+  assert.match(r.refused[0].why, /already smooth/);
+  assert.equal(r.done.length, 2);
+  assert.deepEqual(r.points.slice(0, 3), [[0, 2], [0, 0, 'r2'], [2, 0]]);
+  assert.deepEqual(CV.kindProblems(r.points), []);
+  assert.deepEqual(CV.bake(r.points).warnings, []);
+  // the rule: round next to smooth
+  assert.deepEqual(CV.kindProblems([[0, 0, 'r1'], [10, 0, 's'], [10, 10], [0, 10, 's']]).map((x) => x.i), [0]);
+  assert.match(CV.kindProblems([[0, 0, 'r1'], [10, 0, 's'], [10, 10], [0, 10, 's']])[0].why, /points 2 and 4 next to it are smooth/);
   // in line
   assert.match(CV.filletCorners([[0, 0], [5, 0], [10, 0], [5, 5]], [1], 1).refused[0].why, /in line/);
   // too long: cut to half of the shorter edge; two neighbours share the midpoint once
@@ -433,4 +439,30 @@ test('fillet: refused points, distance cut to half an edge, shared edge', async 
   assert.equal(all.points.length, 8);
   assert.deepEqual(all.points.filter((p) => p[2]).map((p) => p[2]), ['r2', 'r2', 'r2', 'r2']);
   assert.equal(CV.bake(all.points).warnings.length, 0);
+});
+
+test('picture of a profile: one // @gui picture line, read back; pasted ones stay out of the .scad', async () => {
+  const { pictureLine, readPictureLine } = await import('../web/js/core/picref.js');
+  const { importScad } = await import('../web/js/core/scadimport.js');
+  const p = M.newProject();
+  M.addProfile(p, 'knob', [[0, 0], [10, 0], [10, 5], [0, 5]].map(([x, y]) => [num(x), num(y)]));
+  const ref = { src: { file: 'scans/knob.png', abs: 'C:/work/scans/knob.png' }, id: 'pic1', name: 'knob.png', x: -12.3456789, y: -4, mm: 0.08466667, w: 1200, h: 900, opacity: 0.5,
+    ops: [{ op: 'crop', x: 10, y: 20, w: 1200, h: 900 }, { op: 'turn', deg: 7.88 }], dpi: { value: 300, source: 'PNG' }, axis: { p: [0, 1], angle: 0 } };
+  p.pictures = { 'profile:knob': ref };
+  const line = pictureLine(ref);
+  assert.match(line, /^@gui picture \{"file":"scans\/knob.png","abs":"C:\/work\/scans\/knob.png","name":"knob.png","x":-12.345679,/);
+  const text = generate(p).text;
+  assert.match(text, /\/\/ @gui picture \{.*\}\nknob = \[/);
+  const back = readPictureLine([line]);
+  assert.deepEqual(back.src, ref.src);
+  assert.deepEqual(back.ops, ref.ops);
+  assert.equal(back.mm, 0.084667);
+  // opened from the .scad alone: the profile gets its picture back
+  const { project } = importScad(text);
+  assert.deepEqual(project.pictures['profile:knob'].src, ref.src);
+  assert.equal(project.pictures['profile:knob'].ops.length, 2);
+  // a pasted picture (kept in the .scadgui.json) is not written
+  p.pictures['profile:knob'] = { ...ref, src: { data: 'pic9' } };
+  assert.doesNotMatch(generate(p).text, /@gui picture/);
+  assert.equal(readPictureLine(['@gui picture {not json']), null);
 });

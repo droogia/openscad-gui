@@ -94,3 +94,27 @@ export function formDialog(title, build, okLabel = 'OK') {
     if (first) { first.focus(); first.select(); }
   });
 }
+
+/**
+ * A popup menu at (x, y) page pixels (v003.0). items: [{ label, onclick, disabled?, hint? }
+ * or '-' for a line, or { head: text }]. Closes on a choice, Escape, or a click elsewhere.
+ */
+export function popupMenu(x, y, items) {
+  document.querySelectorAll('.popup-menu').forEach((m) => m.remove());
+  const menu = h('div', { class: 'popup-menu', role: 'menu' });
+  const close = () => { menu.remove(); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', esc, true); };
+  const away = (e) => { if (!menu.contains(e.target)) close(); };
+  const esc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  for (const it of items) {
+    if (it === '-') { menu.append(h('div', { class: 'pm-sep' })); continue; }
+    if (it.head) { menu.append(h('div', { class: 'pm-head', text: it.head })); continue; }
+    menu.append(h('button', { class: 'pm-item', disabled: it.disabled ? true : null, title: it.hint || null,
+      onclick: () => { close(); it.onclick(); } }, it.label));
+  }
+  document.body.append(menu);
+  const r = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
+  menu.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
+  setTimeout(() => { document.addEventListener('pointerdown', away, true); document.addEventListener('keydown', esc, true); }, 0);
+  return close;
+}

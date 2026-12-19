@@ -10,6 +10,7 @@
 import { print, isNum, num, references, formatNumber } from './expr.js';
 import { dependencyOrder } from './params.js';
 import { bake, guiLines, parseKind, DEFAULT_RES } from './curves.js';
+import { pictureLine } from './picref.js';
 
 const IND = '    ';
 const CTX = { importPath: (f) => f };
@@ -125,6 +126,8 @@ export function generate(p, { title = 'untitled', version = '', importPath = (f)
     p.profiles.forEach((pr, i) => {
       if (i) out('');
       if (pr.note) for (const l of String(pr.note).split('\n')) out(`// ${l}`.trimEnd());
+      const pic = pictureLine((p.pictures || {})[`profile:${pr.name}`]);
+      if (pic) out(`// ${pic}`);
       for (const l of profileLines(pr)) out(l);
     });
   }

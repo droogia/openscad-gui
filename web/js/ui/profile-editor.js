@@ -11,8 +11,8 @@
 // to the file is the baked one. A reference picture can be placed behind the points, to
 // trace an outline; it is kept in the .scadgui.json, not in the .scad.
 
-import { h, formDialog, promptText } from './dom.js';
-import { print, num, references } from '../core/expr.js';
+import { h, formDialog, promptText, popupMenu } from './dom.js';
+import { print, num, references, parse } from '../core/expr.js';
 import { external } from '../core/params.js';
 import { profileLines } from '../core/codegen.js';
 import * as M from '../core/model.js';
@@ -25,6 +25,7 @@ import { $, app } from './state.js';
 import { setPref } from './layout.js';
 import { changed } from './tools.js';
 import { scheduleAutoWrite } from './files.js';
+import { dirName } from '../core/project.js';
 
 const SNAPS = [0, 0.01, 0.1, 0.5, 1, 2, 5, 10];
 const fmt = (v) => (Math.abs(v) < 1e-9 ? '0' : String(+v.toFixed(4)));
@@ -43,7 +44,6 @@ const st = {
   mode: null,          // reference picture: 'move-image' | 'scale-a' | 'scale-b' | 'crop'
   scaleA: null,        // the first point of 'scale-b' (world)
 };
-const imgCache = new Map(); // data URL → HTMLImageElement
 // the full-detail pictures of this session (picture id → canvas): crops and turns start from them
 const originals = new Map();
 let page, canvas, ctx, bar, side, status;
@@ -133,7 +133,6 @@ const imageKey = (t) => (t ? (t.kind === 'profile' ? `profile:${t.name}` : `node
  * .scadgui.json, outside the undo history).
  */
 const refOf = (key) => (key && app.project.pictures ? app.project.pictures[key] : null) || null;
-const dataOf = (ref) => (ref ? app.pictureData[ref.id] || null : null);
 
 /** A picture change is done: one undo step (from the project as it was at the last refresh). */
 function imageChanged(label = 'Picture') {
@@ -191,7 +190,7 @@ function build() {
   st.built = true;
   listenForPictures();
   // for the browser checks (tools/browser): the state and the world → canvas transform
-  app.profileEditor = { state: st, toScreen: (p) => toScreen(p) };
+  app.profileEditor = { picturePixels: () => { const t = target(), k = imageKey(t), r = refOf(k), c = originalOf(k, r); return c ? [c.width, c.height] : null; }, state: st, toScreen: (p) => toScreen(p) };
 }
 
 /** Called by app.refresh when the tab is shown, and when it is opened. */
@@ -231,12 +230,13 @@ function renderBar(t) {
   const tog = (label, key, title) => h('button', { class: `opt${app.prefs[key] ? ' on' : ''}`, title, onclick: () => { setPref(key, !app.prefs[key]); renderProfileEditor(); if (key === 'profileSplit') applySplit(); } }, label);
   bar.replaceChildren(
     h('span', { class: 'tb-label', text: 'Edit' }), sel,
+    h('button', { title: 'Start a new profile here: a name, then a square or a copy of the one shown', onclick: () => newProfileDialog() }, '＋ New profile…'),
     h('span', { class: 'tgroup' },
       h('button', { title: 'Fit the outline and the picture in the view (F)', onclick: () => { st.fitPending = true; draw(); } }, 'Fit'),
       snap,
       tog('Numbers', 'profileNumbers', 'Show the point numbers'),
       tog('3D beside', 'profileSplit', 'Show the 3D viewport next to the editor (when the centre column is wide enough), so the objects follow while you drag')),
-    h('span', { class: 'pe-help', text: 'Drag a point · click an edge to add one · Del removes · S smooth, C corner, R fillet · wheel zooms · right-drag or drag the background pans' }),
+    h('span', { class: 'pe-help', text: 'Drag a point · click an edge to add one · Shift+click / Shift+drag selects several · S smooth, C corner, R fillet · right-click: menu · right-drag moves the picture · drag the background pans' }),
   );
 }
 
@@ -289,7 +289,7 @@ function renderSide(t) {
     };
     const kind = CV.parseKind(pt[2]);
     const num_ = h('span', { class: 'pe-idx', text: `${kind ? (kind.smooth ? '~' : '◠') : ''}${i + 1}`, title: `${vals[i] ? `= ${fmt(vals[i][0])}, ${fmt(vals[i][1])}` : 'error'} — ${CV.kindText(pt[2])}` });
-    num_.addEventListener('click', (e) => { clickPoint(i, e.ctrlKey || e.metaKey); draw(); markRow(); canvas.focus(); });
+    num_.addEventListener('click', (e) => { if (e.shiftKey) rangeTo(i); else clickPoint(i, e.ctrlKey || e.metaKey); draw(); markRow(); canvas.focus(); });
     grid.append(num_, cell(0), cell(1),
       h('button', { title: 'Insert a point after this one (half way to the next)', onclick: () => insertAfter(t, i) }, '✚'),
       h('button', { title: 'Remove this point', disabled: list.length <= 3 ? true : null, onclick: () => removePoint(t, i) }, '✕'));
@@ -308,8 +308,8 @@ function renderSide(t) {
     h('button', { title: 'Reverse the order of the points (the outline runs the other way)', onclick: () => transform(t, 'Reverse points', (pts) => pts.reverse(), false) }, '⇄ Reverse'),
     h('button', { title: 'Mirror left ↔ right about the outline’s centre', onclick: () => transform(t, 'Mirror X', (pts, c) => pts.map(([x, y]) => [2 * c[0] - x, y]), true, 'x') }, '⇋ Mirror X'),
     h('button', { title: 'Mirror up ↔ down about the outline’s centre', onclick: () => transform(t, 'Mirror Y', (pts, c) => pts.map(([x, y]) => [x, 2 * c[1] - y]), true, 'y') }, '⇵ Mirror Y'),
-    h('button', { title: 'Move every point by dx, dy', onclick: () => moveDialog(t) }, '✥ Move…'),
-    h('button', { title: 'Scale every point about the origin (0, 0), or about a point you give', onclick: () => scaleDialog(t) }, '⤢ Scale…'),
+    h('button', { title: 'Move and scale the points (and the picture), with a preview: move by dX, dY, align to X = 0 / Y = 0', onclick: () => transformDialog(t, 'move') }, '✥ Move…'),
+    h('button', { title: 'Move and scale the points (and the picture), with a preview: factors or expressions, lock ratio, fit to a largest X / Y, fixed point', onclick: () => transformDialog(t, 'scale') }, '⇲ Scale…'),
     h('button', { title: 'Copy the points as OpenSCAD text', onclick: () => copyPoints(t) }, '⧉ Copy'),
     h('button', { title: 'Replace the points: paste OpenSCAD text or two columns from a spreadsheet', onclick: () => replaceDialog(t) }, '⎘ Paste…'),
     h('button', { title: 'Remove points that lie (almost) on the line through their neighbours', onclick: () => simplifyDialog(t) }, '⌁ Simplify…'),
@@ -382,10 +382,8 @@ function draw() {
   // the reference picture, under the grid
   const ref = t && refOf(imageKey(t));
   if (ref) {
-    const data = dataOf(ref);
-    let img = data ? imgCache.get(data) : null;
-    if (data && !img) { img = new Image(); img.onload = () => draw(); img.src = data; imgCache.set(data, img); }
-    if (img && img.complete && img.naturalWidth) {
+    const img = originalOf(imageKey(t), ref);
+    if (img) {
       const [sx, sy] = toScreen([ref.x, ref.y + ref.h * ref.mm]);
       ctx.globalAlpha = ref.opacity ?? 0.5;
       ctx.drawImage(img, sx, sy, ref.w * ref.mm * st.view.s, ref.h * ref.mm * st.view.s);
@@ -423,6 +421,17 @@ function draw() {
       ctx.strokeStyle = '#ff4fd8';
       ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.stroke();
+      ctx.restore();
+    }
+    if (st.boxSel) {
+      const [a, b] = st.boxSel.map(toScreen);
+      ctx.save();
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = '#4fd1ff';
+      ctx.fillStyle = 'rgba(79, 209, 255, 0.08)';
+      ctx.lineWidth = 2;
+      ctx.fillRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
+      ctx.strokeRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
       ctx.restore();
     }
     if (st.cropRect) {
@@ -595,9 +604,15 @@ function onDown(e) {
   const t = target();
   const list = listIn(app.project, t);
   const pos = [e.offsetX, e.offsetY];
+  const ref = refOf(imageKey(t));
+  // right button: a click opens a menu, a drag moves the picture alone (or pans)
+  if (e.button === 2) {
+    st.drag = { right: true, x: pos[0], y: pos[1], cx: e.clientX, cy: e.clientY, ox: st.view.ox, oy: st.view.oy };
+    if (ref) Object.assign(st.drag, { start: toWorld(...pos), ix: ref.x, iy: ref.y, axis: ref.axis ? [...ref.axis.p] : null });
+    return;
+  }
   if (e.button !== 0 || !list) { st.drag = { pan: true, x: pos[0], y: pos[1], ox: st.view.ox, oy: st.view.oy }; return; }
   // the reference picture's tools
-  const ref = refOf(imageKey(t));
   const alone = ref && e.ctrlKey && e.shiftKey; // Ctrl+Shift+drag: the picture alone, in any mode
   if ((st.mode === 'move-image' || alone) && ref) {
     const w = toWorld(...pos);
@@ -624,8 +639,9 @@ function onDown(e) {
   }
   const hh = hit(...pos);
   if (hh && hh.kind === 'point') {
-    // Ctrl+click: add the point to the selection, or take it out
+    // Ctrl+click: add the point to the selection, or take it out; Shift+click: the points between
     if (e.ctrlKey || e.metaKey) { clickPoint(hh.i, true); markRow(); draw(); return; }
+    if (e.shiftKey) { rangeTo(hh.i); markRow(); draw(); return; }
     // a point already among several selected: they are dragged together
     if (!isSelected(hh.i) || selection().length < 2) clickPoint(hh.i, false);
     else st.sel = hh.i;
@@ -649,10 +665,136 @@ function onDown(e) {
     liveUpdate();
     return;
   }
+  // Shift+drag on the background: a rectangle selects the points inside it
+  if (e.shiftKey) { const w = toWorld(...pos); st.boxSel = [w, w]; st.drag = { box: true, add: e.ctrlKey || e.metaKey }; draw(); return; }
   if (!(e.ctrlKey || e.metaKey)) { st.sel = null; st.multi = new Set(); }
   st.drag = { pan: true, x: pos[0], y: pos[1], ox: st.view.ox, oy: st.view.oy };
   markRow();
   draw();
+}
+
+/** End of Shift+drag: the points inside the rectangle are selected (Ctrl: added). */
+function boxSelect(add) {
+  const t = target(), list = listIn(app.project, t);
+  const [a, b] = st.boxSel || [[0, 0], [0, 0]];
+  st.boxSel = null;
+  if (!list) { draw(); return; }
+  const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
+  const inside = values(list, evOf(t)).map((v, i) => (v && v[0] >= x0 && v[0] <= x1 && v[1] >= y0 && v[1] <= y1 ? i : -1)).filter((i) => i >= 0);
+  const cur = add ? new Set(selection()) : new Set();
+  for (const i of inside) cur.add(i);
+  st.multi = cur;
+  st.sel = inside.length ? inside[inside.length - 1] : cur.size ? [...cur].pop() : null;
+  markRow(); renderSide(t); draw();
+}
+
+/** Right-click on the canvas: what can be done with the point, the edge, or the view (v003.0). */
+function contextMenu(sx, sy, cx, cy) {
+  const t = target(), list = listIn(app.project, t);
+  const hh = list ? hit(sx, sy) : null;
+  const items = [];
+  const prof = t && t.kind === 'profile';
+  if (hh && hh.kind === 'point') {
+    if (!isSelected(hh.i)) clickPoint(hh.i, false);
+    markRow(); renderSide(t); draw();
+    const sel = selection();
+    const many = sel.length > 1;
+    const curveHint = prof ? null : 'Curves belong to profiles: “Make profile…” first';
+    items.push({ head: many ? `${sel.length} points` : `Point ${hh.i + 1}` },
+      { label: '■  Corner', onclick: () => setKinds(t, list, null), disabled: !prof, hint: curveHint },
+      { label: '●  Smooth', onclick: () => setKinds(t, list, 's'), disabled: !prof, hint: curveHint },
+      { label: '◆  Round…', onclick: () => roundDialog(t), disabled: !prof, hint: curveHint },
+      { label: '◜  Fillet…', onclick: () => filletDialog(t), disabled: !prof, hint: curveHint },
+      '-',
+      { label: '＋  Insert a point after', onclick: () => insertAfter(t, hh.i), disabled: many },
+      { label: '①  Make it point 1', onclick: () => makeFirst(t, hh.i), disabled: many, hint: 'The outline starts here (the shape does not change)' },
+      { label: '✕  Delete', onclick: () => removePoints(t, sel) });
+  } else if (hh && hh.kind === 'edge') {
+    const n = list.length, j = (hh.i + 1) % n;
+    items.push({ head: `Edge ${hh.i + 1} – ${j + 1}` },
+      { label: '＋  Add a point here', onclick: () => {
+        const [wx, wy] = toWorld(sx, sy), s = app.prefs.profileSnap || 0;
+        clickPoint(hh.i + 1, false);
+        app.commit(`Add point ${hh.i + 2}`, (p) => { listIn(p, t).splice(hh.i + 1, 0, [num(round6(snapTo(wx, s))), num(round6(snapTo(wy, s)))]); });
+      } },
+      { label: '▭  Select both ends', onclick: () => { st.multi = new Set([hh.i, j]); st.sel = j; markRow(); renderSide(t); draw(); } });
+  } else {
+    const ref = t ? refOf(imageKey(t)) : null;
+    items.push({ head: 'Profile' },
+      { label: '⤢  Fit (F)', onclick: () => { st.fitPending = true; draw(); } },
+      { label: '▣  Select all (Ctrl+A)', onclick: () => { st.multi = new Set(list.map((_, i) => i)); st.sel = 0; markRow(); renderSide(t); draw(); }, disabled: !list },
+      { label: '⇲  Move and scale…', onclick: () => transformDialog(t, 'scale'), disabled: !list },
+      { label: '＋  New profile…', onclick: () => newProfileDialog() },
+      '-', { head: 'Picture' },
+      { label: '📋  Paste picture', onclick: () => pasteFromClipboard(t), disabled: !t },
+      { label: '✥  Move picture and points', onclick: () => { st.mode = 'move-image'; renderSide(t); draw(); }, disabled: !ref, hint: 'Right-drag moves the picture alone' });
+  }
+  popupMenu(cx, cy, items);
+}
+
+/** A new profile, started from the editor (v003.0): a square, or a copy of the one shown. */
+async function newProfileDialog() {
+  const t = target();
+  const cur = t ? listIn(app.project, t) : null;
+  let k = 1;
+  while (M.validateProfileName(app.project, `profile${k}`)) k++;
+  const r = await formDialog('New profile', (form) => {
+    const name = h('input', { type: 'text', value: `profile${k}` });
+    const start = h('select', {},
+      h('option', { value: 'square' }, 'a 10 × 10 square at x ≥ 0'),
+      cur ? h('option', { value: 'copy' }, `a copy of ${what(t)}`) : null);
+    form.append(h('label', { text: 'Name' }), name, h('label', { text: 'Start with' }), start,
+      h('div', { class: 'hint', text: 'It is written to the .scad as name = [[x, y], …]; and used by no object until you choose it in a prism’s or revolved profile’s Properties. To trace a picture: paste or drop it, then “Profile from picture”.' }));
+    setTimeout(() => { name.focus(); name.select(); }, 0);
+    return () => {
+      const v = name.value.trim();
+      const err = M.validateProfileName(app.project, v);
+      return err ? { error: err } : { name: v, start: start.value };
+    };
+  }, 'Create');
+  if (!r) return;
+  let pts;
+  if (r.start === 'copy' && cur) {
+    const vals = values(cur, evOf(t));
+    pts = cur.map((pt, i) => [num(round6((vals[i] || [0, 0])[0])), num(round6((vals[i] || [0, 0])[1])), ...pt.slice(2)]);
+  } else pts = [[0, 0], [10, 0], [10, 10], [0, 10]].map(([x, y]) => [num(x), num(y)]);
+  const curved = r.start === 'copy' && t.kind === 'profile' ? M.findProfile(app.project, t.name) : null;
+  st.target = { kind: 'profile', name: r.name };
+  st.sel = null; st.multi = new Set();
+  st.fitPending = true;
+  app.commit(`New profile ${r.name}`, (p) => {
+    const pr = M.addProfile(p, r.name, pts);
+    if (curved && curved.res) pr.res = { ...curved.res };
+  });
+}
+
+/** Round the selected points with a radius. */
+async function roundDialog(t) {
+  const list = listIn(app.project, t);
+  const k = CV.parseKind(list[st.sel] && list[st.sel][2]);
+  const v = await promptText('Round', 'Radius (mm)', String(k && k.r ? k.r : 2), (s) => (Number(s) > 0 ? null : 'a number greater than 0'));
+  if (v == null) return;
+  setKinds(t, list, `r${+Number(v).toFixed(6)}`);
+}
+
+/** The outline starts at point i (same shape). */
+function makeFirst(t, i) {
+  if (!i) return;
+  st.sel = 0; st.multi = new Set([0]);
+  app.commit(`Point ${i + 1} becomes point 1`, (p) => { const l = listIn(p, t); l.splice(0, l.length, ...l.slice(i), ...l.slice(0, i)); });
+}
+
+/** Shift+click: the points from the last one clicked to i, the shorter way round the outline; added to the selection. */
+function rangeTo(i) {
+  const list = listIn(app.project, target());
+  if (!list) return;
+  const n = list.length, a = st.sel == null ? i : st.sel;
+  const fwd = (i - a + n) % n, back = (a - i + n) % n;
+  const cur = new Set(selection());
+  if (fwd <= back) for (let k = 0; k <= fwd; k++) cur.add((a + k) % n);
+  else for (let k = 0; k <= back; k++) cur.add((a - k + n) % n);
+  st.multi = cur;
+  st.sel = i;
 }
 
 /** Select point i alone, or (add) toggle it in the selection. */
@@ -694,6 +836,23 @@ function onMove(e) {
     return;
   }
   if (st.drag.crop) { st.cropRect[1] = toWorld(...pos); draw(); return; }
+  if (st.drag.box) { st.boxSel[1] = toWorld(...pos); draw(); return; }
+  if (st.drag.right) {
+    const d = st.drag;
+    if (!d.moved && Math.hypot(pos[0] - d.x, pos[1] - d.y) < 4) return;
+    d.moved = true;
+    const ref = d.start ? refOf(imageKey(target())) : null;
+    if (ref) {
+      const w = toWorld(...pos), dx = w[0] - d.start[0], dy = w[1] - d.start[1];
+      ref.x = d.ix + dx; ref.y = d.iy + dy;
+      if (ref.axis && d.axis) ref.axis.p = [d.axis[0] + dx, d.axis[1] + dy];
+    } else {
+      st.view.ox = d.ox - (pos[0] - d.x) / st.view.s;
+      st.view.oy = d.oy + (pos[1] - d.y) / st.view.s;
+    }
+    draw();
+    return;
+  }
   if (st.drag.cursor) {
     const w = toWorld(...pos), d = st.drag.cursor;
     st.cursors[d.axis][d.i] = d.axis === 'x' ? w[0] : w[1];
@@ -725,6 +884,12 @@ function onUp() {
   st.drag = null;
   if (d && d.image) { imageChanged(d.points ? 'Move picture and points' : 'Move picture'); return; }
   if (d && d.crop) { draw(); return; }
+  if (d && d.box) { boxSelect(d.add); return; }
+  if (d && d.right) {
+    if (!d.moved) contextMenu(d.x, d.y, d.cx, d.cy);
+    else if (d.start) imageChanged('Move picture');
+    return;
+  }
   if (d && d.cursor) { renderSide(target()); return; }
   if (!d || d.pan) return;
   // a click (no drag) on one of several selected points: that point alone
@@ -772,6 +937,7 @@ function onKey(e) {
   if (k === 'Enter' && st.mode === 'crop') { stop(); applyCrop(t); return; }
   // Ctrl+V on the canvas: a picture from the clipboard (the page's paste event)
   if ((e.ctrlKey || e.metaKey) && (k === 'v' || k === 'V')) { e.stopPropagation(); return; }
+  if (list && (e.ctrlKey || e.metaKey) && (k === 'a' || k === 'A')) { stop(); st.multi = new Set(list.map((_, i) => i)); st.sel = st.sel ?? 0; markRow(); renderSide(t); draw(); return; }
   if (!list || st.sel == null) return;
   if ((k === 's' || k === 'S' || k === 'c' || k === 'C') && !e.ctrlKey && !e.metaKey) {
     stop();
@@ -825,6 +991,11 @@ function setKinds(t, list, kind) {
   const sel = selection().filter((i) => (list[i][2] || null) !== kind);
   if (!sel.length) return;
   const what = kind ? CV.kindText(kind) : 'corner';
+  // refused as a whole when the result breaks the rules: no point changes
+  const after = list.map((pt, i) => [0, 0, sel.includes(i) ? kind : pt[2]]);
+  const before = new Set(CV.kindProblems(list.map((pt) => [0, 0, pt[2]])).map((x) => x.i));
+  const bad = CV.kindProblems(after).filter((x) => !before.has(x.i));
+  if (bad.length) { for (const x of bad) app.message('warning', `Not changed: ${x.why}.`); renderSide(t); draw(); return; }
   app.commit(sel.length > 1 ? `${sel.length} points: ${what}` : `Point ${sel[0] + 1}: ${what}`, (p) => { for (const i of sel) M.setPointKind(p, t.name, i, kind); });
 }
 
@@ -850,39 +1021,216 @@ function transform(t, label, fn, numeric, axis = 'xy') {
   });
 }
 
-async function moveDialog(t) {
-  const r = await formDialog('Move the points', (form) => {
-    const dx = h('input', { type: 'text', value: '0' }), dy = h('input', { type: 'text', value: '0' });
-    form.append(h('label', { text: 'dx' }), dx, h('label', { text: 'dy' }), dy,
-      h('div', { class: 'hint', text: 'Added to every point. A point holding an expression gets “+ dx” written after it.' }));
-    return () => {
-      const a = Number(dx.value), b = Number(dy.value);
-      if (!Number.isFinite(a) || !Number.isFinite(b)) return { error: 'dx and dy must be numbers' };
-      return [a, b];
+/**
+ * Move and scale (v003.0): one dialog with a preview; nothing changes until Apply.
+ * Order: scale about the fixed point, then move by dX, dY, then align (left edge to X = 0,
+ * bottom to Y = 0). The picture can follow (its file is not changed: placement and steps).
+ */
+async function transformDialog(t, focus = 'scale') {
+  const list = listIn(app.project, t);
+  if (!list) return;
+  const key = imageKey(t), ref = refOf(key);
+  const vals = values(list, evOf(t)).map((v) => v || [0, 0]);
+  const plain = list.every(isNumPt);
+  const xs = vals.map((v) => v[0]), ys = vals.map((v) => v[1]);
+  const max0 = [Math.max(...xs), Math.max(...ys)];
+  const curved = t.kind === 'profile' && M.isCurved(M.findProfile(app.project, t.name));
+  const res = (curved && M.findProfile(app.project, t.name).res) || CV.DEFAULT_RES;
+  const st2 = { fx: 1, fy: 1, cx: 0, cy: 0, dx: 0, dy: 0, alx: false, aly: false, lock: app.prefs.profileLockScale !== false, pic: !!ref, err: '' };
+  const evalText = (s) => { const e = parse(String(s).trim() || '0'); return app.ev(e); };
+  const fmt6 = (v) => String(+(+v).toFixed(6));
+  let redraw = () => {};
+
+  /** The new points (and the picture rectangle) from the dialog's values. */
+  const compute = () => {
+    const sc = (v) => [st2.cx + (v[0] - st2.cx) * st2.fx, st2.cy + (v[1] - st2.cy) * st2.fy];
+    let pts = vals.map(sc).map((v) => [v[0] + st2.dx, v[1] + st2.dy]);
+    let ax = 0, ay = 0;
+    if (st2.alx) ax = -Math.min(...pts.map((v) => v[0]));
+    if (st2.aly) ay = -Math.min(...pts.map((v) => v[1]));
+    pts = pts.map((v) => [v[0] + ax, v[1] + ay]);
+    return { pts, shift: [st2.dx + ax, st2.dy + ay], sc };
+  };
+
+  const r = await formDialog('Move and scale', (form) => {
+    form.classList.add('mv-dialog');
+    const field = (val, title) => h('input', { type: 'text', value: String(val), title, class: 'mv-num' });
+    const fx = field(1, 'A number or an expression: 3/4, 1.5*2, (20+4)/30, or a parameter'), fy = field(1, 'A number or an expression');
+    const mx = field(fmt6(max0[0]), 'The largest X the profile should reach (scaling about the fixed point)'), my = field(fmt6(max0[1]), 'The largest Y the profile should reach');
+    const cx = field(0, 'This point stays where it is (0, 0 keeps a revolved profile on its axis)'), cy = field(0, 'This point stays where it is');
+    const dx = field(0, 'Added to every X after scaling'), dy = field(0, 'Added to every Y after scaling');
+    const lock = h('input', { type: 'checkbox', checked: st2.lock });
+    const alx = h('input', { type: 'checkbox' }), aly = h('input', { type: 'checkbox' });
+    const pic = h('input', { type: 'checkbox', checked: st2.pic, disabled: ref ? null : true });
+    const info = h('div', { class: 'mv-info' });
+    const prev = h('canvas', { class: 'mv-preview', width: 560, height: 470 });
+    const read = (inp, def) => { try { const v = evalText(inp.value); inp.classList.remove('bad'); return v; } catch { inp.classList.add('bad'); return def; } };
+    // the other fields follow the one being typed in
+    const show = (inp, v) => { if (document.activeElement !== inp) inp.value = fmt6(v); };
+    const fromFactors = (src) => {
+      st2.fx = read(fx, st2.fx); st2.fy = read(fy, st2.fy);
+      if (st2.lock) { if (src === 'x') { st2.fy = st2.fx; show(fy, st2.fy); } else { st2.fx = st2.fy; show(fx, st2.fx); } }
+      show(mx, st2.cx + (max0[0] - st2.cx) * st2.fx); show(my, st2.cy + (max0[1] - st2.cy) * st2.fy);
+      update();
     };
-  }, 'Move');
+    const fromMax = (src) => {
+      const k = src === 'x' ? 0 : 1, c = k ? st2.cy : st2.cx;
+      const target = read(k ? my : mx, null);
+      if (target == null || Math.abs(max0[k] - c) < 1e-9) { st2.err = `the largest ${k ? 'Y' : 'X'} is at the fixed point: it cannot be scaled to a size`; update(); return; }
+      const f = (target - c) / (max0[k] - c);
+      if (k) { st2.fy = f; show(fy, f); } else { st2.fx = f; show(fx, f); }
+      if (st2.lock) {
+        if (k) { st2.fx = f; show(fx, f); show(mx, st2.cx + (max0[0] - st2.cx) * f); } else { st2.fy = f; show(fy, f); show(my, st2.cy + (max0[1] - st2.cy) * f); }
+      }
+      update();
+    };
+    const update = () => {
+      st2.cx = read(cx, st2.cx); st2.cy = read(cy, st2.cy); st2.dx = read(dx, st2.dx); st2.dy = read(dy, st2.dy);
+      st2.alx = alx.checked; st2.aly = aly.checked; st2.pic = pic.checked && !!ref;
+      const { pts } = compute();
+      const pxs = pts.map((v) => v[0]), pys = pts.map((v) => v[1]);
+      const sx = Math.max(...pxs) - Math.min(...pxs), sy = Math.max(...pys) - Math.min(...pys);
+      info.textContent = `Now ${fmt(Math.max(...xs) - Math.min(...xs))} × ${fmt(Math.max(...ys) - Math.min(...ys))} mm → ${fmt(sx)} × ${fmt(sy)} mm · X ${fmt(Math.min(...pxs))} … ${fmt(Math.max(...pxs))} · Y ${fmt(Math.min(...pys))} … ${fmt(Math.max(...pys))}`;
+      redraw();
+    };
+    fx.addEventListener('input', () => fromFactors('x')); fy.addEventListener('input', () => fromFactors('y'));
+    mx.addEventListener('input', () => fromMax('x')); my.addEventListener('input', () => fromMax('y'));
+    for (const i of [cx, cy]) i.addEventListener('input', () => fromFactors('x'));
+    for (const i of [dx, dy]) i.addEventListener('input', update);
+    for (const i of [alx, aly, pic]) i.addEventListener('change', update);
+    lock.addEventListener('change', () => { st2.lock = lock.checked; setPref('profileLockScale', lock.checked); if (st2.lock) fromFactors('x'); });
+    for (const i of [fx, fy, mx, my, cx, cy, dx, dy]) i.addEventListener('blur', () => fromFactors('x'));
+
+    const group = (icon, title, ...rows) => h('fieldset', { class: 'mv-group' }, h('legend', {}, h('span', { class: 'mv-icon', text: icon }), title), ...rows);
+    const pair = (label, a, b, note) => h('div', { class: 'mv-row' }, h('label', { text: label }), h('span', { class: 'mv-ax', text: 'X' }), a, h('span', { class: 'mv-ax', text: 'Y' }), b, note ? h('span', { class: 'mv-note', text: note }) : null);
+    const check = (box, text, title) => h('label', { class: 'mv-check', title }, box, ` ${text}`);
+    form.append(
+      h('div', { class: 'mv-left' }, prev, info,
+        h('div', { class: 'mv-legend' }, h('span', { class: 'mv-old', text: '— now' }), h('span', { class: 'mv-new', text: '— after' }), ref ? h('span', { class: 'mv-pic', text: '▭ picture' }) : null)),
+      h('div', { class: 'mv-right' },
+        group('⇲', 'Scale',
+          pair('Factor', fx, fy),
+          h('div', { class: 'mv-row' }, h('label'), check(lock, '🔗 Lock ratio', 'Changing X changes Y as well, and the other way round'),
+            plain ? null : h('span', { class: 'mv-note bad', text: 'some points hold expressions: Move and Align only' })),
+          pair('Fit to max', mx, my, 'largest coordinate'),
+          pair('Fixed point', cx, cy)),
+        group('✥', 'Move', pair('By', dx, dy)),
+        group('⊥', 'Align', h('div', { class: 'mv-row' }, check(alx, 'Left edge to X = 0'), check(aly, 'Bottom to Y = 0'))),
+        group('▣', 'Picture', h('div', { class: 'mv-row' }, check(pic, ref ? 'The picture moves and scales too' : 'No picture', 'Only its placement changes: the picture file is never changed')))),
+    );
+
+    // the preview: grid, axes, the outline now (dim) and after (bright), the picture frames
+    redraw = () => {
+      const g = prev.getContext('2d');
+      const W = prev.width, H = prev.height;
+      g.fillStyle = '#0b0d0c'; g.fillRect(0, 0, W, H);
+      const { pts, shift, sc } = compute();
+      const all = [...vals, ...pts, [0, 0]];
+      const frames = [];
+      if (ref) {
+        const rect = (q) => [q[0], q[1], q[0] + ref.w * ref.mm, q[1] + ref.h * ref.mm];
+        const f0 = rect([ref.x, ref.y]);
+        frames.push({ r: f0, c: '#4fd1ff55' });
+        if (st2.pic) {
+          const a = sc([f0[0], f0[1]]), b = sc([f0[2], f0[3]]);
+          const f1 = [Math.min(a[0], b[0]) + shift[0], Math.min(a[1], b[1]) + shift[1], Math.max(a[0], b[0]) + shift[0], Math.max(a[1], b[1]) + shift[1]];
+          frames.push({ r: f1, c: '#4fd1ff' });
+        }
+        // the outline sets the view; the picture frames may run off its edges
+      }
+      const ax = all.map((v) => v[0]), ay = all.map((v) => v[1]);
+      const lo = [Math.min(...ax), Math.min(...ay)], hi = [Math.max(...ax), Math.max(...ay)];
+      const sp = Math.max(hi[0] - lo[0], hi[1] - lo[1], 1e-6);
+      const k = Math.min((W - 50) / Math.max(hi[0] - lo[0], sp * 0.1), (H - 50) / Math.max(hi[1] - lo[1], sp * 0.1));
+      const ox = (lo[0] + hi[0]) / 2, oy = (lo[1] + hi[1]) / 2;
+      const S = (v) => [W / 2 + (v[0] - ox) * k, H / 2 - (v[1] - oy) * k];
+      // grid: a round step of about 40 px
+      const raw = 40 / k, p10 = 10 ** Math.floor(Math.log10(raw));
+      const step = [1, 2, 5, 10].map((m) => m * p10).find((v) => v >= raw);
+      g.lineWidth = 1; g.strokeStyle = '#1d2621';
+      for (let x = Math.floor((ox - W / 2 / k) / step) * step; x < ox + W / 2 / k; x += step) { const q = S([x, 0])[0]; g.beginPath(); g.moveTo(q, 0); g.lineTo(q, H); g.stroke(); }
+      for (let y = Math.floor((oy - H / 2 / k) / step) * step; y < oy + H / 2 / k; y += step) { const q = S([0, y])[1]; g.beginPath(); g.moveTo(0, q); g.lineTo(W, q); g.stroke(); }
+      const o = S([0, 0]);
+      g.strokeStyle = '#5a7a62'; g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(o[0], 0); g.lineTo(o[0], H); g.moveTo(0, o[1]); g.lineTo(W, o[1]); g.stroke();
+      g.fillStyle = '#8a9a8e'; g.font = '15px "Segoe UI", system-ui, sans-serif';
+      g.fillText('Z / Y', o[0] + 6, 16); g.fillText('X', W - 16, o[1] - 6);
+      g.fillText(`grid ${step} mm`, 8, H - 8);
+      for (const f of frames) {
+        const a = S([f.r[0], f.r[3]]), b = S([f.r[2], f.r[1]]);
+        g.setLineDash([6, 4]); g.strokeStyle = f.c; g.lineWidth = 2; g.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); g.setLineDash([]);
+      }
+      const outline = (ps, kinds, color, fill, width) => {
+        let q = ps;
+        if (curved) { try { q = CV.bake(ps.map((v, i) => [v[0], v[1], kinds[i]]), res).points; } catch { q = ps; } }
+        g.beginPath(); q.forEach((v, i) => { const s2 = S(v); if (i) g.lineTo(...s2); else g.moveTo(...s2); }); g.closePath();
+        if (fill) { g.fillStyle = fill; g.fill(); }
+        g.strokeStyle = color; g.lineWidth = width; g.stroke();
+      };
+      const kinds = list.map((pt) => pt[2]);
+      outline(vals, kinds, '#2a8f18', null, 2);
+      outline(pts, scaledKinds(kinds), '#39ff14', 'rgba(57, 255, 20, 0.10)', 2.5);
+      // the fixed point
+      const c = S([st2.cx, st2.cy]);
+      g.strokeStyle = '#ffc04d'; g.lineWidth = 2; g.beginPath(); g.arc(c[0], c[1], 6, 0, 2 * Math.PI); g.moveTo(c[0] - 10, c[1]); g.lineTo(c[0] + 10, c[1]); g.moveTo(c[0], c[1] - 10); g.lineTo(c[0], c[1] + 10); g.stroke();
+    };
+    /** Round radii scale with the outline (by the mean of the two factors when they differ). */
+    const scaledKinds = (kinds) => kinds.map((kd) => { const q = CV.parseKind(kd); return q && q.r ? `r${+(q.r * Math.sqrt(Math.abs(st2.fx * st2.fy))).toFixed(6)}` : kd; });
+    st2.scaledKinds = scaledKinds;
+    setTimeout(() => { update(); const f = focus === 'move' ? dx : fx; f.focus(); f.select(); }, 0);
+    return () => {
+      fromFactors('x');
+      if (![st2.fx, st2.fy, st2.cx, st2.cy, st2.dx, st2.dy].every(Number.isFinite)) return { error: 'every value must be a number (or an expression that gives one)' };
+      if (!st2.fx || !st2.fy) return { error: 'a factor cannot be 0' };
+      if (!plain && (st2.fx !== 1 || st2.fy !== 1)) return { error: 'some points hold expressions: with those, only Move and Align (factors 1)' };
+      if (st2.err) return { error: st2.err };
+      return { ...st2 };
+    };
+  }, 'Apply');
   if (!r) return;
-  app.commit('Move points', (p) => {
-    for (const pt of listIn(p, t)) [0, 1].forEach((k) => { if (r[k]) pt[k] = pt[k].t === 'num' ? num(round6(pt[k].v + r[k])) : M.addExpr(pt[k], num(r[k])); });
+  const { pts, shift, sc } = compute();
+  const label = r.fx !== 1 || r.fy !== 1 ? (shift[0] || shift[1] ? 'Scale and move points' : 'Scale points') : 'Move points';
+  const kinds = r.scaledKinds(list.map((pt) => pt[2]));
+  app.commit(label + (r.pic ? ' and picture' : ''), (p) => {
+    const l = listIn(p, t);
+    if (plain) l.forEach((pt, i) => { l[i] = [num(round6(pts[i][0])), num(round6(pts[i][1])), ...(kinds[i] ? [kinds[i]] : [])]; });
+    else for (const pt of l) [0, 1].forEach((k) => { if (shift[k]) pt[k] = pt[k].t === 'num' ? num(round6(pt[k].v + shift[k])) : M.addExpr(pt[k], num(round6(shift[k]))); });
+    const pr = p.pictures && p.pictures[key];
+    if (r.pic && pr) movePictureRef(pr, r.fx, r.fy, sc, shift);
   });
 }
 
-async function scaleDialog(t) {
-  const r = await formDialog('Scale the points', (form) => {
-    const fx = h('input', { type: 'text', value: '1' }), fy = h('input', { type: 'text', value: '1' });
-    const cx = h('input', { type: 'text', value: '0' }), cy = h('input', { type: 'text', value: '0' });
-    form.append(h('label', { text: 'Factor X' }), fx, h('label', { text: 'Factor Y' }), fy,
-      h('label', { text: 'About X' }), cx, h('label', { text: 'About Y' }), cy,
-      h('div', { class: 'hint', text: 'The point (About X, About Y) stays where it is; 0, 0 keeps a revolved profile on its axis. Plain numbers only.' }));
-    return () => {
-      const v = [fx, fy, cx, cy].map((x) => Number(x.value));
-      if (v.some((x) => !Number.isFinite(x))) return { error: 'numbers only' };
-      if (!v[0] || !v[1]) return { error: 'a factor cannot be 0' };
-      return v;
-    };
-  }, 'Scale');
-  if (!r) return;
-  transform(t, 'Scale points', (pts) => pts.map(([x, y]) => [r[2] + (x - r[2]) * r[0], r[3] + (y - r[3]) * r[1]]), true, r[0] === 1 ? 'y' : r[1] === 1 ? 'x' : 'xy');
+/** The picture follows Move and scale: its placement, and a stretch or flip step when needed. */
+function movePictureRef(ref, fx, fy, sc, shift) {
+  const c = originalOf(null, ref);
+  const W = ref.w * ref.mm, H = ref.h * ref.mm;
+  const a = sc([ref.x, ref.y]), b = sc([ref.x + W, ref.y + H]);
+  const steps = [];
+  if (fx < 0 || fy < 0) steps.push({ op: 'flip', x: fx < 0, y: fy < 0 });
+  const kx = Math.abs(fx), ky = Math.abs(fy);
+  if (Math.abs(kx - ky) > 1e-9) steps.push({ op: 'stretch', h: Math.max(1, Math.round((ref.h * ky) / kx)) });
+  if (steps.length && c) {
+    const out = steps.reduce(applyOp, c);
+    setOriginal(null, ref, out, ref.mm * kx, null);
+    ref.ops = [...ref.ops, ...steps];
+  } else if (steps.length) {
+    // not loaded: the steps are kept for when it is
+    ref.ops = [...(ref.ops || []), ...steps];
+    if (steps.some((s) => s.op === 'stretch')) ref.h = steps.find((s) => s.op === 'stretch').h;
+    ref.mm *= kx;
+    ref.id = newPicId();
+  } else ref.mm *= kx;
+  ref.x = Math.min(a[0], b[0]) + shift[0];
+  ref.y = Math.min(a[1], b[1]) + shift[1];
+  if (ref.axis) {
+    const q = sc(ref.axis.p);
+    const an = (ref.axis.angle * Math.PI) / 180;
+    const d = [Math.sin(an) * fx, -Math.cos(an) * fy];
+    let ang = (Math.atan2(d[0], -d[1]) * 180) / Math.PI;
+    ang = ((ang % 180) + 180) % 180;
+    ref.axis = { ...ref.axis, p: [q[0] + shift[0], q[1] + shift[1]], angle: +ang.toFixed(3) };
+  }
+  delete ref.dpi;
 }
 
 function copyPoints(t) {
@@ -1081,37 +1429,14 @@ function applyPerspective(t, worldPts, W, Hmm) {
     [bx, by, ex, ey] = box();
   }
   const ow = Math.max(1, Math.round(ex - bx)), oh = Math.max(1, Math.round(ey - by));
-  const Hi = PIC.homography(dstOf(), src);
-  const sctx = c.getContext('2d', { willReadFrequently: true });
-  const S = sctx.getImageData(0, 0, c.width, c.height).data;
-  const out = document.createElement('canvas');
-  out.width = ow; out.height = oh;
-  const octx = out.getContext('2d');
-  const img = octx.createImageData(ow, oh);
-  const D = img.data;
-  const sw = c.width, sh = c.height;
-  for (let v = 0; v < oh; v++) {
-    for (let u = 0; u < ow; u++) {
-      const X = u + bx + 0.5, Y = v + by + 0.5;
-      const w = Hi[6] * X + Hi[7] * Y + Hi[8];
-      const sx = (Hi[0] * X + Hi[1] * Y + Hi[2]) / w - 0.5, sy = (Hi[3] * X + Hi[4] * Y + Hi[5]) / w - 0.5;
-      const o = 4 * (v * ow + u);
-      if (!(sx >= 0 && sy >= 0 && sx < sw - 1 && sy < sh - 1)) { D[o] = D[o + 1] = D[o + 2] = D[o + 3] = 255; continue; }
-      const x0 = sx | 0, y0 = sy | 0, fx = sx - x0, fy = sy - y0;
-      const i00 = 4 * (y0 * sw + x0), i10 = i00 + 4, i01 = i00 + 4 * sw, i11 = i01 + 4;
-      for (let ch = 0; ch < 3; ch++) {
-        D[o + ch] = (S[i00 + ch] * (1 - fx) + S[i10 + ch] * fx) * (1 - fy) + (S[i01 + ch] * (1 - fx) + S[i11 + ch] * fx) * fy;
-      }
-      D[o + 3] = 255;
-    }
-  }
-  octx.putImageData(img, 0, 0);
+  const op = { op: 'persp', H: [...PIC.homography(dstOf(), src)], box: [bx, by, ow, oh] };
+  const out = applyOp(c, op);
   // the rectangle's bottom-left corner (dest 0, Hp) stays where it was clicked
   ref.x = blWorld[0] + bx * mo;
   ref.y = blWorld[1] - (oh - (Hp() - by)) * mo;
   delete ref.axis;
   delete ref.dpi;
-  setOriginal(key, ref, out, mo);
+  setOriginal(key, ref, out, mo, op);
   app.message('ok', `Perspective corrected: the rectangle is ${fmt(W)} × ${fmt(Hmm)} mm (${ow} × ${oh} px).`);
   imageChanged('Perspective');
 }
@@ -1160,63 +1485,205 @@ async function shellDialog(t) {
 
 // ---------------------------------------------------------------- the reference picture (dev3, dev4)
 //
-// project.pictures[key] = { id (its pixels: app.pictureData[id], ≤ 3000 px, JPEG data URL), w, h (its pixels), mm (mm per
-// pixel), x, y (world position of its bottom-left corner), opacity, name, dpi?: { value,
-// source }, axis?: { p: [x, y] (world), angle (0 vertical, positive: the top leans left),
-// score }, file? }. The full-detail picture of this session is in `originals`.
+// project.pictures[key] = { src (the picture it comes from, never changed: { file, abs } a PNG or
+// JPEG file — file relative to the project folder when it is inside it, abs its full path — or
+// { data } a copy kept in the .scadgui.json: app.pictureData[data], for pasted pictures in the
+// browser or before the project is saved), ops (the steps applied to it, in order: persp,
+// crop, turn, stretch; replayed when the project is opened), id (this session's cache of the
+// result), w, h (its pixels), mm (mm per pixel), x, y (world position of its bottom-left
+// corner), opacity, name, dpi?: { value, source }, axis?: { p: [x, y] (world), angle (0
+// vertical, positive: the top leans left), score }, save? (pasted: written to the project
+// folder at the next save) }. v003.0-dev10: before, the pixels themselves were stored.
 
 const STORE_MAX = 3000;
+const sources = new Map(); // source key → canvas (full detail), or 'loading' / 'missing'
 
-/** The full-detail canvas of a picture (the stored copy when the session has none). */
+const srcOf = (ref) => ref.src || { data: ref.id };
+const isAbs = (p) => /^([a-zA-Z]:[\\/]|[\\/])/.test(p);
+const projectDir = () => (app.file && app.file.scadPath ? dirName(app.file.scadPath) : '');
+
+/** The full path of a source file: next to the project first, then where it was found. */
+function sourcePaths(src) {
+  const out = [];
+  if (src.file && isAbs(src.file)) out.push(src.file);
+  else if (src.file && projectDir()) out.push(projectDir() + src.file);
+  if (src.abs && !out.includes(src.abs)) out.push(src.abs);
+  return out;
+}
+const srcKey = (src) => (src.file ? `f:${src.abs || src.file}` : `d:${src.data}`);
+
+/** The picture's source as a canvas; null while it loads (the view is drawn again when it is there). */
+function sourceOf(ref) {
+  const src = srcOf(ref), key = srcKey(src);
+  const c = sources.get(key);
+  if (c && c !== 'loading') return c === 'missing' ? null : c;
+  if (c === 'loading') return null;
+  sources.set(key, 'loading');
+  const fail = (why) => {
+    sources.set(key, 'missing');
+    app.message('warning', `Picture ${ref.name || src.file || ''}: ${why}. Its placement is kept; Load or drop the file again to see it.`);
+    draw(); renderSide(target());
+  };
+  const done = (img) => {
+    // the size it was edited at: a stored copy is not made larger or smaller
+    const cv = document.createElement('canvas');
+    cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height);
+    g.drawImage(img, 0, 0, cv.width, cv.height);
+    sources.set(key, cv);
+    draw(); renderSide(target());
+  };
+  const fromUrl = (url, revoke) => {
+    const img = new Image();
+    img.onload = () => { if (revoke) URL.revokeObjectURL(url); done(img); };
+    img.onerror = () => fail('the file is not a picture this program can read');
+    img.src = url;
+  };
+  if (src.file) {
+    const paths = sourcePaths(src);
+    if (!B.isDesktop || !paths.length) { fail(`the file ${src.file} can only be read by the desktop app, from the project folder`); return null; }
+    (async () => {
+      for (const p of paths) {
+        try {
+          if (!(await B.exists(p))) continue;
+          const bytes = fromB64(await B.readBase64(p));
+          fromUrl(URL.createObjectURL(new Blob([bytes], { type: bytes[0] === 0x89 ? 'image/png' : 'image/jpeg' })), true);
+          return;
+        } catch { /* the next one */ }
+      }
+      fail(`${src.file} was not found (${paths.join(', ')})`);
+    })();
+  } else if (app.pictureData[src.data]) fromUrl(app.pictureData[src.data], false);
+  else fail('its stored copy is missing');
+  return null;
+}
+
+/** One step of a picture's processing, on a canvas: a new canvas. */
+function applyOp(c, op) {
+  const out = document.createElement('canvas');
+  if (op.op === 'crop') {
+    out.width = op.w; out.height = op.h;
+    out.getContext('2d').drawImage(c, op.x, op.y, op.w, op.h, 0, 0, op.w, op.h);
+  } else if (op.op === 'turn') {
+    const r = (op.deg * Math.PI) / 180, cos = Math.abs(Math.cos(r)), sin = Math.abs(Math.sin(r));
+    const W = Math.ceil(c.width * cos + c.height * sin), H = Math.ceil(c.width * sin + c.height * cos);
+    out.width = W; out.height = H;
+    const g = out.getContext('2d');
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, H);
+    g.translate(W / 2, H / 2); g.rotate(r); g.drawImage(c, -c.width / 2, -c.height / 2);
+  } else if (op.op === 'flip') {
+    out.width = c.width; out.height = c.height;
+    const g = out.getContext('2d');
+    g.translate(op.x ? c.width : 0, op.y ? c.height : 0);
+    g.scale(op.x ? -1 : 1, op.y ? -1 : 1);
+    g.drawImage(c, 0, 0);
+  } else if (op.op === 'stretch') {
+    out.width = c.width; out.height = op.h;
+    const g = out.getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(c, 0, 0, out.width, out.height);
+  } else if (op.op === 'persp') {
+    const [bx, by, ow, oh] = op.box, Hi = op.H;
+    out.width = ow; out.height = oh;
+    const S = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data;
+    const octx = out.getContext('2d');
+    const img = octx.createImageData(ow, oh);
+    const D = img.data;
+    const sw = c.width, sh = c.height;
+    for (let v = 0; v < oh; v++) {
+      for (let u = 0; u < ow; u++) {
+        const X = u + bx + 0.5, Y = v + by + 0.5;
+        const w = Hi[6] * X + Hi[7] * Y + Hi[8];
+        const sx = (Hi[0] * X + Hi[1] * Y + Hi[2]) / w - 0.5, sy = (Hi[3] * X + Hi[4] * Y + Hi[5]) / w - 0.5;
+        const o = 4 * (v * ow + u);
+        if (!(sx >= 0 && sy >= 0 && sx < sw - 1 && sy < sh - 1)) { D[o] = D[o + 1] = D[o + 2] = D[o + 3] = 255; continue; }
+        const x0 = sx | 0, y0 = sy | 0, fx = sx - x0, fy = sy - y0;
+        const i00 = 4 * (y0 * sw + x0), i10 = i00 + 4, i01 = i00 + 4 * sw, i11 = i01 + 4;
+        for (let ch = 0; ch < 3; ch++) D[o + ch] = (S[i00 + ch] * (1 - fx) + S[i10 + ch] * fx) * (1 - fy) + (S[i01 + ch] * (1 - fx) + S[i11 + ch] * fx) * fy;
+        D[o + 3] = 255;
+      }
+    }
+    octx.putImageData(img, 0, 0);
+  } else return c;
+  return out;
+}
+
+/** The picture as shown: its source with its steps applied (cached for the session). */
 function originalOf(key, ref) {
   if (!ref) return null;
   let c = originals.get(ref.id);
   if (c) return c;
-  const img = imgCache.get(dataOf(ref));
-  if (!img || !img.complete) return null;
-  c = document.createElement('canvas');
-  c.width = img.naturalWidth; c.height = img.naturalHeight;
-  c.getContext('2d').drawImage(img, 0, 0);
+  const s = sourceOf(ref);
+  if (!s) return null;
+  c = (ref.ops || []).reduce(applyOp, s);
+  if (!ref.id) ref.id = newPicId();
   originals.set(ref.id, c);
   return c;
 }
 
 /** mm per pixel of the full-detail canvas. */
 const mmOf = (ref, c) => (ref.mm * ref.w) / c.width;
+const newPicId = () => `pic${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
-/** A new full-detail canvas for the picture: the stored copy is made again from it. */
-function setOriginal(key, ref, c, mmPerPx) {
-  // new pixels, a new id: the old ones stay for Undo
-  ref.id = `pic${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+/** The picture changed by one more step `op` (canvas c, mmPerPx): a new id, the old one stays for Undo. */
+function setOriginal(key, ref, c, mmPerPx, op) {
+  ref.id = newPicId();
   originals.set(ref.id, c);
-  const k = Math.min(1, STORE_MAX / Math.max(c.width, c.height));
-  const w = Math.max(1, Math.round(c.width * k)), hh = Math.max(1, Math.round(c.height * k));
-  const small = document.createElement('canvas');
-  small.width = w; small.height = hh;
-  const g = small.getContext('2d');
-  g.imageSmoothingQuality = 'high';
-  g.drawImage(c, 0, 0, w, hh);
-  app.pictureData[ref.id] = small.toDataURL('image/jpeg', 0.9);
-  ref.w = w; ref.h = hh;
-  ref.mm = (mmPerPx * c.width) / w;
+  if (!ref.src) ref.src = srcOf(ref);
+  ref.ops = [...(ref.ops || []), ...(op ? [op] : [])];
+  ref.w = c.width; ref.h = c.height;
+  ref.mm = mmPerPx;
 }
 
-/** A picture from a file's bytes (Load, a drop, a paste): its own resolution when it has one. */
-function loadBytes(t, bytes, name) {
+function fromB64(b64) {
+  const bin = atob(b64), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+function toB64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/** How a source file is written in the project: relative to the project folder when inside it. */
+function fileRef(path) {
+  const dir = projectDir();
+  const inside = dir && path.toLowerCase().startsWith(dir.toLowerCase());
+  return { file: inside ? path.slice(dir.length).replace(/\\/g, '/') : path, abs: path };
+}
+
+/** A canvas as PNG bytes, with its resolution when known. */
+async function pngBytes(c, dpi) {
+  const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  return dpi ? PIC.setPngDpi(bytes, dpi) : bytes;
+}
+
+const stamp = () => { const d = new Date(), p = (v) => String(v).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
+
+/**
+ * A picture from a file's bytes (Load, a drop, a paste): its own resolution when it has one.
+ * path: where it was read (the desktop app), so the project refers to that file. A picture
+ * without a file (pasted) is written to the project folder as a PNG — at the next save when
+ * the project has none yet; in the browser it is kept in the .scadgui.json.
+ */
+function loadBytes(t, bytes, name, path = null) {
   if (!t) { app.message('info', 'Choose a profile or select a prism / revolved profile first: the picture goes behind its points.'); return; }
   const type = bytes[0] === 0x89 ? 'image/png' : bytes[0] === 0xff && bytes[1] === 0xd8 ? 'image/jpeg' : '';
   const url = URL.createObjectURL(new Blob([bytes], type ? { type } : {}));
   const img = new Image();
-  img.onload = () => {
+  img.onload = async () => {
     URL.revokeObjectURL(url);
-    const c = document.createElement('canvas');
+    let c = document.createElement('canvas');
     c.width = img.naturalWidth; c.height = img.naturalHeight;
     const g = c.getContext('2d');
     g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
     g.drawImage(img, 0, 0);
     const dpi = PIC.readDpi(bytes);
     const key = imageKey(t);
-    const ref = { opacity: 0.5, name, x: 0, y: 0 };
+    const ref = { opacity: 0.5, name, x: 0, y: 0, ops: [] };
     let mm;
     if (dpi) {
       // a scan: its real size, the bottom-left corner at 0, 0
@@ -1228,20 +1695,80 @@ function loadBytes(t, bytes, name) {
       const [vw, vh] = size();
       mm = Math.min((vw * 0.8) / st.view.s / c.width, (vh * 0.8) / st.view.s / c.height);
     }
-    setOriginal(key, ref, c, mm);
+    // where it comes from
+    let where = '';
+    if (path) { ref.src = fileRef(path); where = ` (${ref.src.file})`; }
+    else if (B.isDesktop && projectDir()) {
+      const file = `picture-${stamp()}.png`;
+      try {
+        await B.writeBase64(projectDir() + file, toB64(await pngBytes(c, dpi ? dpi.dpiX : null)));
+        ref.src = fileRef(projectDir() + file);
+        where = `, saved as ${file} in the project folder`;
+      } catch (e) { app.message('error', `The pasted picture could not be written to the project folder (${e}): it is kept in the .scadgui.json.`); }
+    }
+    if (!ref.src) {
+      // kept in the .scadgui.json, at most 3000 px (the steps are measured on this copy)
+      const k = Math.min(1, STORE_MAX / Math.max(c.width, c.height));
+      if (k < 1) {
+        const small = document.createElement('canvas');
+        small.width = Math.max(1, Math.round(c.width * k)); small.height = Math.max(1, Math.round(c.height * k));
+        const sg = small.getContext('2d');
+        sg.imageSmoothingQuality = 'high';
+        sg.drawImage(c, 0, 0, small.width, small.height);
+        c = small; mm /= k;
+      }
+      const data = newPicId();
+      app.pictureData[data] = c.toDataURL('image/jpeg', 0.92);
+      ref.src = { data };
+      if (B.isDesktop) { ref.save = true; where = ', written to the project folder when the project is saved'; }
+    }
+    sources.set(srcKey(ref.src), c);
+    setOriginal(key, ref, c, mm, null);
     if (!dpi) { ref.x = st.view.ox - (ref.w * ref.mm) / 2; ref.y = st.view.oy - (ref.h * ref.mm) / 2; }
     if (!app.project.pictures) app.project.pictures = {};
     app.project.pictures[key] = ref;
     st.mode = null;
     app.message('info', dpi
-      ? `Picture ${name}: ${fmt(ref.dpi.value)} dpi (${dpi.source}), ${fmt(c.width * mm)} × ${fmt(c.height * mm)} mm, its bottom-left corner at 0, 0.`
-      : `Picture ${name}: no resolution in the file — use ⤢ Scale (two points of a known distance) and ✥ Move to put it in place.`);
+      ? `Picture ${name}${where}: ${fmt(ref.dpi.value)} dpi (${dpi.source}), ${fmt(ref.w * ref.mm)} × ${fmt(ref.h * ref.mm)} mm, its bottom-left corner at 0, 0.`
+      : `Picture ${name}${where}: no resolution in the file — use ⤢ Scale (two points of a known distance) and ✥ Move to put it in place.`);
     if (dpi) { st.view = null; fitPicture(ref); }
     imageChanged('Load picture');
   };
   img.onerror = () => { URL.revokeObjectURL(url); app.message('error', `${name}: not a picture this program can read (PNG or JPEG).`); };
   img.src = url;
 }
+
+/**
+ * Before the project is saved (desktop): pasted pictures kept in memory are written to the
+ * project folder as PNG files, and files inside the folder are referred to relatively.
+ */
+export async function flushPictures() {
+  const dir = projectDir();
+  if (!dir || !B.isDesktop) return false;
+  let changedAny = false;
+  for (const ref of Object.values(app.project.pictures || {})) {
+    if (!ref) continue;
+    if (ref.save && ref.src && ref.src.data) {
+      const c = sources.get(srcKey(ref.src));
+      if (!c || typeof c === 'string') continue;
+      const file = `picture-${stamp()}-${Math.random().toString(36).slice(2, 5)}.png`;
+      try {
+        await B.writeBase64(dir + file, toB64(await pngBytes(c, ref.dpi && !ref.ops?.length ? ref.dpi.value : null)));
+        const src = fileRef(dir + file);
+        sources.set(srcKey(src), c);
+        ref.src = src;
+        delete ref.save;
+        changedAny = true;
+        app.message('info', `The pasted picture is saved as ${file} in the project folder.`);
+      } catch (e) { app.message('error', `The pasted picture could not be written (${e}).`); }
+    } else if (ref.src && ref.src.abs) {
+      const now = fileRef(ref.src.abs);
+      if (now.file !== ref.src.file) { ref.src = now; changedAny = true; }
+    }
+  }
+  return changedAny;
+}
+app.flushPictures = flushPictures;
 
 /** The view shows the whole picture. */
 function fitPicture(ref) {
@@ -1296,7 +1823,7 @@ function imageSection(t) {
       h('button', { title: 'Remove the picture (Undo brings it back)', onclick: () => { delete app.project.pictures[key]; st.mode = null; imageChanged('Remove picture'); } }, '✕ Remove')),
     h('div', { class: 'pe-res' }, h('label', { text: 'Opacity' }), op),
     h('div', { class: 'note', text: `${axisLine}` }),
-    h('div', { class: 'note', text: `${ref.name ? `${ref.name}: ` : ''}${fmt(ref.w * ref.mm)} × ${fmt(ref.h * ref.mm)} mm, ${ref.dpi ? `${fmt(ref.dpi.value)} dpi from the file` : `${fmt(25.4 / mmOf(ref, originalOf(key, ref) || { width: ref.w }))} dpi`}${originals.has(ref.id) ? '' : ' (reopened: the stored copy, up to 3000 px)'}` }));
+    h('div', { class: 'note', text: `${ref.name ? `${ref.name}: ` : ''}${fmt(ref.w * ref.mm)} × ${fmt(ref.h * ref.mm)} mm, ${ref.dpi ? `${fmt(ref.dpi.value)} dpi from the file` : `${fmt(25.4 / mmOf(ref, originalOf(key, ref) || { width: ref.w }))} dpi`}${ref.src && ref.src.file ? ` · file ${ref.src.file}` : ref.save ? ' · pasted: saved to the project folder with the project' : ' · kept in the .scadgui.json'}${ref.ops && ref.ops.length ? ` · ${ref.ops.length} step${ref.ops.length > 1 ? 's' : ''} (${ref.ops.map((o) => o.op).join(', ')})` : ''}` }));
   return box;
 }
 
@@ -1306,7 +1833,14 @@ const axisTilt = (a) => { const v = PIC.straightenTurn(a, 'vertical'), hz = PIC.
 const nearVertical = (a) => Math.abs(PIC.straightenTurn(a, 'vertical')) <= 45;
 const isVertical = (a) => Math.abs(PIC.straightenTurn(a, 'vertical')) < STRAIGHT;
 
-function pickPicture(t) {
+async function pickPicture(t) {
+  if (B.isDesktop) {
+    // the desktop app: the project refers to the file where it is
+    const p = await B.openDialog([{ name: 'Picture', extensions: ['png', 'jpg', 'jpeg'] }], 'Load a picture');
+    if (!p) return;
+    try { loadBytes(t, fromB64(await B.readBase64(p)), p.split(/[\\/]/).pop(), p); } catch (e) { app.message('error', `${p}: ${e}`); }
+    return;
+  }
   B.pickBinary('image/png,image/jpeg,.png,.jpg,.jpeg').then((f) => { if (f) loadBytes(t, f.bytes, f.name); });
 }
 
@@ -1346,11 +1880,7 @@ function onDesktopDrop(paths) {
   if (!page || !page.classList.contains('active')) return false;
   const p = paths.find((x) => /\.(png|jpe?g)$/i.test(x));
   if (!p) return false;
-  B.readBase64(p).then((b64) => {
-    const bin = atob(b64), bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    loadBytes(target(), bytes, p.split(/[\\/]/).pop());
-  }, (err) => app.message('error', `${p}: ${err}`));
+  B.readBase64(p).then((b64) => loadBytes(target(), fromB64(b64), p.split(/[\\/]/).pop(), p), (err) => app.message('error', `${p}: ${err}`));
   return true;
 }
 
@@ -1397,12 +1927,11 @@ function applyCrop(t) {
   let y0 = Math.floor((top - Math.max(r[0][1], r[1][1])) / mm), y1 = Math.ceil((top - Math.min(r[0][1], r[1][1])) / mm);
   x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(c.width, x1); y1 = Math.min(c.height, y1);
   if (x1 - x0 < 4 || y1 - y0 < 4) { app.message('info', 'Crop: the rectangle is (almost) outside the picture.'); draw(); renderSide(t); return; }
-  const out = document.createElement('canvas');
-  out.width = x1 - x0; out.height = y1 - y0;
-  out.getContext('2d').drawImage(c, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+  const op = { op: 'crop', x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  const out = applyOp(c, op);
   ref.x += x0 * mm;
   ref.y = top - y1 * mm;
-  setOriginal(key, ref, out, mm);
+  setOriginal(key, ref, out, mm, op);
   app.message('ok', `Picture cropped to ${out.width} × ${out.height} px (${fmt(out.width * mm)} × ${fmt(out.height * mm)} mm).`);
   imageChanged('Crop picture');
 }
@@ -1414,13 +1943,10 @@ function rotatePicture(t, deg) {
   const c = ref && originalOf(key, ref);
   if (!c || !deg) return;
   const mm = mmOf(ref, c);
-  const r = (deg * Math.PI) / 180, cos = Math.abs(Math.cos(r)), sin = Math.abs(Math.sin(r));
-  const W = Math.ceil(c.width * cos + c.height * sin), H = Math.ceil(c.width * sin + c.height * cos);
-  const out = document.createElement('canvas');
-  out.width = W; out.height = H;
-  const g = out.getContext('2d');
-  g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, H);
-  g.translate(W / 2, H / 2); g.rotate(r); g.drawImage(c, -c.width / 2, -c.height / 2);
+  const r = (deg * Math.PI) / 180;
+  const op = { op: 'turn', deg };
+  const out = applyOp(c, op);
+  const W = out.width, H = out.height;
   // the centre stays where it is
   const cx = ref.x + (c.width * mm) / 2, cy = ref.y + (c.height * mm) / 2;
   ref.x = cx - (W * mm) / 2; ref.y = cy - (H * mm) / 2;
@@ -1432,7 +1958,7 @@ function rotatePicture(t, deg) {
     if (Math.abs(ref.axis.angle) < 1e-6 || Math.abs(ref.axis.angle - 180) < 1e-6) ref.axis.angle = 0;
     if (Math.abs(ref.axis.angle - 90) < 1e-6) ref.axis.angle = 90;
   }
-  setOriginal(key, ref, out, mm);
+  setOriginal(key, ref, out, mm, op);
   imageChanged('Turn picture');
 }
 
@@ -1511,24 +2037,26 @@ async function savePicture(t) {
   const c = ref && originalOf(key, ref);
   if (!c) return;
   const dpi = 25.4 / mmOf(ref, c);
-  const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
-  const bytes = PIC.setPngDpi(new Uint8Array(await blob.arrayBuffer()), dpi);
+  const bytes = await pngBytes(c, dpi);
   const base = `${app.file.name || 'untitled'}-${t.kind === 'profile' ? t.name : 'points'}.png`;
   if (B.isDesktop) {
     const dir = app.file.scadPath ? app.file.scadPath.replace(/[\\/][^\\/]*$/, '') : null;
     const path = await B.saveDialog(dir ? `${dir}${app.file.scadPath.includes('\\') ? '\\' : '/'}${base}` : base, [{ name: 'PNG picture', extensions: ['png'] }], 'Save the picture');
     if (!path) return;
-    let bin = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    await B.writeBase64(path, btoa(bin));
-    ref.file = path.split(/[\\/]/).pop();
+    await B.writeBase64(path, toB64(bytes));
+    // the saved file becomes the picture's source (the one it came from is not changed)
+    ref.src = fileRef(path);
+    ref.ops = [];
+    delete ref.save;
+    sources.set(srcKey(ref.src), c);
+    ref.dpi = { value: +dpi.toFixed(2), source: 'saved' };
   } else {
     const url = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
     B.downloadUrl(base, url);
     setTimeout(() => URL.revokeObjectURL(url), 5000);
-    ref.file = base;
   }
-  app.message('ok', `Saved ${ref.file}: ${c.width} × ${c.height} px at ${fmt(dpi)} dpi (${fmt(c.width / dpi * 25.4)} × ${fmt(c.height / dpi * 25.4)} mm).`);
+  const shown = B.isDesktop ? ref.src.file : base;
+  app.message('ok', `Saved ${shown}: ${c.width} × ${c.height} px at ${fmt(dpi)} dpi (${fmt(c.width / dpi * 25.4)} × ${fmt(c.height / dpi * 25.4)} mm)${B.isDesktop ? '; the picture now comes from this file' : ''}.`);
   imageChanged('Save picture');
 }
 
@@ -1743,15 +2271,11 @@ function applyCursors(t, vx, vy) {
   if (ky == null) ky = kx;
   const ax = Math.min(...cur.x), ay = Math.min(...cur.y);
   const mm = mmOf(ref, c);
-  let canvasOut = c;
+  let canvasOut = c, sop = null;
   if (Math.abs(kx - ky) > 1e-9) {
     // square pixels again: the height is stretched by ky / kx
-    canvasOut = document.createElement('canvas');
-    canvasOut.width = c.width;
-    canvasOut.height = Math.max(1, Math.round((c.height * ky) / kx));
-    const g = canvasOut.getContext('2d');
-    g.imageSmoothingQuality = 'high';
-    g.drawImage(c, 0, 0, canvasOut.width, canvasOut.height);
+    sop = { op: 'stretch', h: Math.max(1, Math.round((c.height * ky) / kx)) };
+    canvasOut = applyOp(c, sop);
   }
   ref.x = ax + (ref.x - ax) * kx;
   ref.y = ay + (ref.y - ay) * ky;
@@ -1765,7 +2289,8 @@ function applyCursors(t, vx, vy) {
   cur.x = cur.x.map((v) => ax + (v - ax) * kx);
   cur.y = cur.y.map((v) => ay + (v - ay) * ky);
   delete ref.dpi;
-  setOriginal(key, ref, canvasOut, mm * kx);
+  if (sop) setOriginal(key, ref, canvasOut, mm * kx, sop);
+  else ref.mm = mm * kx * c.width / ref.w;
   app.message('ok', Math.abs(kx - ky) > 1e-9 ? `Picture scaled ×${fmt(kx)} across and ×${fmt(ky)} up (aspect ratio corrected by ${fmt(ky / kx)}).` : `Picture scaled ×${fmt(kx)}.`);
   imageChanged('Scale picture (cursors)');
 }

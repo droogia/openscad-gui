@@ -42,6 +42,11 @@ export const TYPE_LABEL = {
 
 const zero3 = () => [num(0), num(0), num(0)];
 
+/** A project started from the GUI (v003.0): $fn 120, $fa 3, $fs 0.5. */
+export function guiNewProject() {
+  return Object.assign(newProject(), { fn: num(120), fa: num(3), fs: num(0.5) });
+}
+
 export function newProject() {
   return { format: FORMAT, params: [], fn: num(64), nextId: 1, nextOffset: 1, counters: {}, root: [], modules: [], sets: [], activeSet: null, profiles: [], pictures: {} };
 }

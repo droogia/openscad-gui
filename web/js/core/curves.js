@@ -135,11 +135,26 @@ export function bake(ctrl, res = DEFAULT_RES) {
 }
 
 /**
+ * Points whose kind breaks the rules (v003.0): a round point needs straight edges, so it
+ * cannot sit next to a smooth one. Returns [{ i, why }] (one per round point).
+ */
+export function kindProblems(ctrl) {
+  const n = ctrl.length, out = [];
+  for (let i = 0; i < n; i++) {
+    const k = parseKind(ctrl[i][2]);
+    if (!k || !k.r) continue;
+    const s = [i - 1, i + 1].map((j) => (j + n) % n).sort((a, b) => a - b).filter((j) => { const q = parseKind(ctrl[j][2]); return q && q.smooth; });
+    if (s.length) out.push({ i, why: `point ${i + 1} is round and point${s.length > 1 ? 's' : ''} ${s.map((j) => j + 1).join(' and ')} next to it ${s.length > 1 ? 'are' : 'is'} smooth: a round point needs straight edges (Fillet adds corner points between them)` });
+  }
+  return out;
+}
+
+/**
  * Fillet (v003.0): each corner point in `idx` gets a corner point on each of its edges,
  * at distance d from it, and becomes round with the radius whose arc ends exactly on them
  * (r = d · tan(α/2), α the angle between the edges). d is cut to half the shorter edge.
- * A point is refused when it, or a neighbour, is not a corner, or when its edges are in
- * line. ctrl: [[x, y, kind?], …] numbers. Returns { points, done: [new index of each
+ * A point is refused when it is not a corner, or when its edges are in line. The new points sit on the straight lines toward the neighbours, whatever their kind,
+ * so a round point between smooth ones gets straight edges. ctrl: [[x, y, kind?], …] numbers. Returns { points, done: [new index of each
  * rounded point], refused: [{ i, why }], cut: [{ i, d }] } (i: original index).
  */
 export function filletCorners(ctrl, idx, d) {
@@ -150,8 +165,6 @@ export function filletCorners(ctrl, idx, d) {
     const P = ctrl[i];
     if (!P) continue;
     if (parseKind(P[2])) { refused.push({ i, why: `already ${kindText(P[2])}` }); continue; }
-    const bad = [i - 1, i + 1].find((j) => parseKind(at(j)[2]));
-    if (bad !== undefined) { refused.push({ i, why: `its neighbour ${((bad + n) % n) + 1} is ${kindText(at(bad)[2])}, not a corner` }); continue; }
     const a = sub(at(i - 1), P), b = sub(at(i + 1), P);
     const la = len(a), lb = len(b);
     if (la < 1e-9 || lb < 1e-9) { refused.push({ i, why: 'it sits on its neighbour' }); continue; }

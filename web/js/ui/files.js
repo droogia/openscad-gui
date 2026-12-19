@@ -120,7 +120,7 @@ export async function checkDisk() {
 export async function newProject() {
   if (!(await confirmDiscard())) return;
   nextSets = { text: null };
-  loadProject(M.newProject(), { name: 'untitled', scadPath: null, jsonPath: null });
+  loadProject(M.guiNewProject(), { name: 'untitled', scadPath: null, jsonPath: null });
   app.message('info', 'New project.');
 }
 
@@ -401,6 +401,8 @@ async function writeAll() {
     app.message('info', `The file as it was is kept as ${baseName(app.file.scadPath)}.scad.bak.`);
   }
   app.file.original = null;
+  // pasted pictures go to the project folder as PNG files first (their names go into the .scad)
+  if (app.flushPictures && (await app.flushPictures())) app.refresh();
   await B.writeText(app.file.scadPath, currentText());
   if (!app.manual?.noModel) {
     await B.writeText(app.file.jsonPath, serialize(projectForFile(), app.gen.text, `${app.file.name}.scad`, sidecarExtra()));
@@ -435,9 +437,13 @@ export async function saveBrowser() {
 /** The project as it goes into .scadgui.json: the sets live in OpenSCAD's name.json. */
 /** The profile editor's reference pictures, saved next to the project in the .scadgui.json. */
 function sidecarExtra() {
-  // the pixels of the pictures the project shows (not those only Undo could bring back)
+  // the pictures kept in the file (pasted ones in the browser, or before the project was saved;
+  // the others are files): only those the project shows, not those only Undo could bring back
   const out = {};
-  for (const r of Object.values(app.project.pictures || {})) if (r && app.pictureData[r.id]) out[r.id] = app.pictureData[r.id];
+  for (const r of Object.values(app.project.pictures || {})) {
+    const id = r && (r.src ? r.src.data : r.id);
+    if (id && app.pictureData[id]) out[id] = app.pictureData[id];
+  }
   return Object.keys(out).length ? { pictureData: out } : {};
 }
 
