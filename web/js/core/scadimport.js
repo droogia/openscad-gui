@@ -552,6 +552,24 @@ function convertOne(ctx, st, scope) {
     Object.assign(n, { factor: f, children: kids() });
     return hide(n);
   }
+  if (name === 'resize') {
+    // v004.0: resize(newsize, auto)
+    const a = argsOf(st, ['newsize', 'auto']);
+    only(a, ['newsize', 'auto', 'convexity']);
+    const size = vec3(ctx, a.newsize, scope, true, '0');
+    let auto = [false, false, false];
+    if (a.auto != null) {
+      const t = String(a.auto).trim();
+      if (t.startsWith('[')) {
+        const v = splitTop(t.slice(1, -1));
+        if (v.length !== 3) throw new Opaque();
+        auto = v.map((x) => bool(x));
+      } else auto = [bool(t), bool(t), bool(t)];
+    }
+    const n = M.makeNode(p, 'resize');
+    Object.assign(n, { size, auto, children: kids() });
+    return hide(n);
+  }
   if (name === 'for') return hide(convertFor(ctx, st, scope));
 
   // ---- shapes

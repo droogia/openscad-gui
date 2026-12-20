@@ -312,6 +312,6 @@ export function renderInfo() {
 
 export const ICONS = {
   cube: '▣', cylinder: '⌭', sphere: '◯', torus: '◎', prism: '⬠', revolve: '⏚', text: 'T', import: '⇩', libcall: '❏', code: '{}',
-  group: '⊞', union: '∪', difference: '∖', intersection: '∩', for: '∀', hull: '⬡', minkowski: '⊕', mirror: '⇋', scale: '⤢', module: '❖', instance: '⧈',
+  group: '⊞', union: '∪', difference: '∖', intersection: '∩', for: '∀', hull: '⬡', minkowski: '⊕', mirror: '⇋', scale: '⤢', resize: '⤡', module: '❖', instance: '⧈',
 };
 

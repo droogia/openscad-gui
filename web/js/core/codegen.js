@@ -229,9 +229,14 @@ function emit(n, indent, out, comment, extraT = null) {
   if (!isZeroVec(T)) heads.push(`translate(${vec(T)})`);
   if (!isZeroVec(n.rotate)) heads.push(`rotate(${vec(n.rotate)})`);
 
-  if (n.type === 'mirror' || n.type === 'scale') {
+  if (n.type === 'mirror' || n.type === 'scale' || n.type === 'resize') {
     const kids = n.children;
     if (n.type === 'scale') heads.push(`scale(${vec(n.factor)})`);
+    else if (n.type === 'resize') {
+      const au = n.auto || [false, false, false];
+      const a = au.every(Boolean) ? ', auto = true' : au.some(Boolean) ? `, auto = [${au.join(', ')}]` : '';
+      heads.push(`resize(${vec(n.size)}${a})`);
+    }
     else {
       const axis = 'xyz'.indexOf(n.axis);
       if (n.keep) {

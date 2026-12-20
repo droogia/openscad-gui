@@ -97,6 +97,21 @@ export function renderProps(el, app) {
     box.append(row('Type', h('span', { text: 'Scale' })));
     box.append(h('h4', { text: 'Factors' }));
     ['X', 'Y', 'Z'].forEach((a, i) => box.append(exprRow(app, n, a, `scale.${a.toLowerCase()}`, () => n.factor[i], (e) => { n.factor[i] = e; }, { arrows: 'factor', axis: a.toLowerCase() })));
+  } else if (n.type === 'resize') {
+    // v004.0: resize(newsize, auto)
+    box.append(row('Type', h('span', { text: 'Resize' })));
+    const info = app.scene.nodes.get(n.id);
+    const from = info && info.resizeFrom;
+    box.append(h('h4', {}, 'New size ', h('small', { text: `— 0: as it is${from ? `; now ${from.map((v) => fmt(v)).join(' × ')} mm` : ''}` })));
+    ['X', 'Y', 'Z'].forEach((a, i) => {
+      const k = a.toLowerCase();
+      const auto = h('input', { type: 'checkbox', checked: !!n.auto[i] });
+      auto.addEventListener('change', () => app.commit(`Resize: auto ${a}`, () => { n.auto[i] = auto.checked; }));
+      box.append(exprRow(app, n, a, `resize.${k}`, () => n.size[i], (e) => { n.size[i] = e; }, { arrows: 'size', axis: k, title: `Size along ${a} (mm). 0: unchanged — or, with auto, scaled like the largest of the other sizes given` }));
+      box.append(flags([h('label', { class: 'mv-check', title: `With ${a} at 0: scaled in proportion (by the largest factor of the sizes given)` }, auto, ` auto ${a}`)]));
+    });
+    if (from) box.append(flags([h('button', { title: 'Write the present size in the three fields, then change the one you want', onclick: () => app.commit('Resize: present size', () => { n.size = from.map((v) => num(+v.toFixed(3))); }) }, '⟲ Present size')]));
+    box.append(h('div', { class: 'note', text: 'OpenSCAD scales what is inside so that its box gets these sizes (about this object’s origin).' }));
   } else if (M.SWITCHABLE.includes(n.type)) {
     const sel = h('select', {}, M.SWITCHABLE.map((t) => h('option', { value: t, selected: t === n.type ? 'selected' : null }, M.TYPE_LABEL[t])));
     sel.addEventListener('change', () => app.commit('Change operation', () => { n.type = sel.value; }));

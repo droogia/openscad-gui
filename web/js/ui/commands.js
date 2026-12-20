@@ -88,6 +88,7 @@ export function menus() {
       { cmd: 'pattern', icon: '⁙', label: 'Pattern…', detail: 'row, grid, circle, pair' },
       { cmd: 'wrapMirror', icon: '⇋', label: 'Mirror' },
       { cmd: 'wrapScale', icon: '⤢', label: 'Scale' },
+      { cmd: 'wrapResize', icon: '⤡', label: 'Resize' },
     ] },
     { title: 'Tools', items: [
       { cmd: 'gizmoMove', icon: '✥', label: 'Move gizmo', key: 'T', check: () => p.gizmo === 'move' },
@@ -206,7 +207,7 @@ export const COMMANDS = {
   wrapUnion: () => wrapSelection('union'), wrapDifference: () => wrapSelection('difference'),
   wrapIntersection: () => wrapSelection('intersection'), wrapGroup: () => wrapSelection('group'),
   wrapHull: () => wrapSelection('hull'), wrapMinkowski: () => wrapSelection('minkowski'),
-  wrapMirror: () => wrapSelection('mirror'), wrapScale: () => wrapSelection('scale'),
+  wrapMirror: () => wrapSelection('mirror'), wrapScale: () => wrapSelection('scale'), wrapResize: () => wrapSelection('resize'),
   wrapFor: () => { wrapSelection('for'); app.message('info', 'Loop created: use its variable in the loop\'s translation or rotation (e.g. X = i * 20), or try Pattern….'); },
   pattern: () => patternDialog(),
   unwrap: unwrapSelection, duplicate: () => duplicateSelection(false), linkedCopy: () => duplicateSelection(true), delete: deleteSelection,

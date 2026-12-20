@@ -41,6 +41,19 @@ function quoteText(app, text, wasText = false) {
   return `"${t.replace(/"/g, '\\"')}"`;
 }
 
+/** Are there commas outside brackets, parentheses and quotes? (a list of values) */
+function topCommas(text) {
+  let depth = 0, q = false;
+  for (const ch of String(text)) {
+    if (ch === '"') q = !q;
+    else if (q) continue;
+    else if ('([{'.includes(ch)) depth++;
+    else if (')]}'.includes(ch)) depth--;
+    else if (ch === ',' && depth === 0) return true;
+  }
+  return false;
+}
+
 /** Change a parameter's value: in the selected set, or its default (the .scad). */
 function changeValue(app, q, text) {
   const set = M.activeSet(app.project);
@@ -132,6 +145,16 @@ export function renderParams(el, app) {
     const nm = name.value.trim(), vt = quoteText(app, value.value) || '0';
     const err = validateName(nm, M.varList(project));
     if (err) { name.classList.add('bad'); app.message('error', `Parameter name: ${err}`); return; }
+    // v004.0: commas at the top level make a list — the first value is the default, the list
+    // the Customizer's drop-down (star, moon, heart / 10, 20, 30 / star:Star shape, …)
+    if (topCommas(value.value)) {
+      let items;
+      try { items = parseListItems(value.value); } catch (e) { value.classList.add('bad'); app.message('error', `${nm}: ${e.message}`); return; }
+      const first = items[0].value;
+      const e = typeof first === 'number' ? num(first) : { t: 'str', v: String(first) };
+      app.commit(`Add parameter ${nm} (${items.length} values)`, (p) => { const q = M.addParam(p, nm, e); q.custom = { type: 'list', items }; });
+      return;
+    }
     if (references(safeParse(vt) || { t: 'num' }).has(nm)) { value.classList.add('bad'); app.message('error', `${nm} cannot refer to itself`); return; }
     app.setExpression(`Add parameter ${nm}`, vt, null, (e, p) => M.addParam(p, nm, e));
   };

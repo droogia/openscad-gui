@@ -30,7 +30,7 @@ export const FORMAT = 4; // 2 (v002.2): parameter groups and sets, global $fa / 
 /** Project formats this version reads (format 2 has no profiles: they are simply absent). */
 export const FORMATS_READ = [2, 3, 4];
 export const PRIMITIVES = ['cube', 'cylinder', 'sphere', 'torus', 'prism', 'revolve', 'text', 'import', 'libcall', 'code'];
-export const CONTAINERS = ['group', 'union', 'difference', 'intersection', 'for', 'hull', 'minkowski', 'mirror', 'scale'];
+export const CONTAINERS = ['group', 'union', 'difference', 'intersection', 'for', 'hull', 'minkowski', 'mirror', 'scale', 'resize'];
 /** Containers whose type can be switched in the properties (they have no fields of their own). */
 export const SWITCHABLE = ['group', 'union', 'difference', 'intersection', 'hull', 'minkowski'];
 export const LOOP_LIMIT = 500; // iterations drawn per loop
@@ -38,7 +38,7 @@ export const TYPE_LABEL = {
   cube: 'Cube', cylinder: 'Cylinder', sphere: 'Sphere', torus: 'Torus', prism: 'Prism', revolve: 'Revolved',
   text: 'Text', import: 'Imported STL', libcall: 'Library shape', code: 'Code', group: 'Group',
   union: 'Union', difference: 'Difference', intersection: 'Intersection', for: 'For',
-  hull: 'Hull', minkowski: 'Minkowski', mirror: 'Mirror', scale: 'Scale', module: 'Shape', instance: 'Linked copy',
+  hull: 'Hull', minkowski: 'Minkowski', mirror: 'Mirror', scale: 'Scale', resize: 'Resize', module: 'Shape', instance: 'Linked copy',
 };
 
 const zero3 = () => [num(0), num(0), num(0)];
@@ -85,6 +85,8 @@ export function makeNode(p, type) {
     // mirror([1, 0, 0]) across the plane through the origin; keep: also the original
     case 'mirror': Object.assign(n, { axis: 'x', keep: true, children: [] }); break;
     case 'scale': Object.assign(n, { factor: [num(1), num(1), num(1)], children: [] }); break;
+    // resize(newsize, auto) (v004.0): a size per axis (0: kept, or proportional with auto)
+    case 'resize': Object.assign(n, { size: [num(0), num(0), num(0)], auto: [false, false, false], children: [] }); break;
     case 'for':
       // a loop: `variable` takes the values of the range [start : step : end], or of the
       // pair [-value, value]; translate/rotate are applied in every iteration (they may
@@ -193,6 +195,7 @@ export function slots(n) {
   if (n.type === 'for' && n.values) n.values.forEach((_, i) => add(`values.${i}`, n.values, i));
   if (n.condition) add('condition', n, 'condition');
   if (n.type === 'scale') ['x', 'y', 'z'].forEach((a, i) => add(`scale.${a}`, n.factor, i));
+  if (n.type === 'resize') ['x', 'y', 'z'].forEach((a, i) => add(`resize.${a}`, n.size, i));
   return out;
 }
 
@@ -1055,7 +1058,7 @@ export function wrap(p, ids, type) {
 export function unwrap(p, id) {
   const f = find(p, id);
   const c = f.node;
-  if (c.type === 'mirror' || c.type === 'scale') {
+  if (c.type === 'mirror' || c.type === 'scale' || c.type === 'resize') {
     throw new Error(`a ${c.type} cannot be ungrouped: its effect would be lost`);
   }
   if (c.type === 'for') {
@@ -1405,7 +1408,37 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
       }
       if (!out.has(n.id)) out.set(n.id, info);
       instances.push(info);
-      if (n.type === 'mirror' || n.type === 'scale') {
+      if (n.type === 'resize') {
+        // v004.0: the children's box in this frame (drawn once to measure it), then drawn
+        // again through the scale that gives it the new size — OpenSCAD's rule: a 0 with
+        // auto takes the largest of the given factors, without auto it stays
+        const from = instances.length;
+        rec(n.children, world, role, visible, scope, chain, depth, info);
+        const made = instances.splice(from);
+        for (const x of made) if (out.get(x.node.id) === x) out.delete(x.node.id);
+        const inv = G.invert(world);
+        const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+        for (const x of made) {
+          if (!x.mesh || x.role === 'part' || x.role === 'subtract' || x.inactive) continue;
+          for (const q of G.meshPoints(x.mesh, G.multiply(inv, x.world))) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], q[k]); hi[k] = Math.max(hi[k], q[k]); }
+        }
+        const want = n.size.map((e, k) => val(n, `resize.${'xyz'[k]}`, e, 0));
+        const f = [1, 1, 1];
+        info.resizeFrom = lo[0] <= hi[0] ? hi.map((v, k) => v - lo[k]) : null;
+        if (info.resizeFrom) {
+          let big = 0;
+          for (let k = 0; k < 3; k++) {
+            if (!want[k]) continue;
+            if (want[k] < 0) { report(n.id, `resize.${'xyz'[k]}`, 'a size cannot be negative'); continue; }
+            if (info.resizeFrom[k] < 1e-9) { report(n.id, `resize.${'xyz'[k]}`, `the objects inside have no size along ${'XYZ'[k]}`); continue; }
+            f[k] = want[k] / info.resizeFrom[k];
+            big = Math.max(big, f[k]);
+          }
+          for (let k = 0; k < 3; k++) if (!want[k] && n.auto[k] && big) f[k] = big;
+        }
+        // OpenSCAD scales about the origin of this frame
+        rec(n.children, G.multiply(world, G.scaling(f)), role, visible, scope, chain, depth, info);
+      } else if (n.type === 'mirror' || n.type === 'scale') {
         // the children are placed through the mirror / scale (inside the node's own
         // translate and rotate); a mirror that keeps the original draws both
         const extra = n.type === 'mirror'
@@ -1469,7 +1502,7 @@ export function worldBounds(scene, node) {
     const base = node.children.find((c) => isOperand(c) && !(scene.nodes.get(c.id) || {}).inactive);
     return base ? worldBounds(scene, base) : null;
   }
-  if (node.type === 'for' || node.type === 'mirror' || node.type === 'scale') {
+  if (node.type === 'for' || node.type === 'mirror' || node.type === 'scale' || node.type === 'resize') {
     // every copy (iterations, mirror images) of every shape inside
     const ids = new Set([...walk(node.children)].map(({ node: x }) => x.id));
     const box = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
@@ -1746,7 +1779,7 @@ export function pasteClip(p, clip, list, index = list.length) {
 
 // ---------------------------------------------------------------- export of a selection
 
-const PLACING = new Set(['group', 'for', 'mirror', 'scale', 'module']);
+const PLACING = new Set(['group', 'for', 'mirror', 'scale', 'resize', 'module']);
 
 /**
  * A copy of the project with only the objects `ids` (and what is inside them), each still

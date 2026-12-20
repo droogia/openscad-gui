@@ -425,7 +425,7 @@ function removeHole(t) {
  * outline, those inside it the holes (a profile's) — fitted with smooth points or corners
  * within a tolerance, scaled and placed; a preview first, nothing changes until Import.
  */
-async function importOutline(t) {
+async function importOutline(t, newName = null) {
   let text = null, name = '';
   try {
     if (B.isDesktop) {
@@ -442,9 +442,16 @@ async function importOutline(t) {
   try { found = vectorLoops(text, 0.01); } catch (e) { app.message('error', `${name}: ${e.message}`); return; }
   const org = organize(found.loops);
   if (!org.outline) { app.message('error', `${name}: no closed path${found.notes.length ? ` (${found.notes.join('; ')})` : ''}.`); return; }
-  const prof = t.kind === 'profile';
-  const res = (profileOf(t) && profileOf(t).res) || CV.DEFAULT_RES;
-  const o = { smooth: prof && (app.prefs.profileTraceSmooth ?? true), tol: app.prefs.profileImportTol || 0.05, holes: prof, place: app.prefs.profileImportPlace || 'origin', k: 1 };
+  // into the profile shown, or a new one (v004.0: the default when the one shown is in use)
+  let k1 = 1;
+  while (M.validateProfileName(app.project, `profile${k1}`)) k1++;
+  const fromName = name.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_]+/g, '_').replace(/^(\d)/, '_$1');
+  const suggested = newName || (fromName && !M.validateProfileName(app.project, fromName) ? fromName : `profile${k1}`);
+  const o = { into: newName || !t || usersOf(t).length ? 'new' : 'this', newName: suggested, tol: app.prefs.profileImportTol || 0.05, place: app.prefs.profileImportPlace || 'origin', k: 1 };
+  const isProf = () => o.into === 'new' || (t && t.kind === 'profile');
+  o.smooth = isProf() && (app.prefs.profileTraceSmooth ?? true);
+  o.holes = isProf();
+  const res = (t && profileOf(t) && profileOf(t).res) || CV.DEFAULT_RES;
   /** The points as they will be: scaled, placed, fitted. */
   const result = () => {
     const all = [org.outline, ...(o.holes ? org.holes : [])].map((l) => l.map(([x, y]) => [x * o.k, y * o.k]));
@@ -463,18 +470,27 @@ async function importOutline(t) {
     form.classList.add('mv-dialog');
     const cv = h('canvas', { class: 'mv-preview', width: 560, height: 470 });
     const info = h('div', { class: 'mv-info' });
-    const sm = h('select', { disabled: prof ? null : true }, h('option', { value: 's', selected: o.smooth ? 'selected' : null }, 'smooth curves'), h('option', { value: 'c', selected: o.smooth ? null : 'selected' }, 'corners'));
+    const into = h('select', { title: 'Replace the points of the profile shown, or make a new profile (used by no object until you choose it)' },
+      h('option', { value: 'this', disabled: t ? null : true, selected: o.into === 'this' ? 'selected' : null }, t ? `${what(t)} (replace its points)` : 'nothing shown'),
+      h('option', { value: 'new', selected: o.into === 'new' ? 'selected' : null }, 'a new profile'));
+    const nn = h('input', { type: 'text', value: o.newName, class: 'mv-num', disabled: o.into === 'new' ? null : true, title: 'The new profile’s name' });
+    const sm = h('select', { disabled: isProf() ? null : true }, h('option', { value: 's', selected: o.smooth ? 'selected' : null }, 'smooth curves'), h('option', { value: 'c', selected: o.smooth ? null : 'selected' }, 'corners'));
     const tol = h('input', { type: 'text', value: String(o.tol), class: 'mv-num', title: 'Every point of the drawing stays within this distance (mm) of the outline: larger, fewer points' });
-    const holes = h('input', { type: 'checkbox', checked: o.holes, disabled: prof ? null : true });
+    const holes = h('input', { type: 'checkbox', checked: o.holes, disabled: isProf() ? null : true });
     const place = h('select', {}, h('option', { value: 'origin', selected: o.place === 'origin' ? 'selected' : null }, 'bottom-left corner at 0, 0'), h('option', { value: 'file', selected: o.place === 'file' ? 'selected' : null }, 'as in the file'));
     const k = h('input', { type: 'text', value: '1', class: 'mv-num', title: 'A factor for a drawing in other units (25.4: inches read as mm); an expression such as 25.4 or 1/10' });
     const read = () => {
+      o.into = into.value; o.newName = nn.value.trim();
+      nn.disabled = o.into !== 'new';
+      sm.disabled = !isProf(); holes.disabled = !isProf();
+      if (!isProf()) { sm.value = 'c'; holes.checked = false; }
       o.smooth = sm.value === 's'; o.holes = holes.checked; o.place = place.value;
       const tv = Number(tol.value); if (tv > 0) o.tol = tv;
       try { const kv = app.ev(parse(k.value || '1')); if (kv > 0) o.k = kv; k.classList.remove('bad'); } catch { k.classList.add('bad'); }
       preview();
     };
-    for (const x of [sm, holes, place]) x.addEventListener('change', read);
+    for (const x of [into, sm, holes, place]) x.addEventListener('change', read);
+    nn.addEventListener('input', () => { o.newName = nn.value.trim(); });
     for (const x of [tol, k]) x.addEventListener('change', read);
     const row2 = (label, ...c) => h('div', { class: 'mv-row' }, h('label', { text: label }), ...c);
     form.append(
@@ -483,12 +499,14 @@ async function importOutline(t) {
         h('fieldset', { class: 'mv-group' }, h('legend', {}, h('span', { class: 'mv-icon', text: '⇩' }), 'Found'),
           h('div', { class: 'note', text: `${org.loops} closed path${org.loops > 1 ? 's' : ''}: the largest is the outline, ${org.holes.length} inside it ${org.holes.length === 1 ? 'is a hole' : 'are holes'}${org.others ? `, ${org.others} outside it left out` : ''}.` }),
           ...found.notes.map((n) => h('div', { class: 'note', text: n }))),
+        h('fieldset', { class: 'mv-group' }, h('legend', {}, h('span', { class: 'mv-icon', text: '⬡' }), 'Into'),
+          row2('Into', into), row2('Name', nn)),
         h('fieldset', { class: 'mv-group' }, h('legend', {}, h('span', { class: 'mv-icon', text: '◠' }), 'Points'),
           row2('Points', sm), row2('Tolerance', tol, h('span', { class: 'mv-note', text: 'mm' })),
-          h('div', { class: 'mv-row' }, h('label'), h('label', { class: 'mv-check', title: prof ? 'The paths inside the outline become the profile’s holes' : 'Holes belong to profiles: “Make profile…” first' }, holes, ' with holes'))),
+          h('div', { class: 'mv-row' }, h('label'), h('label', { class: 'mv-check', title: 'The paths inside the outline become the profile’s holes (an object’s own points cannot have holes)' }, holes, ' with holes'))),
         h('fieldset', { class: 'mv-group' }, h('legend', {}, h('span', { class: 'mv-icon', text: '⇲' }), 'Size and place'),
           row2('Factor', k), row2('Place', place)),
-        h('div', { class: 'note', text: 'The points (and holes) of the outline shown are replaced; Undo brings them back.' })));
+        h('div', { class: 'note', text: 'Undo brings back what was there.' })));
     preview = () => {
       const g = cv.getContext('2d'), W = cv.width, H = cv.height;
       g.fillStyle = '#0b0d0c'; g.fillRect(0, 0, W, H);
@@ -516,15 +534,29 @@ async function importOutline(t) {
       info.textContent = `${paths[0].length} points${paths.length > 1 ? ` + ${paths.length - 1} hole${paths.length > 2 ? 's' : ''} (${paths.slice(1).reduce((a, l) => a + l.length, 0)} points)` : ''} · ${fmt(w)} × ${fmt(hh)} mm`;
     };
     setTimeout(preview, 0);
-    return () => ({ ...o });
+    return () => {
+      if (o.into === 'new') { const err = M.validateProfileName(app.project, o.newName); if (err) return { error: `name: ${err}` }; }
+      return { ...o };
+    };
   }, 'Import');
   if (!ok) return;
   setPref('profileImportTol', ok.tol);
   setPref('profileImportPlace', ok.place);
-  if (prof) setPref('profileTraceSmooth', ok.smooth);
+  if (isProf()) setPref('profileTraceSmooth', ok.smooth);
   const paths = result();
   const pts = (l) => l.map(([x, y, kk]) => (kk ? [num(x), num(y), kk] : [num(x), num(y)]));
   st.path = 0; st.sel = null; st.multi = new Set(); st.fitPending = true;
+  if (ok.into === 'new') {
+    st.target = { kind: 'profile', name: ok.newName };
+    app.commit(`Import ${name} as profile ${ok.newName}`, (p) => {
+      const pr = M.addProfile(p, ok.newName, pts(paths[0]));
+      if (ok.holes && paths.length > 1) pr.holes = paths.slice(1).map((hq) => ({ points: pts(hq) }));
+      if (M.isCurved(pr)) pr.res = { ...CV.DEFAULT_RES };
+    });
+    app.message('ok', `${name}: profile ${ok.newName} (${paths[0].length} points${paths.length > 1 && ok.holes ? `, ${paths.length - 1} holes` : ''}). Choose it in a prism’s or revolved profile’s Properties.`);
+    return;
+  }
+  const prof = t.kind === 'profile';
   app.commit(`Import outline ${name}`, (p) => {
     const l = listIn(p, t);
     l.splice(0, l.length, ...pts(paths[0]));
@@ -1084,6 +1116,7 @@ async function newProfileDialog() {
     const name = h('input', { type: 'text', value: `profile${k}` });
     const start = h('select', {},
       h('option', { value: 'square' }, 'a 10 × 10 square at x ≥ 0'),
+      h('option', { value: 'drawing' }, 'a drawing (SVG / DXF)…'),
       cur ? h('option', { value: 'copy' }, `a copy of ${what(t)}`) : null);
     form.append(h('label', { text: 'Name' }), name, h('label', { text: 'Start with' }), start,
       h('div', { class: 'hint', text: 'It is written to the .scad as name = [[x, y], …]; and used by no object until you choose it in a prism’s or revolved profile’s Properties. To trace a picture: paste or drop it, then “Profile from picture”.' }));
@@ -1095,6 +1128,7 @@ async function newProfileDialog() {
     };
   }, 'Create');
   if (!r) return;
+  if (r.start === 'drawing') { importOutline(t, r.name); return; }
   let pts;
   if (r.start === 'copy' && cur) {
     const vals = values(cur, evOf(t));
