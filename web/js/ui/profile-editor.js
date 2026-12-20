@@ -1837,8 +1837,10 @@ function imageSection(t) {
       h('button', { title: 'Turn the picture so that its axis is vertical (or horizontal)', disabled: ax ? null : true, onclick: () => straighten(t) }, '⟂ Straighten'), straightTo,
       h('button', { title: 'Move the picture so that its (vertical) axis is on the Z axis, x = 0 — a horizontal axis goes on y = 0', disabled: ax ? null : true, onclick: () => axisToZero(t) }, nearVertical(ax ? ax.angle : 0) ? 'Axis → Z' : 'Axis → X'),
       h('button', { title: 'Move the picture so that the lowest point of the object is on y = 0', onclick: () => baseToZero(t) }, 'Base → 0')),
-    h('div', { class: 'pe-tools' },
+    h('div', { class: 'pe-res pe-trace-start' },
       h('button', { class: `primary${st.mode === 'trace' ? ' on' : ''}`, title: 'Trace the outline of the object in the picture and make it the points (a preview first)', onclick: () => startTrace(t) }, '◩ Profile from picture'),
+      h('label', { text: 'tolerance' }), tolField(t), h('label', { text: 'mm' })),
+    h('div', { class: 'pe-tools' },
       h('button', { title: 'Save the picture as a PNG with its resolution (dpi) in the file, e.g. in the project folder', onclick: () => savePicture(t) }, '💾 Save picture…'),
       load, paste,
       h('button', { title: 'Remove the picture (Undo brings it back)', onclick: () => { delete app.project.pictures[key]; st.mode = null; imageChanged('Remove picture'); } }, '✕ Remove')),
@@ -2154,8 +2156,7 @@ function traceSection(t) {
   thr.addEventListener('change', () => { computeTrace(t); draw(); updateTraceInfo(); });
   const inv = h('button', { class: ref && ref.invert ? 'on' : null, title: 'Swap object and background (normally the object is what the border of the picture is not)', onclick: () => { ref.invert = !ref.invert; computeTrace(t); imageChanged('Invert picture'); } }, '◑ Invert');
   const auto = h('button', { title: 'Back to the automatic threshold', onclick: () => { tr.threshold = tr.otsu; computeTrace(t); draw(); renderSide(t); } }, 'Auto');
-  const tol = h('input', { type: 'text', value: String(app.prefs.profileTraceTol || 0.2), class: 'pe-r', title: 'Every point of the traced outline stays within this distance (mm) of the profile: larger, fewer points' });
-  tol.addEventListener('change', () => { const v = Number(tol.value); if (!(v > 0)) { tol.value = String(app.prefs.profileTraceTol || 0.2); return; } setPref('profileTraceTol', v); computeTrace(t); draw(); updateTraceInfo(); });
+  const tol = tolField(t, () => updateTraceInfo());
   const part = h('select', { title: 'For a revolved profile: one half of a symmetrical object, closed along the Z axis (the left half is mirrored to x ≥ 0). For a prism: the whole outline.' },
     [['right', 'right half, closed along Z'], ['left', 'left half (mirrored), closed along Z'], ['whole', 'whole outline']].map(([v, l]) => h('option', { value: v, selected: tr.part === v ? 'selected' : null }, l)));
   part.addEventListener('change', () => { tr.part = part.value; computeTrace(t); draw(); updateTraceInfo(); });
@@ -2180,6 +2181,23 @@ function traceSection(t) {
   }
   updateTraceInfo();
   return box;
+}
+
+/**
+ * The tolerance of Profile from picture (mm), set before or during the trace: shown next to
+ * the button and in the trace panel (both the same preference).
+ */
+function tolField(t, after = null) {
+  const tol = h('input', { type: 'text', value: String(app.prefs.profileTraceTol || 0.2), class: 'pe-r', title: 'Every point of the traced outline stays within this distance (mm) of the profile: larger, fewer points' });
+  tol.addEventListener('change', () => {
+    const v = Number(tol.value);
+    if (!(v > 0)) { tol.value = String(app.prefs.profileTraceTol || 0.2); return; }
+    setPref('profileTraceTol', v);
+    // both fields show the new value; a trace in progress is previewed again
+    if (st.mode === 'trace' && st.trace) { computeTrace(t); draw(); }
+    renderSide(t);
+  });
+  return tol;
 }
 
 /** Smooth points for the trace: a profile only (curves belong to profiles), as the user chose. */
