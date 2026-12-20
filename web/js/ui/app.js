@@ -66,7 +66,7 @@ function computeBooleans() {
 
 app.refresh = function refresh() {
   const p = app.project;
-  app.scene = M.evaluateScene(p, { importMesh, libMesh });
+  app.scene = M.evaluateScene(p, { importMesh, libMesh, wasm: app.manifold });
   computeBooleans();
   loadImports();
   app.ev = M.evaluator(p, app.scene.evaluated);
@@ -91,7 +91,7 @@ app.refresh = function refresh() {
 
 /** The scene and the 3D view only (a drag in the profile editor): the panels wait for the end of the drag. */
 app.refreshScene = function refreshScene() {
-  app.scene = M.evaluateScene(app.project, { importMesh, libMesh });
+  app.scene = M.evaluateScene(app.project, { importMesh, libMesh, wasm: app.manifold });
   computeBooleans();
   app.ev = M.evaluator(app.project, app.scene.evaluated);
   app.viewport.update(app.scene, app.selection, gizmoTarget());

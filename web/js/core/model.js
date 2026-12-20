@@ -24,10 +24,11 @@ import { num, variable, bin, isNum, references, rename, evaluate, truthy, ExprEr
 import { validateName, evaluateParams, lookupIn, dependencyOrder } from './params.js';
 import * as G from './geometry.js';
 import * as C from './curves.js';
+import * as S2 from './shape2d.js';
 
-export const FORMAT = 3; // 2 (v002.2): parameter groups and sets, global $fa / $fs, conditions; 3 (v003.0): profiles
+export const FORMAT = 4; // 2 (v002.2): parameter groups and sets, global $fa / $fs, conditions; 3 (v003.0): profiles; 4 (v004.0): twist, top scale, slices, offset
 /** Project formats this version reads (format 2 has no profiles: they are simply absent). */
-export const FORMATS_READ = [2, 3];
+export const FORMATS_READ = [2, 3, 4];
 export const PRIMITIVES = ['cube', 'cylinder', 'sphere', 'torus', 'prism', 'revolve', 'text', 'import', 'libcall', 'code'];
 export const CONTAINERS = ['group', 'union', 'difference', 'intersection', 'for', 'hull', 'minkowski', 'mirror', 'scale'];
 /** Containers whose type can be switched in the properties (they have no fields of their own). */
@@ -64,10 +65,12 @@ export function makeNode(p, type) {
     case 'sphere': Object.assign(n, { r: num(5), diameter: false, fn: null }); break;
     // rotate_extrude() translate([r, 0]) circle(r = r2)
     case 'torus': Object.assign(n, { r: num(15), r2: num(4), fn: null }); break;
-    // linear_extrude(height = h, center) polygon(points)
-    case 'prism': Object.assign(n, { h: num(10), center: true, points: [[0, 0], [20, 0], [0, 15]].map(([x, y]) => [num(x), num(y)]) }); break;
+    // linear_extrude(height = h, center, twist, scale, slices) offset(…) polygon(points)
+    // twist, slices: Expr or null (OpenSCAD's default); scaleTop: null, or [Expr, Expr | null]
+    // (one factor, or X and Y); offset: null or { mode: 'r' | 'delta' | 'chamfer', v: Expr }
+    case 'prism': Object.assign(n, { h: num(10), center: true, twist: null, scaleTop: null, slices: null, offset: null, points: [[0, 0], [20, 0], [0, 15]].map(([x, y]) => [num(x), num(y)]) }); break;
     // rotate_extrude(angle) polygon(points): x = distance from the Z axis, y = height
-    case 'revolve': Object.assign(n, { angle: num(360), fn: null, points: [[5, 0], [15, 0], [15, 3], [8, 3], [8, 20], [5, 20]].map(([x, y]) => [num(x), num(y)]) }); break;
+    case 'revolve': Object.assign(n, { angle: num(360), fn: null, offset: null, points: [[5, 0], [15, 0], [15, 3], [8, 3], [8, 20], [5, 20]].map(([x, y]) => [num(x), num(y)]) }); break;
     // linear_extrude(height = h, center) text(text, size, font, halign, valign)
     case 'text': Object.assign(n, { text: 'Text', size: num(10), h: num(2), font: 'Liberation Sans', halign: 'center', valign: 'center', center: true }); break;
     // import(file): a path relative to the .scad file, or absolute
@@ -157,8 +160,14 @@ export function slots(n) {
   if (n.type === 'cylinder') ['h', 'r', 'r1', 'r2'].forEach((k) => add(k, n, k));
   if (n.type === 'sphere') add('r', n, 'r');
   if (n.type === 'torus') ['r', 'r2'].forEach((k) => add(k, n, k));
-  if (n.type === 'prism') add('h', n, 'h');
+  if (n.type === 'prism') {
+    add('h', n, 'h');
+    if (n.twist) add('twist', n, 'twist');
+    if (n.slices) add('slices', n, 'slices');
+    if (n.scaleTop) ['x', 'y'].forEach((a, i) => { if (n.scaleTop[i]) add(`scaleTop.${a}`, n.scaleTop, i); });
+  }
   if (n.type === 'revolve') add('angle', n, 'angle');
+  if ((n.type === 'prism' || n.type === 'revolve') && n.offset) add('offset', n.offset, 'v');
   if (n.type === 'text') ['size', 'h'].forEach((k) => add(k, n, k));
   if (n.type === 'libcall' && n.extrude) add('extrude', n, 'extrude');
   if (n.type === 'import' && n.scale) ['x', 'y', 'z'].slice(0, n.uniform !== false ? 1 : 3).forEach((a, i) => add(`scale.${a}`, n.scale, i));
@@ -1073,7 +1082,7 @@ export function loopValues(n, ev) {
 /** A child that OpenSCAD counts as an operand of a boolean (not hidden with *, not %). */
 export const isOperand = (c) => c.visible && c.modifier !== '%';
 
-export function evaluateScene(p, { importMesh = () => null, libMesh = () => null } = {}) {
+export function evaluateScene(p, { importMesh = () => null, libMesh = () => null, wasm = null } = {}) {
   const evaluated = evaluateParams(effectiveParams(p));
   const errors = [], seen = new Set();
   const out = new Map(), instances = [];
@@ -1195,9 +1204,39 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
         if (!src) { /* reported */ }
         else if (pts.length < 3) report(n.id, 'points', 'a polygon needs at least 3 points');
         else if (Math.abs(G.polygonArea(pts)) < 1e-9) report(n.id, 'points', 'the polygon has no area');
-        else if (n.type === 'prism') info.mesh = G.extrudeMesh(pts, Math.max(val(n, 'h', n.h, 1), 1e-6), n.center);
-        else if (pts.some(([x]) => x < 0)) report(n.id, 'points', 'a revolved profile must stay on one side of the axis (x ≥ 0)');
-        else info.mesh = G.revolveMesh(pts, val(n, 'angle', n.angle, 360), facets(Math.max(...pts.map(([x]) => x))));
+        else {
+          // offset (v004.0): the outline grows or shrinks (Manifold's CrossSection; without
+          // it, the viewport shows the outline as it is)
+          let shape = [pts];
+          if (n.offset) {
+            const d = val(n, 'offset', n.offset.v, 0);
+            if (d && wasm) {
+              try {
+                shape = S2.offsetContours(wasm, shape, n.offset.mode, d, (r) => facets(r) || G.fragments(r));
+                if (!shape.length) report(n.id, 'offset', 'nothing is left of the outline after this offset');
+              } catch (err) { report(n.id, 'offset', err.message); }
+            } else if (d) info.approximate = true;
+          }
+          if (!shape.length) { /* reported */ }
+          else if (n.type === 'prism') {
+            const h = Math.max(val(n, 'h', n.h, 1), 1e-6);
+            const twist = n.twist ? val(n, 'twist', n.twist, 0) : 0;
+            const sx = n.scaleTop ? val(n, 'scaleTop.x', n.scaleTop[0], 1) : 1;
+            const sy = n.scaleTop ? (n.scaleTop[1] ? val(n, 'scaleTop.y', n.scaleTop[1], 1) : sx) : 1;
+            if (sx < 0 || sy < 0) report(n.id, 'scaleTop', 'the top scale cannot be negative');
+            const rmax = Math.max(...shape.flat().map(([x, y]) => Math.hypot(x, y)), 1e-6);
+            // OpenSCAD 2021: slices from the fragments of the largest radius and the twist
+            let slices = n.slices ? Math.max(Math.round(val(n, 'slices', n.slices, 1)), 1) : 1;
+            if (!n.slices && twist) slices = Math.max(Math.floor(((facets(rmax) || G.fragments(rmax)) * Math.abs(twist)) / 360), 1);
+            const opt = { twist, scale: [Math.max(sx, 0), Math.max(sy, 0)], slices };
+            if (shape.length === 1) info.mesh = G.extrudeMesh(shape[0], h, n.center, opt);
+            else if (wasm) info.mesh = S2.extrudeContours(wasm, shape, h, n.center, opt);
+            else info.mesh = G.extrudeMesh(shape[0], h, n.center, opt);
+          } else if (shape.flat().some(([x]) => x < -1e-9)) report(n.id, n.offset ? 'offset' : 'points', n.offset ? 'with this offset the profile crosses the axis (x < 0)' : 'a revolved profile must stay on one side of the axis (x ≥ 0)');
+          else if (shape.length === 1) info.mesh = G.revolveMesh(shape[0], val(n, 'angle', n.angle, 360), facets(Math.max(...shape[0].map(([x]) => x))));
+          else if (wasm) info.mesh = S2.revolveContours(wasm, shape, val(n, 'angle', n.angle, 360), (r) => facets(r) || G.fragments(r));
+          else info.mesh = G.revolveMesh(shape[0], val(n, 'angle', n.angle, 360), facets(Math.max(...shape[0].map(([x]) => x))));
+        }
       } else if (n.type === 'text') {
         info.mesh = G.textBox(n.text, Math.max(val(n, 'size', n.size, 10), 1e-6), Math.max(val(n, 'h', n.h, 1), 1e-6), n.halign, n.valign, n.center);
         info.approximate = true;

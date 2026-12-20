@@ -712,17 +712,21 @@ function convertFor(ctx, st, scope) {
   return n;
 }
 
-/** linear_extrude(height, center) text(...) / polygon(points) */
+/** linear_extrude(height, center, twist, scale, slices) text(...) / [offset(…)] polygon(points) */
 function convertExtrude(ctx, st, scope) {
   const { p } = ctx;
-  const a = argsOf(st, ['height', 'center']);
-  only(a, ['height', 'center', 'convexity', 'v']);
+  const a = argsOf(st, ['height', 'center', 'convexity', 'twist', 'slices', 'scale']);
+  only(a, ['height', 'center', 'convexity', 'v', 'twist', 'slices', 'scale']);
   const kids = single(st);
   if (kids.length !== 1 || kids[0].k !== 'call' || kids[0].mods) throw new Opaque();
-  const c = kids[0];
+  let c = kids[0];
+  const extra = a.twist != null || a.slices != null || a.scale != null;
+  const off = offsetOf(ctx, c, scope);
+  if (off) c = off.inner;
   const h = a.height != null ? expr(ctx, a.height, scope) : num(100);
   const center = bool(a.center);
   if (c.name === 'text') {
+    if (extra || off) throw new Opaque(); // twisted or offset text: OpenSCAD code
     const t = argsOf(c, ['text', 'size', 'font', 'halign', 'valign']);
     only(t, ['text', 'size', 'font', 'halign', 'valign']);
     const n = M.makeNode(p, 'text');
@@ -735,6 +739,17 @@ function convertExtrude(ctx, st, scope) {
   if (c.name === 'polygon') {
     const n = M.makeNode(p, 'prism');
     Object.assign(n, { h, center }, polygonFields(ctx, c, scope));
+    if (a.twist != null) n.twist = expr(ctx, a.twist, scope);
+    if (a.slices != null) n.slices = expr(ctx, a.slices, scope);
+    if (a.scale != null) {
+      const s = String(a.scale).trim();
+      if (s.startsWith('[')) {
+        const xy = splitTop(s.slice(1, -1));
+        if (xy.length !== 2) throw new Opaque();
+        n.scaleTop = [expr(ctx, xy[0], scope), expr(ctx, xy[1], scope)];
+      } else n.scaleTop = [expr(ctx, s, scope), null];
+    }
+    if (off) n.offset = off.offset;
     if (n.profile) delete n.points;
     return n;
   }
@@ -748,15 +763,19 @@ function convertRevolve(ctx, st, scope) {
   only(a, ['angle', '$fn', '$fa', '$fs', 'convexity']);
   const kids = single(st);
   if (kids.length !== 1 || kids[0].k !== 'call' || kids[0].mods) throw new Opaque();
-  const c = kids[0];
+  let c = kids[0];
+  const off = offsetOf(ctx, c, scope);
+  if (off) c = off.inner;
   const fn = a.$fn != null ? expr(ctx, a.$fn, scope) : null;
   const fafs = { ...(a.$fa != null ? { fa: expr(ctx, a.$fa, scope) } : {}), ...(a.$fs != null ? { fs: expr(ctx, a.$fs, scope) } : {}) };
   if (c.name === 'polygon') {
     const n = M.makeNode(p, 'revolve');
     Object.assign(n, { angle: a.angle != null ? expr(ctx, a.angle, scope) : num(360), fn, ...fafs }, polygonFields(ctx, c, scope));
     if (n.profile) delete n.points;
+    if (off) n.offset = off.offset;
     return n;
   }
+  if (off) throw new Opaque();
   if (c.name === 'translate' && a.angle == null) {
     const t = argsOf(c, ['v']);
     only(t, ['v']);
@@ -771,6 +790,23 @@ function convertRevolve(ctx, st, scope) {
     return n;
   }
   throw new Opaque();
+}
+
+/**
+ * offset(r) / offset(delta[, chamfer]) around a single polygon (v004.0) → { offset, inner },
+ * or null when c is not an offset.
+ */
+function offsetOf(ctx, c, scope) {
+  if (c.name !== 'offset') return null;
+  const a = argsOf(c, ['r', 'delta', 'chamfer']);
+  only(a, ['r', 'delta', 'chamfer']);
+  const kids = single(c);
+  if (kids.length !== 1 || kids[0].k !== 'call' || kids[0].mods || kids[0].name !== 'polygon') throw new Opaque();
+  let offset;
+  if (a.r != null && a.delta == null && a.chamfer == null) offset = { mode: 'r', v: expr(ctx, a.r, scope) };
+  else if (a.delta != null && a.r == null) offset = { mode: a.chamfer != null && bool(a.chamfer) ? 'chamfer' : 'delta', v: expr(ctx, a.delta, scope) };
+  else throw new Opaque();
+  return { offset, inner: kids[0] };
 }
 
 /** polygon(points) → { points } (a list written in place) or { profile } (the name of a profile). */

@@ -323,14 +323,20 @@ function call(n, ind, lead) {
       const ex = [n.fn ? `$fn = ${print(n.fn)}` : null, ...fafs(n)].filter(Boolean).join(', ');
       return [`${ind}${lead}rotate_extrude(${ex})`, `${ind}${IND}translate([${print(n.r)}, 0])`, `${ind}${IND}${IND}circle(r = ${print(n.r2)});`];
     }
-    case 'prism':
-      return [`${ind}${lead}linear_extrude(height = ${print(n.h)}${n.center ? ', center = true' : ''})`, ...polygonLines(n, ind + IND)];
+    case 'prism': {
+      const a = [`height = ${print(n.h)}`];
+      if (n.center) a.push('center = true');
+      if (n.twist) a.push(`twist = ${print(n.twist)}`);
+      if (n.scaleTop) a.push(`scale = ${n.scaleTop[1] ? `[${print(n.scaleTop[0])}, ${print(n.scaleTop[1])}]` : print(n.scaleTop[0])}`);
+      if (n.slices) a.push(`slices = ${print(n.slices)}`);
+      return [`${ind}${lead}linear_extrude(${a.join(', ')})`, ...shapeLines(n, ind + IND)];
+    }
     case 'revolve': {
       const a = [];
       if (!(isNum(n.angle) && n.angle.v === 360)) a.push(`angle = ${print(n.angle)}`);
       if (n.fn) a.push(`$fn = ${print(n.fn)}`);
       a.push(...fafs(n));
-      return [`${ind}${lead}rotate_extrude(${a.join(', ')})`, ...polygonLines(n, ind + IND)];
+      return [`${ind}${lead}rotate_extrude(${a.join(', ')})`, ...shapeLines(n, ind + IND)];
     }
     case 'text': {
       const t = [str(n.text), `size = ${print(n.size)}`];
@@ -402,6 +408,14 @@ export function profileLines(pr, ind = '') {
 }
 
 /** polygon(profile); for a profile, else polygon([[x, y], ...]); (one point per line when long). */
+/** The 2D shape of a prism / revolved profile: the polygon, inside offset() when it has one (v004.0). */
+function shapeLines(n, ind) {
+  if (!n.offset) return polygonLines(n, ind);
+  const o = n.offset;
+  const call = o.mode === 'r' ? `offset(r = ${print(o.v)})` : `offset(delta = ${print(o.v)}${o.mode === 'chamfer' ? ', chamfer = true' : ''})`;
+  return [`${ind}${call}`, ...polygonLines(n, ind + IND)];
+}
+
 function polygonLines(n, ind) {
   if (n.profile) return [`${ind}polygon(${n.profile});`];
   const points = n.points || [];

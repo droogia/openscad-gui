@@ -7,6 +7,7 @@ import { validateName, external } from '../core/params.js';
 const safeParse = (t) => { try { return parse(t); } catch { return null; } };
 import * as M from '../core/model.js';
 import { editInTab } from './profile-editor.js';
+import { setPref } from './layout.js';
 import { customizerComment, parseListItems, profileLines } from '../core/codegen.js';
 import { formatNumber } from '../core/expr.js';
 
@@ -71,11 +72,14 @@ export function renderParams(el, app) {
   }
 
   // global $fn, $fa, $fs
-  body.append(h('tr', { class: 'sect' }, h('td', { colspan: 7, text: project.qualityGroup ? `Quality — ${project.qualityGroup}` : 'Quality' })));
+  // (v004.0: folded by default — set at the start of a project, then left alone)
+  const qOpen = !!app.prefs.qualityOpen;
+  const qSummary = ['fn', 'fa', 'fs'].map((k) => { const e = M.effectiveGlobal(project, k); return `$${k} ${e ? print(e) : '–'}`; }).join(' · ');
+  body.append(h('tr', { class: 'sect sect-toggle', title: qOpen ? 'Fold the Quality settings' : 'Show the Quality settings', onclick: () => { setPref('qualityOpen', !qOpen); app.refresh(); } },
+    h('td', { colspan: 7 }, `${qOpen ? '▾' : '▸'} ${project.qualityGroup ? `Quality — ${project.qualityGroup}` : 'Quality'}`, qOpen ? null : h('span', { class: 'q-sum', text: qSummary }))));
   const set = M.activeSet(project);
-  const GLOBAL = { fn: 'Facet count of round objects that have no $fn of their own', fa: 'Minimum angle of a facet (used when $fn is empty)', fs: 'Minimum size of a facet (used when $fn is empty)' };
-  for (const k of ['fn', 'fa', 'fs']) {
-    if (k !== 'fn' && !project[k] && !(set && `$${k}` in set.values)) continue;
+  const GLOBAL = { fn: 'Facet count of round objects that have no $fn of their own (OpenSCAD then ignores $fa and $fs)', fa: 'Minimum angle of a facet (used when $fn is 0 or empty)', fs: 'Minimum size of a facet (used when $fn is 0 or empty)' };
+  for (const k of qOpen ? ['fn', 'fa', 'fs'] : []) {
     const eff = M.effectiveGlobal(project, k);
     const inSet = !!(set && `$${k}` in set.values);
     const input = h('input', { type: 'text', value: eff ? print(eff) : '', placeholder: 'OpenSCAD default', list: 'param-names', class: inSet ? 'setval' : null });

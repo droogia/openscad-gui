@@ -307,17 +307,38 @@ export function triangulate(pts) {
 }
 
 /** linear_extrude(height, center) polygon(pts). */
-export function extrudeMesh(pts, h, center) {
-  const z0 = center ? -h / 2 : 0, z1 = z0 + h;
+/**
+ * linear_extrude of one polygon. opt (v004.0): { twist (degrees, clockwise seen from
+ * above, as OpenSCAD), scale: [x, y] of the top, slices } — the outline is rotated and
+ * scaled step by step from the bottom to the top.
+ */
+export function extrudeMesh(pts, h, center, opt = {}) {
+  const z0 = center ? -h / 2 : 0;
+  const twist = opt.twist || 0, [sx, sy] = opt.scale || [1, 1];
+  const slices = twist || sx !== 1 || sy !== 1 ? Math.max(Math.round(opt.slices || 1), 1) : 1;
   const b = meshBuilder();
   const ccw = polygonArea(pts) >= 0 ? pts : [...pts].reverse();
-  const bot = ccw.map(([x, y]) => b.add([x, y, z0]));
-  const top = ccw.map(([x, y]) => b.add([x, y, z1]));
-  for (const [i, j, k] of triangulate(ccw)) { b.tri(top[i], top[j], top[k]); b.tri(bot[k], bot[j], bot[i]); }
-  for (let i = 0; i < ccw.length; i++) {
-    const j = (i + 1) % ccw.length;
-    b.tri(bot[i], bot[j], top[j]);
-    b.tri(bot[i], top[j], top[i]);
+  const rings = [];
+  for (let s = 0; s <= slices; s++) {
+    const t = s / slices;
+    const a = (-twist * t * Math.PI) / 180, c = Math.cos(a), si = Math.sin(a);
+    const kx = 1 + (sx - 1) * t, ky = 1 + (sy - 1) * t;
+    // OpenSCAD turns first, then scales along X and Y
+    rings.push(ccw.map(([x, y]) => b.add([(x * c - y * si) * kx, (x * si + y * c) * ky, z0 + h * t])));
+  }
+  const bot = rings[0], top = rings[slices];
+  const tris = triangulate(ccw);
+  // a top scaled to nothing is a point: no top face
+  if (sx > 0 && sy > 0) for (const [i, j, k] of tris) b.tri(top[i], top[j], top[k]);
+  for (const [i, j, k] of tris) b.tri(bot[k], bot[j], bot[i]);
+  for (let s = 0; s < slices; s++) {
+    const lo = rings[s], hi = rings[s + 1];
+    for (let i = 0; i < ccw.length; i++) {
+      const j = (i + 1) % ccw.length;
+      // the diagonal OpenSCAD uses for a twist (the quads are not flat)
+      b.tri(lo[i], lo[j], hi[j]);
+      b.tri(lo[i], hi[j], hi[i]);
+    }
   }
   return { positions: b.positions, indices: b.indices };
 }

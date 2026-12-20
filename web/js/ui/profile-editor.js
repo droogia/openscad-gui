@@ -26,6 +26,7 @@ import { setPref } from './layout.js';
 import { changed } from './tools.js';
 import { scheduleAutoWrite } from './files.js';
 import { dirName } from '../core/project.js';
+import { offsetContours } from '../core/shape2d.js';
 
 const SNAPS = [0, 0.01, 0.1, 0.5, 1, 2, 5, 10];
 const fmt = (v) => (Math.abs(v) < 1e-9 ? '0' : String(+v.toFixed(4)));
@@ -90,6 +91,15 @@ function usersOf(t) {
   if (!t) return [];
   if (t.kind === 'node') { const f = M.find(app.project, t.id); return f ? [f.node] : []; }
   return M.profileUsers(app.project, t.name).nodes;
+}
+
+/** The object whose offset is drawn: the target's own object, the selected user, or the only one. */
+function offsetUser(t) {
+  const users = usersOf(t).filter((u) => u.offset);
+  if (!users.length) return null;
+  if (t.kind === 'node') return users[0];
+  const sel = users.find((u) => app.selection.includes(u.id));
+  return sel || (usersOf(t).length === 1 ? users[0] : null);
 }
 
 /** Evaluator for the target's values: a profile is top level; own points see the loop variables. */
@@ -267,12 +277,69 @@ function renderSide(t) {
     h('small', { text: ` — ${users.length ? `used by ${users.map((u) => u.name).join(', ')}` : 'not used yet'}` })));
   if (pr && pr.note) side.append(h('div', { class: 'note', text: pr.note }));
 
-  // the table
   const curvedT = M.isCurved(pr);
   const ev = evOf(t);
   const vals = values(list, ev);
+
+  // the checks, in one status line (the details on hover; problems in full, in red)
+  const issues = checks(t, list, vals);
+  const bad = issues.filter((x) => x.bad);
+  side.append(h('div', { class: `pe-checkline${bad.length ? ' bad' : ''}`, title: issues.map((x) => `${x.bad ? '✕' : '✓'} ${x.text}`).join('\n') },
+    bad.length ? bad.map((x) => h('div', { text: `✕ ${x.text}` })) : `✓ ${issues.map((x) => x.text).join(' · ')}`));
+
+  // Points: the table (folded: the selected point only), the kind of the selected points
+  side.append(group('Points', null,
+    tableBox(t, list, vals, curvedT),
+    curveSection(t, list),
+    h('div', { class: 'pe-grid' },
+      h('button', { title: 'Remove the selected points (Del); 3 stay', disabled: selection().length && list.length > 3 ? null : true, onclick: () => removePoints(t, selection()) }, '✕ Delete point'),
+      h('button', { title: 'Insert a point after the selected one, half way to the next', disabled: st.sel != null && list[st.sel] ? null : true, onclick: () => insertAfter(t, st.sel) }, '✚ Insert after'))));
+
+  // Shape: what changes the whole outline
+  side.append(group('Shape', null, h('div', { class: 'pe-grid' },
+    h('button', { title: 'Move and scale the points (and the picture), with a preview: factors or expressions, lock ratio, fit to a largest X / Y, fixed point, dX / dY, align to 0', onclick: () => transformDialog(t, 'scale') }, '⇲ Move and scale…'),
+    h('button', { title: 'Mirror left ↔ right about the outline’s centre', onclick: () => transform(t, 'Mirror X', (pts, c) => pts.map(([x, y]) => [2 * c[0] - x, y]), true, 'x') }, '⇋ Mirror X'),
+    h('button', { title: 'Mirror up ↔ down about the outline’s centre', onclick: () => transform(t, 'Mirror Y', (pts, c) => pts.map(([x, y]) => [x, 2 * c[1] - y]), true, 'y') }, '⇵ Mirror Y'),
+    h('button', { title: 'Reverse the order of the points (the outline runs the other way)', onclick: () => transform(t, 'Reverse points', (pts) => pts.reverse(), false) }, '⇄ Reverse'),
+    h('button', { title: 'Remove points that lie (almost) on the line through their neighbours', onclick: () => simplifyDialog(t) }, '⌁ Simplify…'),
+    h('button', { title: 'Make the outline a wall of a given thickness (a hollow object once revolved), open at the top and/or the bottom', onclick: () => shellDialog(t) }, '◫ Shell…'),
+    h('button', { title: curvedT ? 'Replace the curves by the plain points written to the file (the curves are gone; Undo brings them back)' : 'No curves in this outline', disabled: curvedT ? null : true, onclick: () => app.commit(`Bake curves of ${t.name}`, (p) => M.bakeCurves(p, t.name)) }, '▦ Bake curves'))));
+
+  // Exchange: in and out as text
+  side.append(group('Exchange', null, h('div', { class: 'pe-grid' },
+    h('button', { title: 'Copy the points as OpenSCAD text', onclick: () => copyPoints(t) }, '⧉ Copy'),
+    h('button', { title: 'Replace the points: paste OpenSCAD text or two columns from a spreadsheet', onclick: () => replaceDialog(t) }, '⎘ Paste…'),
+    h('button', { title: t.kind === 'node' ? 'Turn these points into a named profile that other objects can use' : 'These points are already a profile', disabled: t.kind === 'node' ? null : true, onclick: () => makeProfile(t) }, '⬡ Make profile…'))));
+
+  if (st.mode === 'cursors' && st.cursors) side.append(cursorSection(t));
+  side.append(imageSection(t));
+  markRow();
+}
+
+/** A titled group of the side panel. */
+function group(title, sub, ...content) {
+  return h('section', { class: 'pe-group' }, h('h4', {}, title, sub ? h('small', { text: ` — ${sub}` }) : null), ...content);
+}
+
+/**
+ * The table of points (v004.0: folded by default — then only the selected point's row, to
+ * type its values). ▸ / ▾ is remembered (pref profileTableOpen).
+ */
+function tableBox(t, list, vals, curvedT) {
+  const open = !!app.prefs.profileTableOpen;
+  const box = h('div', { class: 'pe-table', 'data-open': open ? '1' : '0', 'data-sel': String(st.sel ?? '') });
+  const size = (() => {
+    const ok = vals.filter(Boolean);
+    if (!ok.length) return '';
+    const xs = ok.map((v) => v[0]), ys = ok.map((v) => v[1]);
+    return ` · ${fmt(Math.max(...xs) - Math.min(...xs))} × ${fmt(Math.max(...ys) - Math.min(...ys))} mm`;
+  })();
+  box.append(h('button', { class: 'pts-toggle', title: open ? 'Fold the table (only the selected point stays)' : 'Show every point', onclick: () => { setPref('profileTableOpen', !open); renderSide(t); } },
+    `${open ? '▾' : '▸'} ${list.length} points${size}`));
   const grid = h('div', { class: 'points pe-points' }, h('span'), h('span', { class: 'hd', text: 'X' }), h('span', { class: 'hd', text: 'Y' }), h('span'), h('span'));
-  list.forEach((pt, i) => {
+  const rows = open ? list.map((_, i) => i) : st.sel != null && list[st.sel] ? [st.sel] : [];
+  for (const i of rows) {
+    const pt = list[i];
     const cell = (k) => {
       const inp = h('input', { type: 'text', value: print(pt[k]), list: 'param-names', class: pt[k].t === 'num' ? null : 'expr-val' });
       inp.addEventListener('focus', () => { if (st.sel !== i) { clickPoint(i, false); draw(); markRow(); } });
@@ -294,37 +361,10 @@ function renderSide(t) {
     grid.append(num_, cell(0), cell(1),
       h('button', { title: 'Insert a point after this one (half way to the next)', onclick: () => insertAfter(t, i) }, '✚'),
       h('button', { title: 'Remove this point', disabled: list.length <= 3 ? true : null, onclick: () => removePoint(t, i) }, '✕'));
-  });
-  side.append(grid);
-  side.append(curveSection(t, list));
-
-  // the checks
-  const issues = checks(t, list, vals);
-  side.append(h('div', { class: `pe-checks${issues.some((x) => x.bad) ? ' bad' : ''}` },
-    issues.map((x) => h('div', { class: x.bad ? 'bad' : 'ok', text: `${x.bad ? '✕' : '✓'} ${x.text}` }))));
-
-  // the tools
-  side.append(h('h4', { text: 'Tools' }));
-  const tools = h('div', { class: 'pe-tools' },
-    h('button', { title: 'Reverse the order of the points (the outline runs the other way)', onclick: () => transform(t, 'Reverse points', (pts) => pts.reverse(), false) }, '⇄ Reverse'),
-    h('button', { title: 'Mirror left ↔ right about the outline’s centre', onclick: () => transform(t, 'Mirror X', (pts, c) => pts.map(([x, y]) => [2 * c[0] - x, y]), true, 'x') }, '⇋ Mirror X'),
-    h('button', { title: 'Mirror up ↔ down about the outline’s centre', onclick: () => transform(t, 'Mirror Y', (pts, c) => pts.map(([x, y]) => [x, 2 * c[1] - y]), true, 'y') }, '⇵ Mirror Y'),
-    h('button', { title: 'Move and scale the points (and the picture), with a preview: move by dX, dY, align to X = 0 / Y = 0', onclick: () => transformDialog(t, 'move') }, '✥ Move…'),
-    h('button', { title: 'Move and scale the points (and the picture), with a preview: factors or expressions, lock ratio, fit to a largest X / Y, fixed point', onclick: () => transformDialog(t, 'scale') }, '⇲ Scale…'),
-    h('button', { title: 'Copy the points as OpenSCAD text', onclick: () => copyPoints(t) }, '⧉ Copy'),
-    h('button', { title: 'Replace the points: paste OpenSCAD text or two columns from a spreadsheet', onclick: () => replaceDialog(t) }, '⎘ Paste…'),
-    h('button', { title: 'Remove points that lie (almost) on the line through their neighbours', onclick: () => simplifyDialog(t) }, '⌁ Simplify…'),
-    h('button', { title: 'Make the outline a wall of a given thickness (a hollow object once revolved), open at the top and/or the bottom', onclick: () => shellDialog(t) }, '◫ Shell…'),
-    curvedT ? h('button', { title: 'Replace the curves by the plain points written to the file (the curves are gone; Undo brings them back)', onclick: () => app.commit(`Bake curves of ${t.name}`, (p) => M.bakeCurves(p, t.name)) }, '▦ Bake curves') : null,
-    t.kind === 'node'
-      ? h('button', { title: 'Turn these points into a named profile that other objects can use', onclick: () => makeProfile(t) }, 'Make profile…')
-      : null,
-  );
-  side.append(tools);
-  if (st.mode === 'trace' && st.trace && st.trace.key === imageKey(t)) side.append(traceSection(t));
-  if (st.mode === 'cursors' && st.cursors) side.append(cursorSection(t));
-  side.append(imageSection(t));
-  markRow();
+  }
+  if (rows.length) box.append(grid);
+  else box.append(h('div', { class: 'note', text: 'Click a point (or Tab) to see and type its values here.' }));
+  return box;
 }
 
 /** The selected point changed: its row, and the box of its kind. */
@@ -335,6 +375,15 @@ function markRow() {
   const t = target();
   const list = listIn(app.project, t);
   if (box && list) box.replaceWith(curveSection(t, list));
+  // a folded table shows the selected point: a new selection, a new row
+  const tb = side.querySelector('.pe-table');
+  if (tb && list && tb.dataset.open === '0' && tb.dataset.sel !== String(st.sel ?? '')) tb.replaceWith(tableBox(t, list, values(list, evOf(t)), M.isCurved(profileOf(t))));
+  const del = side.querySelector('.pe-group .pe-grid button');
+  if (del && list) {
+    const [d, ins] = side.querySelectorAll('.pe-group:first-of-type .pe-grid button');
+    if (d) d.disabled = !(selection().length && list.length > 3);
+    if (ins) ins.disabled = !(st.sel != null && list[st.sel]);
+  }
 }
 
 /** The checks of the outline, as OpenSCAD would see it: [{ text, bad }]. */
@@ -511,6 +560,25 @@ function draw() {
     ctx.lineWidth = hot ? 3 : 2;
     ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
   });
+  // the offset of the object that uses these points (v004.0): its own points, the selected
+  // user of the profile, or its only user — dashed, in amber
+  const off = offsetUser(t);
+  if (off && app.manifold && outline.length >= 3) {
+    try {
+      const d = app.evFor(off)(off.offset.v);
+      const cs = d ? offsetContours(app.manifold, [outline], off.offset.mode, d, () => 48) : [];
+      ctx.save();
+      ctx.setLineDash([7, 4]);
+      ctx.strokeStyle = C('--amber');
+      ctx.lineWidth = 1.6;
+      for (const c of cs) {
+        ctx.beginPath();
+        c.map(toScreen).forEach(([sx, sy], i) => (i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy)));
+        ctx.closePath(); ctx.stroke();
+      }
+      ctx.restore();
+    } catch { /* the error is in Messages / Properties */ }
+  }
   // with curves: the control polygon, dashed (click it to add a point)
   if (curved) {
     ctx.setLineDash([6, 5]);
@@ -1802,51 +1870,55 @@ function fitPicture(ref) {
 function imageSection(t) {
   const key = imageKey(t);
   const ref = refOf(key);
-  const box = h('div', { class: 'pe-image' }, h('h4', {}, 'Picture ', h('small', { text: '— behind the points, to trace an outline' })));
-  const load = h('button', { title: 'A photo or scan (PNG, JPEG) to trace; a scan’s resolution gives its real size. Also: drop a picture file on the canvas, or Ctrl+V on the canvas.', onclick: () => pickPicture(t) }, ref ? 'Replace…' : 'Load…');
+  const no = ref ? null : true; // greyed without a picture
+  const load = h('button', { title: 'A photo or scan (PNG, JPEG) to trace; a scan’s resolution gives its real size. Also: drop a picture file on the canvas, or Ctrl+V on the canvas.', onclick: () => pickPicture(t) }, ref ? '🖼 Replace…' : '🖼 Load…');
   const paste = h('button', { title: 'A picture from the clipboard (also: Ctrl+V on the canvas)', onclick: () => pasteFromClipboard(t) }, '📋 Paste');
-  if (!ref) {
-    box.append(h('div', { class: 'pe-tools' }, load, paste),
-      h('div', { class: 'note', text: 'Or drop a picture file on the canvas, or press Ctrl+V on it.' }));
-    return box;
-  }
-  const op = h('input', { type: 'range', min: '0.05', max: '1', step: '0.05', value: String(ref.opacity ?? 0.5), title: 'How strongly the picture shows' });
+  const op = h('input', { type: 'range', min: '0.05', max: '1', step: '0.05', value: String(ref ? ref.opacity ?? 0.5 : 0.5), title: 'How strongly the picture shows', disabled: no });
   op.addEventListener('input', () => { ref.opacity = Number(op.value); draw(); });
   op.addEventListener('change', () => imageChanged('Picture opacity'));
   const modeBtn = (mode, label, title) => h('button', {
-    class: st.mode === mode || (mode === 'scale-a' && st.mode === 'scale-b') ? 'on' : null, title,
+    class: st.mode === mode || (mode === 'scale-a' && st.mode === 'scale-b') ? 'on' : null, title, disabled: no,
     onclick: () => { st.mode = st.mode === mode || (mode === 'scale-a' && st.mode === 'scale-b') ? null : mode; st.scaleA = null; st.cropRect = null; draw(); renderSide(target()); canvas.focus(); },
   }, label);
-  const straightTo = h('select', { title: 'Straighten makes the axis vertical (for revolved profiles) or horizontal' },
+  const straightTo = h('select', { title: 'Straighten makes the axis vertical (for revolved profiles) or horizontal', disabled: ref && ref.axis ? null : true },
     h('option', { value: 'vertical', selected: (app.prefs.profileStraighten || 'vertical') === 'vertical' ? 'selected' : null }, 'vertical'),
     h('option', { value: 'horizontal', selected: app.prefs.profileStraighten === 'horizontal' ? 'selected' : null }, 'horizontal'));
   straightTo.addEventListener('change', () => setPref('profileStraighten', straightTo.value));
-  const ax = ref.axis;
-  const axisLine = ax ? `Axis: symmetry ${Math.round(ax.score * 100)} %, ${axisTilt(ax.angle) === 0 ? (isVertical(ax.angle) ? 'vertical' : 'horizontal') : `${fmt(Math.abs(axisTilt(ax.angle)))}° from ${nearVertical(ax.angle) ? 'vertical' : 'horizontal'}`}` : 'No axis yet: ⌖ Find axis.';
-  box.append(
-    h('div', { class: 'pe-tools' },
-      modeBtn('move-image', '✥ Move', 'Drag the picture and the points together (Ctrl+Shift+drag: the picture alone, in any mode); Esc ends'),
-      modeBtn('scale-a', '⤢ Scale', 'Click two points of the picture whose real distance you know, then give it'),
-      modeBtn('crop', '✂ Crop', 'Drag a rectangle around what to keep; the rest is thrown away (the scale stays)'),
-      h('button', { class: st.mode === 'cursors' ? 'on' : null, title: 'Two vertical and two horizontal lines to put on known widths and heights: scales X and Y (the aspect ratio too)', onclick: () => (st.mode === 'cursors' ? (st.mode = null, draw(), renderSide(t)) : startCursors(t)) }, '⊞ Cursors'),
-      st.mode === 'crop' && st.cropRect ? h('button', { class: 'primary', onclick: () => applyCrop(t) }, '✓ Apply crop') : null,
-      h('button', { title: 'Turn the picture by an angle you give', onclick: () => rotateDialog(t) }, '↻ Rotate…'),
-      h('button', { class: st.mode === 'persp' ? 'on' : null, title: 'Correct the perspective: click the 4 corners of something rectangular in the picture, then give its real width and height', onclick: () => { st.mode = st.mode === 'persp' ? null : 'persp'; st.persp = []; draw(); renderSide(t); canvas.focus(); } }, '⊡ Perspective')),
-    h('div', { class: 'pe-tools' },
-      h('button', { title: 'Find the mirror axis of the object in the picture (object and background are told apart by contrast)', onclick: () => findAxis(t) }, '⌖ Find axis'),
-      h('button', { title: 'Turn the picture so that its axis is vertical (or horizontal)', disabled: ax ? null : true, onclick: () => straighten(t) }, '⟂ Straighten'), straightTo,
-      h('button', { title: 'Move the picture so that its (vertical) axis is on the Z axis, x = 0 — a horizontal axis goes on y = 0', disabled: ax ? null : true, onclick: () => axisToZero(t) }, nearVertical(ax ? ax.angle : 0) ? 'Axis → Z' : 'Axis → X'),
-      h('button', { title: 'Move the picture so that the lowest point of the object is on y = 0', onclick: () => baseToZero(t) }, 'Base → 0')),
-    h('div', { class: 'pe-res pe-trace-start' },
-      h('button', { class: `primary${st.mode === 'trace' ? ' on' : ''}`, title: 'Trace the outline of the object in the picture and make it the points (a preview first)', onclick: () => startTrace(t) }, '◩ Profile from picture'),
-      h('label', { text: 'tolerance' }), tolField(t), h('label', { text: 'mm' })),
-    h('div', { class: 'pe-tools' },
-      h('button', { title: 'Save the picture as a PNG with its resolution (dpi) in the file, e.g. in the project folder', onclick: () => savePicture(t) }, '💾 Save picture…'),
-      load, paste,
-      h('button', { title: 'Remove the picture (Undo brings it back)', onclick: () => { delete app.project.pictures[key]; st.mode = null; imageChanged('Remove picture'); } }, '✕ Remove')),
-    h('div', { class: 'pe-res' }, h('label', { text: 'Opacity' }), op),
-    h('div', { class: 'note', text: `${axisLine}` }),
-    h('div', { class: 'note', text: `${ref.name ? `${ref.name}: ` : ''}${fmt(ref.w * ref.mm)} × ${fmt(ref.h * ref.mm)} mm, ${ref.dpi ? `${fmt(ref.dpi.value)} dpi from the file` : `${fmt(25.4 / mmOf(ref, originalOf(key, ref) || { width: ref.w }))} dpi`}${ref.src && ref.src.file ? ` · file ${ref.src.file}` : ref.save ? ' · pasted: saved to the project folder with the project' : ' · kept in the .scadgui.json'}${ref.ops && ref.ops.length ? ` · ${ref.ops.length} step${ref.ops.length > 1 ? 's' : ''} (${ref.ops.map((o) => o.op).join(', ')})` : ''}` }));
+  const ax = ref ? ref.axis : null;
+  const axisLine = !ref ? '' : ax ? `Axis: symmetry ${Math.round(ax.score * 100)} %, ${axisTilt(ax.angle) === 0 ? (isVertical(ax.angle) ? 'vertical' : 'horizontal') : `${fmt(Math.abs(axisTilt(ax.angle)))}° from ${nearVertical(ax.angle) ? 'vertical' : 'horizontal'}`}` : 'No axis yet: ⌖ Find axis.';
+  const step = (n, title, ...content) => h('div', { class: 'pe-step' }, h('div', { class: 'pe-step-hd' }, h('span', { class: 'pe-step-n', text: n }), title), ...content);
+  const tracing = st.mode === 'trace' && st.trace && st.trace.key === key;
+  const box = group('Picture', 'behind the points, to trace an outline',
+    step('①', 'Place',
+      h('div', { class: 'pe-grid' }, load, paste,
+        modeBtn('move-image', '✥ Move', 'Drag the picture and the points together (right-drag or Ctrl+Shift+drag: the picture alone, in any mode); Esc ends'),
+        modeBtn('scale-a', '⤢ Scale', 'Click two points of the picture whose real distance you know, then give it'),
+        h('button', { class: st.mode === 'cursors' ? 'on' : null, disabled: no, title: 'Two vertical and two horizontal lines to put on known widths and heights: scales X and Y (the aspect ratio too)', onclick: () => (st.mode === 'cursors' ? (st.mode = null, draw(), renderSide(t)) : startCursors(t)) }, '⊞ Cursors'),
+        h('button', { class: st.mode === 'persp' ? 'on' : null, disabled: no, title: 'Correct the perspective: click the 4 corners of something rectangular in the picture, then give its real width and height', onclick: () => { st.mode = st.mode === 'persp' ? null : 'persp'; st.persp = []; draw(); renderSide(t); canvas.focus(); } }, '⊡ Perspective')),
+      h('div', { class: 'pe-res' }, h('label', { text: 'Opacity' }), op)),
+    step('②', 'Prepare',
+      h('div', { class: 'pe-grid' },
+        modeBtn('crop', '✂ Crop', 'Drag a rectangle around what to keep (the picture file is not changed)'),
+        h('button', { class: st.mode === 'crop' && st.cropRect ? 'primary' : null, disabled: st.mode === 'crop' && st.cropRect ? null : true, title: 'Keep what is inside the rectangle (Enter)', onclick: () => applyCrop(t) }, '✓ Apply crop'),
+        h('button', { disabled: no, title: 'Turn the picture by an angle you give', onclick: () => rotateDialog(t) }, '↻ Rotate…'),
+        h('button', { disabled: no, title: 'Find the mirror axis of the object in the picture (object and background are told apart by contrast)', onclick: () => findAxis(t) }, '⌖ Find axis'),
+        h('button', { title: 'Turn the picture so that its axis is vertical (or horizontal)', disabled: ax ? null : true, onclick: () => straighten(t) }, '⟂ Straighten'),
+        straightTo,
+        h('button', { title: 'Move the picture so that its (vertical) axis is on the Z axis, x = 0 — a horizontal axis goes on y = 0', disabled: ax ? null : true, onclick: () => axisToZero(t) }, nearVertical(ax ? ax.angle : 0) ? 'Axis → Z' : 'Axis → X'),
+        h('button', { disabled: no, title: 'Move the picture so that the lowest point of the object is on y = 0', onclick: () => baseToZero(t) }, 'Base → 0')),
+      ref ? h('div', { class: 'note', text: axisLine }) : null),
+    step('③', 'Trace',
+      h('div', { class: 'pe-res pe-trace-start' },
+        h('button', { class: `primary${tracing ? ' on' : ''}`, disabled: no, title: 'Trace the outline of the object in the picture and make it the points (a preview first)', onclick: () => startTrace(t) }, '◩ Profile from picture'),
+        h('label', { text: 'tolerance' }), tolField(t), h('label', { text: 'mm' })),
+      tracing ? traceSection(t) : null),
+    h('div', { class: 'pe-grid pe-foot' },
+      h('button', { disabled: no, title: 'Save the picture as shown, as a PNG with its resolution (dpi); it then becomes the picture’s file', onclick: () => savePicture(t) }, '💾 Save picture…'),
+      h('button', { disabled: no, title: 'Remove the picture (Undo brings it back; the file is not touched)', onclick: () => { delete app.project.pictures[key]; st.mode = null; imageChanged('Remove picture'); } }, '✕ Remove picture')),
+    ref
+      ? h('div', { class: 'note', text: `${ref.name ? `${ref.name}: ` : ''}${fmt(ref.w * ref.mm)} × ${fmt(ref.h * ref.mm)} mm, ${ref.dpi ? `${fmt(ref.dpi.value)} dpi from the file` : `${fmt(25.4 / mmOf(ref, originalOf(key, ref) || { width: ref.w }))} dpi`}${ref.src && ref.src.file ? ` · file ${ref.src.file}` : ref.save ? ' · pasted: saved to the project folder with the project' : ' · kept in the .scadgui.json'}${ref.ops && ref.ops.length ? ` · ${ref.ops.length} step${ref.ops.length > 1 ? 's' : ''} (${ref.ops.map((o) => o.op).join(', ')})` : ''}` })
+      : h('div', { class: 'note', text: 'No picture: Load one, paste it, drop a file on the canvas or press Ctrl+V on it.' }));
+  box.classList.add('pe-image');
   return box;
 }
 

@@ -195,12 +195,15 @@ export function renderProps(el, app) {
     box.append(h('h4', { text: 'Prism' }, ));
     box.append(exprRow(app, n, 'Height', 'h', () => n.h, (e) => { n.h = e; }, { arrows: 'size' }));
     box.append(flags([check('Centered', n.center, (v) => app.commit('Center', () => { n.center = v; }))]));
+    extrudeRows(box, app, n);
+    offsetRow(box, app, n);
     pointsSection(box, app, n, 'Polygon', 'Corners in the XY plane, in order around the outline.');
   }
   if (n.type === 'revolve') {
     box.append(h('h4', { text: 'Revolved profile' }));
     box.append(exprRow(app, n, 'Angle', 'angle', () => n.angle, (e) => { n.angle = e; }, { title: 'How far the profile turns around Z (360 = a full turn)' }));
     box.append(fnRow(app, n));
+    offsetRow(box, app, n);
     pointsSection(box, app, n, 'Profile', 'x = distance from the Z axis (0 or more), y = height. The outline is turned around Z.');
   }
   if (n.type === 'text') {
@@ -290,6 +293,40 @@ function convertDiameter(n, toDiameter) {
   };
   for (const k of ['r', 'r1', 'r2']) if (n[k]) n[k] = conv(n[k]);
   n.diameter = toDiameter;
+}
+
+/** Prism (v004.0): twist, top scale (one factor or X and Y), slices — greyed when they do not apply. */
+function extrudeRows(box, app, n) {
+  box.append(exprRow(app, n, 'Twist °', 'twist', () => n.twist, (e) => { n.twist = e; }, {
+    allowEmpty: true, placeholder: 'none', title: 'Degrees the top turns, clockwise seen from above (as OpenSCAD). Empty: no twist',
+  }));
+  const sx = exprRow(app, n, 'Top scale', 'scaleTop.x', () => (n.scaleTop ? n.scaleTop[0] : null), (e) => { n.scaleTop = e ? [e, n.scaleTop ? n.scaleTop[1] : null] : null; }, {
+    allowEmpty: true, placeholder: '1', title: 'The top is this size of the bottom (0.5: half; 0: a point). Empty: the same size',
+  });
+  const sy = exprRow(app, n, 'Top scale Y', 'scaleTop.y', () => (n.scaleTop ? n.scaleTop[1] : null), (e) => { if (n.scaleTop) n.scaleTop[1] = e; }, {
+    allowEmpty: true, placeholder: n.scaleTop ? 'same as X' : '1', readOnly: !n.scaleTop, title: 'A different top scale along Y (the first one is then along X). Empty: the same as X',
+  });
+  const sl = exprRow(app, n, 'Slices', 'slices', () => n.slices, (e) => { n.slices = e; }, {
+    allowEmpty: true, placeholder: 'auto', readOnly: !n.twist && !n.scaleTop && !n.slices,
+    title: 'Steps from the bottom to the top of a twist or a scale. Empty: as OpenSCAD chooses (from the twist and $fn / $fa / $fs)',
+  });
+  box.append(sx, sy, sl);
+}
+
+const OFFSET_MODES = [['', 'none'], ['r', 'round (r)'], ['delta', 'sharp (delta)'], ['chamfer', 'chamfer']];
+
+/** Offset (v004.0) of a prism / revolved profile: the outline grows (or shrinks, negative) before it is extruded. */
+function offsetRow(box, app, n) {
+  const o = n.offset;
+  const mode = h('select', { title: 'OpenSCAD’s offset() around the outline: round corners (r), sharp corners (delta) or cut corners (chamfer). For a clearance: a parameter such as gap' },
+    OFFSET_MODES.map(([v, l]) => h('option', { value: v, selected: (o ? o.mode : '') === v ? 'selected' : null }, l)));
+  mode.addEventListener('change', () => app.commit('Offset', () => {
+    n.offset = mode.value ? { mode: mode.value, v: o ? o.v : num(0.2) } : null;
+  }));
+  const value = exprRow(app, n, 'by', 'offset', () => (o ? o.v : null), (e) => { if (n.offset && e) n.offset.v = e; }, {
+    placeholder: '0.2', readOnly: !o, arrows: o ? 'size' : null, title: 'mm (negative: smaller). A parameter such as gap makes a clearance that follows it',
+  });
+  box.append(row('Offset', mode), value);
 }
 
 function fnRow(app, n) {
@@ -486,8 +523,7 @@ function pointsSection(box, app, n, title, hint) {
 
 /** The list of points, collapsible (v003.0): open by default up to 12 points; the choice is remembered. */
 function pointsList(box, app, pts, grid) {
-  const pref = app.prefs.propsPointsOpen;
-  const open = pref == null ? pts.length <= 12 : !!pref;
+  const open = !!app.prefs.propsPointsOpen;
   const num = pts.every((pt) => pt[0].t === 'num' && pt[1].t === 'num');
   let size = '';
   if (num && pts.length) {

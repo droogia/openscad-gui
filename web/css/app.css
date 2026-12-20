@@ -540,3 +540,20 @@ button.small { padding: 1px 8px; margin-left: 6px; }
 .mv-note { color: var(--dim); }
 .mv-note.bad { color: var(--amber); }
 .mv-check { color: var(--text) !important; min-width: 0 !important; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; margin-right: 1.2em; }
+
+/* v004.0: the Profile tab's side panel in groups, in workflow order */
+.pe-checkline { margin: 4px 0 8px; padding: 4px 8px; border-left: 3px solid var(--acid-dim); color: var(--dim); font-size: .95em; }
+.pe-checkline.bad { border-left-color: var(--red); color: var(--red); }
+.pe-group { border-top: 1px solid var(--line); padding: 6px 0 8px; }
+.pe-group > h4 { margin: 2px 0 6px; color: var(--acid); }
+.pe-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.6em, 1fr)); gap: 4px; margin: 4px 0; }
+.pe-grid > button, .pe-grid > select { width: 100%; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pe-grid > button[disabled], .pe-grid > select[disabled] { opacity: .4; }
+.pe-step { margin: 4px 0 8px; padding-left: 6px; border-left: 2px solid var(--line); }
+.pe-step-hd { color: var(--text); margin: 2px 0 4px; font-weight: 600; }
+.pe-step-n { color: var(--amber); margin-right: 6px; }
+.pe-table .pts-toggle { margin-top: 0; }
+.pe-foot { margin-top: 8px; }
+tr.sect-toggle td { cursor: pointer; }
+tr.sect-toggle:hover td { color: var(--acid); }
+tr.sect-toggle .q-sum { text-transform: none; letter-spacing: 0; color: var(--dim); margin-left: 1.2em; }
