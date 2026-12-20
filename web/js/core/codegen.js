@@ -11,6 +11,7 @@ import { print, isNum, num, references, formatNumber } from './expr.js';
 import { dependencyOrder } from './params.js';
 import { bake, guiLines, parseKind, DEFAULT_RES } from './curves.js';
 import { pictureLine } from './picref.js';
+import { choiceExpr } from './model.js';
 
 const IND = '    ';
 const CTX = { importPath: (f) => f };
@@ -437,12 +438,14 @@ export function roundAllArgs(v) {
 
 /** A profile with holes (v004.0): difference() { polygon(name); polygon(name_hole1); … } */
 function holeLines(n, ind, holes) {
-  if (!holes || !n.profile) return polygonLines(n, ind);
+  if (!holes || !n.profile || (n.choice && n.choice.cases.length)) return polygonLines(n, ind);
   return [`${ind}difference() {`, `${ind}${IND}polygon(${n.profile});`,
     ...Array.from({ length: holes }, (_, k) => `${ind}${IND}polygon(${n.profile}_hole${k + 1});`), `${ind}}`];
 }
 
 function polygonLines(n, ind) {
+  // chosen by a parameter (v004.0): polygon(style == "a" ? pa : pb)
+  if (n.profile && n.choice && n.choice.cases.length) return [`${ind}polygon(${print(choiceExpr(n))});`];
   if (n.profile) return [`${ind}polygon(${n.profile});`];
   const points = n.points || [];
   const pts = points.map(([x, y]) => `[${print(x)}, ${print(y)}]`);

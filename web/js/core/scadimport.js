@@ -858,6 +858,15 @@ function polygonFields(ctx, c, scope) {
   const a = argsOf(c, ['points']);
   only(a, ['points']);
   const t = String(a.points || '').trim();
+  // a profile chosen by a parameter (v004.0): param == "a" ? pa : … : default
+  if (t.includes('?')) {
+    let e = null;
+    try { e = parse(t); } catch { /* not an expression */ }
+    const isProfile = (name) => ctx.profiles.has(name) && !scope.has(name) && !ctx.holes.get(name);
+    const r = e && M.readChoice(e, isProfile);
+    if (r && ctx.known(scope)(r.choice.param)) return r;
+    if (e && e.t === 'cond') throw new Opaque();
+  }
   // a profile with holes used without them: kept as written (the GUI would cut the holes)
   if (ctx.profiles.has(t) && !scope.has(t) && ctx.holes.get(t)) throw new Opaque();
   if (ctx.profiles.has(t) && !scope.has(t)) return { profile: t };

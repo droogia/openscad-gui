@@ -66,7 +66,7 @@ function target() {
   if (selKey !== st.lastSel) {
     st.lastSel = selKey;
     if (shape) {
-      st.target = shape.profile ? { kind: 'profile', name: shape.profile } : { kind: 'node', id: shape.id };
+      st.target = shape.profile ? { kind: 'profile', name: M.activeProfile(app.project, shape) || shape.profile } : { kind: 'node', id: shape.id };
       st.sel = null;
       st.path = 0;
       st.fitPending = true;
@@ -1216,7 +1216,7 @@ function setKinds(t, list, kind) {
   const before = new Set(CV.kindProblems(list.map((pt) => [0, 0, pt[2]])).map((x) => x.i));
   const bad = CV.kindProblems(after).filter((x) => !before.has(x.i));
   if (bad.length) { for (const x of bad) app.message('warning', `Not changed: ${x.why}.`); renderSide(t); draw(); return; }
-  app.commit(sel.length > 1 ? `${sel.length} points: ${what}` : `Point ${sel[0] + 1}: ${what}`, (p) => { for (const i of sel) M.setPointKind(p, t.name, i, kind); });
+  app.commit(sel.length > 1 ? `${sel.length} points: ${what}` : `Point ${sel[0] + 1}: ${what}`, (p) => { for (const i of sel) M.setPointKind(p, t.name, i, kind, st.path); });
 }
 
 /**

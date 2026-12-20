@@ -97,3 +97,13 @@ test('holes: the viewport mesh has them (Manifold), same volume as OpenSCAD; wit
   const mine = vol(p);
   assert.ok(Math.abs(mine - theirs) / theirs < 0.01, `${mine} vs ${theirs}`);
 });
+
+test('holes: a point kind is set on the path being edited, not on the outline', () => {
+  const { p } = ringProject();
+  M.setPointKind(p, 'plate', 0, 'r2', 1);
+  assert.equal(p.profiles[0].holes[0].points[0][2], 'r2');
+  assert.equal(p.profiles[0].points[0].length, 2);
+  M.setPointKind(p, 'plate', 0, null, 1);
+  assert.equal(p.profiles[0].holes[0].points[0].length, 2);
+  assert.throws(() => M.setPointKind(p, 'plate', 9, 's', 1), /no such point/);
+});

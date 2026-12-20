@@ -368,7 +368,72 @@ export function nodeRefs(n) {
   if (n.type === 'code') for (const r of rawRefs(n.code)) out.add(r);
   if (n.color) for (const r of rawRefs(n.color)) out.add(r);
   if (n.profile) out.add(n.profile);
+  // a profile chosen by a parameter (v004.0): the parameter and every profile it can pick
+  if (n.choice) { out.add(n.choice.param); for (const c of n.choice.cases) out.add(c.profile); }
   return out;
+}
+
+// ---------------------------------------------------------------- profile chosen by a parameter
+//
+// v004.0: a prism / revolved profile can take its profile from a text parameter:
+// n.profile is the default (the else), n.choice = { param, cases: [{ value, profile }] } the
+// others; written as polygon(param == "a" ? pa : param == "b" ? pb : default).
+
+/** Every profile a node can use: [default, …cases] (or [] without a profile). */
+export const nodeProfiles = (n) => (n.profile ? [n.profile, ...(n.choice ? n.choice.cases.map((c) => c.profile) : [])] : []);
+
+/** The profile a node uses now (the parameter's value, active set included); null: own points. */
+export function activeProfile(p, n, evaluated = null) {
+  if (!n.profile) return null;
+  if (!n.choice) return n.profile;
+  try {
+    // a text value: evaluate() itself (the evaluator of numbers refuses text)
+    const v = evaluate(variable(n.choice.param), lookupIn(evaluated || evaluateParams(effectiveParams(p))));
+    const hit = n.choice.cases.find((c) => c.value === v || String(c.value) === String(v));
+    return hit ? hit.profile : n.profile;
+  } catch { return n.profile; }
+}
+
+/** The expression written in polygon(…) for a choice. */
+export function choiceExpr(n) {
+  let e = variable(n.profile);
+  for (const c of [...n.choice.cases].reverse()) {
+    const v = typeof c.value === 'number' ? num(c.value) : { t: 'str', v: String(c.value) };
+    e = { t: 'cond', c: bin('==', variable(n.choice.param), v), a: variable(c.profile), b: e };
+  }
+  return e;
+}
+
+/** The text parameter that chooses the profile (null: none). */
+export function setChoice(p, id, param) {
+  const n = find(p, id).node;
+  if (!param) { delete n.choice; return; }
+  if (!n.profile) throw new Error('choose a profile first: it is the one used for the other values');
+  n.choice = { param, cases: n.choice && n.choice.param === param ? n.choice.cases : [] };
+}
+
+/** For the value `value` of the parameter, the profile `profile` (null: the default one). */
+export function setChoiceCase(p, id, value, profile) {
+  const n = find(p, id).node;
+  if (!n.choice) return;
+  n.choice.cases = n.choice.cases.filter((c) => c.value !== value);
+  if (profile && profile !== n.profile) n.choice.cases.push({ value, profile });
+}
+
+/** polygon(…) of a choice → { profile, choice }, or null (not a chain of param == value ? name : …). */
+export function readChoice(e, isProfile) {
+  const cases = [];
+  let param = null;
+  while (e && e.t === 'cond') {
+    const c = e.c;
+    if (!(c.t === 'bin' && c.op === '==' && c.a.t === 'var' && (c.b.t === 'str' || c.b.t === 'num') && e.a.t === 'var' && isProfile(e.a.name))) return null;
+    if (param && c.a.name !== param) return null;
+    param = c.a.name;
+    cases.push({ value: c.b.v, profile: e.a.name });
+    e = e.b;
+  }
+  if (!param || !e || e.t !== 'var' || !isProfile(e.name)) return null;
+  return { profile: e.name, choice: { param, cases } };
 }
 
 // ---------------------------------------------------------------- parameters
@@ -560,15 +625,17 @@ export function bakedProfile(pr) {
 }
 
 /** The kind of point i of a profile: null (corner), 's' (smooth), 'r<radius>' (rounded). */
-export function setPointKind(p, name, i, kind) {
+export function setPointKind(p, name, i, kind, path = 0) {
   const pr = findProfile(p, name);
-  if (!pr || !pr.points[i]) throw new Error('no such point');
+  // path (v004.0): 0 the outline, k hole k
+  const list = pr && (path ? pr.holes && pr.holes[path - 1] && pr.holes[path - 1].points : pr.points);
+  if (!list || !list[i]) throw new Error('no such point');
   if (kind) {
-    const bad = pr.points.findIndex((pt) => pt[0].t !== 'num' || pt[1].t !== 'num');
-    if (bad >= 0) throw new ExprError(`point ${bad + 1} holds an expression: a profile with curves holds plain numbers only`);
+    const bad = list.findIndex((pt) => pt[0].t !== 'num' || pt[1].t !== 'num');
+    if (bad >= 0) throw new ExprError(`point ${bad + 1} holds an expression: a path with curves holds plain numbers only`);
     if (!C.parseKind(kind)) throw new ExprError(`'${kind}' is not a kind of point`);
-    pr.points[i][2] = kind;
-  } else pr.points[i].length = 2;
+    list[i][2] = kind;
+  } else list[i].length = 2;
   if (!isCurved(pr)) delete pr.res;
   else if (!pr.res) pr.res = { ...C.DEFAULT_RES };
 }
@@ -603,7 +670,7 @@ export function profileSlots(pr) {
 export function profileUsers(p, name) {
   const nodes = [];
   for (const { node } of walk(trees(p))) {
-    if (node.profile === name) nodes.push(node);
+    if (node.profile === name || (node.choice && node.choice.cases.some((c) => c.profile === name))) nodes.push(node);
     else if (node.type === 'code' && rawRefs(node.code).has(name)) nodes.push(node);
     else if (node.type === 'libcall' && Object.values(node.args).some((v) => rawRefs(v).has(name))) nodes.push(node);
   }
@@ -639,6 +706,7 @@ export function renameProfile(p, from, to) {
   for (const [a, b] of pairs) {
     for (const { node } of walk(trees(p))) {
       if (node.profile === a) node.profile = b;
+      if (node.choice) for (const c of node.choice.cases) if (c.profile === a) c.profile = b;
       if (node.type === 'libcall') for (const k of Object.keys(node.args)) node.args[k] = renameRaw(node.args[k], a, b);
       if (node.type === 'code') node.code = renameRaw(node.code, a, b);
     }
@@ -676,6 +744,7 @@ export function makeInline(p, id) {
   const pr = n.profile ? findProfile(p, n.profile) : null;
   if (!pr) throw new Error(`“${n.name}” does not use a profile`);
   if (pr.holes && pr.holes.length) throw new Error(`the profile ${pr.name} has holes: an object’s own points are one outline, so it stays a profile`);
+  delete n.choice;
   // curves: the object gets the baked outline (its own points have no curves)
   n.points = isCurved(pr) ? bakedProfile(pr).points.map(([x, y]) => [num(x), num(y)]) : JSON.parse(JSON.stringify(pr.points)).map((pt) => pt.slice(0, 2));
   delete n.profile;
@@ -1214,10 +1283,13 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
         if (r2 >= R) report(n.id, 'r2', 'the tube radius must be smaller than the ring radius');
         info.mesh = G.torusMesh(Math.max(R, r2 * 1.001), r2, fn);
       } else if (n.type === 'prism' || n.type === 'revolve') {
-        const prof = n.profile ? findProfile(p, n.profile) : null;
-        let src = prof && isCurved(prof) ? null : nodePoints(p, n);
+        // the profile the node uses now (v004.0: chosen by a parameter)
+        const chosen = activeProfile(p, n, evaluated);
+        if (n.choice && nodeProfiles(n).some((x) => (findProfile(p, x) || {}).holes?.length)) report(n.id, 'profile', 'a profile with holes cannot be chosen by a parameter (its holes are lists of their own)');
+        const prof = chosen ? findProfile(p, chosen) : null;
+        let src = prof && isCurved(prof) ? null : nodePoints(p, chosen && chosen !== n.profile ? { ...n, profile: chosen } : n);
         let pts = [];
-        if (n.profile && !prof) report(n.id, 'profile', `the profile '${n.profile}' does not exist`);
+        if (n.profile && !prof) report(n.id, 'profile', `the profile '${chosen}' does not exist`);
         else if (prof && isCurved(prof)) {
           // curves: the baked outline (plain numbers)
           try {
@@ -1226,11 +1298,11 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
             pts = b.points;
             src = pts;
           } catch (err) { report(n.id, 'profile', `profile ${prof.name}: ${err.message}`); }
-        } else if (!src) report(n.id, 'profile', `the profile '${n.profile}' does not exist`);
+        } else if (!src) report(n.id, 'profile', `the profile '${chosen}' does not exist`);
         else if (n.profile) {
           // a profile is evaluated at the top level of the file: no loop variables
           const top = evaluator(p, evaluated);
-          const pv = (i, e) => { try { return top(e); } catch (err) { report(n.id, 'profile', `profile ${n.profile}, point ${i + 1}: ${err.message}`); return 0; } };
+          const pv = (i, e) => { try { return top(e); } catch (err) { report(n.id, 'profile', `profile ${chosen}, point ${i + 1}: ${err.message}`); return 0; } };
           pts = src.map((pt, i) => [pv(i, pt[0]), pv(i, pt[1])]);
         } else pts = src.map((pt, i) => [val(n, `pt.${i}.x`, pt[0]), val(n, `pt.${i}.y`, pt[1])]);
         if (!src) { /* reported */ }
@@ -1536,6 +1608,12 @@ export function moduleNeeds(p, node) {
       const pr = findProfile(p, n.profile);
       if (!pr) blockers.push(`“${n.name}” uses the profile ${n.profile}, which does not exist`);
       else { profiles.push(n.profile); for (const r of profileRefs(pr)) visit(r); }
+    }
+    for (const name of nodeProfiles(n).slice(1)) {
+      if (profiles.includes(name)) continue;
+      const pr = findProfile(p, name);
+      if (!pr) blockers.push(`“${n.name}” can use the profile ${name}, which does not exist`);
+      else { profiles.push(name); for (const r of profileRefs(pr)) visit(r); }
     }
   }
   const order = dependencyOrder(p.params).map((q) => q.name).filter((n) => need.has(n));

@@ -511,9 +511,10 @@ function pointsSection(box, app, n, title, hint) {
     app.commit(v ? `${n.name} uses profile ${v}` : `${n.name}: own points`, (q) => M.useProfile(q, n.id, v));
   });
   box.append(row('Points', src));
+  choiceRows(box, app, n);
   const pr = n.profile ? M.findProfile(p, n.profile) : null;
   box.append(flags([
-    h('button', { title: 'Edit these points on the 2D canvas of the Profile tab', onclick: () => editInTab(n.profile ? { kind: 'profile', name: n.profile } : { kind: 'node', id: n.id }) }, '✎ Profile tab'),
+    h('button', { title: 'Edit these points on the 2D canvas of the Profile tab', onclick: () => editInTab(n.profile ? { kind: 'profile', name: M.activeProfile(app.project, n) || n.profile } : { kind: 'node', id: n.id }) }, '✎ Profile tab'),
     n.profile
       ? h('button', { title: 'Give this object its own copy of the profile’s points (the profile stays for the others)', disabled: pr ? null : true, onclick: () => app.commit(`${n.name}: profile made inline`, (q) => M.makeInline(q, n.id)) }, 'Make inline')
       : h('button', { title: 'Turn these points into a named profile, written once in the .scad and usable by other objects', onclick: () => makeProfileDialog(app, n) }, 'Make profile…'),
@@ -527,6 +528,40 @@ function pointsSection(box, app, n, title, hint) {
   } else {
     pointsList(box, app, n.points, () => pointsGrid(box, app, n.points, n.name, (q) => M.find(q, n.id).node.points, M.scopeOf(p, n.id, 'pt'), app.evFor(n)));
   }
+}
+
+/**
+ * A profile chosen by a text parameter (v004.0): the parameter, then a profile for each of
+ * its values (the Points profile above is used for the others). Greyed without a profile.
+ */
+function choiceRows(box, app, n) {
+  const p = app.project;
+  const texts = p.params.filter((q) => q.expr && q.expr.t === 'str');
+  const c = n.choice;
+  const by = h('select', {
+    disabled: n.profile && texts.length ? null : true,
+    title: !n.profile ? 'Choose a profile above first' : texts.length ? 'A text parameter (one with a drop-down list in the Customizer) picks the profile; parameter sets switch it' : 'No text parameter yet: add one in the Parameters panel, e.g. style = "tall" with the values tall, squat',
+  }, h('option', { value: '' }, 'nothing (always this profile)'), texts.map((q) => h('option', { value: q.name, selected: c && c.param === q.name ? 'selected' : null }, q.name)));
+  by.addEventListener('change', () => app.commit(`${n.name}: profile chosen by ${by.value || 'nothing'}`, (q) => M.setChoice(q, n.id, by.value || null)));
+  box.append(row('Chosen by', by));
+  if (!c) return;
+  const q = p.params.find((x) => x.name === c.param);
+  const listed = q && q.custom && q.custom.type === 'list' ? q.custom.items.map((it) => it.value) : [];
+  const values = [...new Set([...listed, ...c.cases.map((x) => x.value)])];
+  if (!values.length) box.append(h('div', { class: 'note', text: `${c.param} has no list of values: give it one in the Parameters panel (e.g. tall, squat), or type a value below.` }));
+  for (const v of values) {
+    const cur = (c.cases.find((x) => x.value === v) || {}).profile || '';
+    const sel = h('select', { title: `The profile used when ${c.param} is "${v}"` },
+      h('option', { value: '' }, `${n.profile} (the default)`),
+      (p.profiles || []).filter((pr) => pr.name !== n.profile).map((pr) => h('option', { value: pr.name, selected: pr.name === cur ? 'selected' : null, disabled: pr.holes && pr.holes.length ? true : null }, `${pr.name}${pr.holes && pr.holes.length ? ' (has holes)' : ''}`)));
+    sel.addEventListener('change', () => app.commit(`${n.name}: ${c.param} = "${v}" → ${sel.value || n.profile}`, (qq) => M.setChoiceCase(qq, n.id, v, sel.value || null)));
+    box.append(row(`when “${v}”`, sel));
+  }
+  const add = h('input', { type: 'text', placeholder: 'another value…', title: 'A value of the parameter not in its list' });
+  add.addEventListener('change', () => { const v = add.value.trim(); if (v) app.commit(`${n.name}: value ${v}`, (qq) => { const x = M.find(qq, n.id).node; if (!x.choice.cases.some((k) => k.value === v)) x.choice.cases.push({ value: v, profile: n.profile }); }); });
+  if (!listed.length) box.append(row('', add));
+  const now = M.activeProfile(p, n);
+  box.append(h('div', { class: 'note', text: `Now: ${now}. Any other value: ${n.profile}. Written as polygon(${c.param} == … ? … : ${n.profile}); a parameter set can switch it.` }));
 }
 
 /** The list of points, collapsible (v003.0): open by default up to 12 points; the choice is remembered. */
