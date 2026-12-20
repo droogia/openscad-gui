@@ -61,3 +61,8 @@ test('choice: a profile with holes cannot be chosen', () => {
   const errs = M.evaluateScene(project).errors.map((e) => e.msg);
   assert.ok(errs.some((m) => /holes cannot be chosen/.test(m)));
 });
+
+test('list values typed with quotes: the quotes only say "text"', async () => {
+  const { parseListItems } = await import('../web/js/core/codegen.js');
+  assert.deepEqual(parseListItems('"tall", "squat":Low, wide, 10').map((x) => x.value), ['tall', 'squat', 'wide', 10]);
+});

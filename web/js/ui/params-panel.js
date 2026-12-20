@@ -26,6 +26,21 @@ function setInput(q, text) {
   throw new Error('a parameter set holds plain values: a number, a "text", true or false');
 }
 
+/**
+ * A text typed without quotes (v004.0): `squat` → "squat" when it is a word (or words)
+ * that names nothing — no parameter, profile, true / false / undef — or when the
+ * parameter already holds text. Anything else is left as typed (an expression).
+ */
+function quoteText(app, text, wasText = false) {
+  const t = String(text).trim();
+  if (!t || /^".*"$/.test(t)) return t;
+  if (!/^[A-Za-z_][A-Za-z0-9_ .-]*$/.test(t)) return t;
+  const known = new Set([...M.varList(app.project).map((x) => x.name), 'true', 'false', 'undef', 'PI']);
+  if (known.has(t)) return t;
+  if (!wasText && /^[A-Za-z_]\w*$/.test(t) && /^[a-z_]\w*_\w+$/.test(t)) return t; // looks like a new parameter's name (offered for creation)
+  return `"${t.replace(/"/g, '\\"')}"`;
+}
+
 /** Change a parameter's value: in the selected set, or its default (the .scad). */
 function changeValue(app, q, text) {
   const set = M.activeSet(app.project);
@@ -35,7 +50,7 @@ function changeValue(app, q, text) {
     app.commit(`${q.name} in set “${set.name}”`, (p) => { M.activeSet(p).values[q.name] = M.setValueText(e); });
     return;
   }
-  app.setExpression(`Change ${q.name}`, text || '0', null, (e, p) => { p.params.find((x) => x.name === q.name).expr = e; });
+  app.setExpression(`Change ${q.name}`, quoteText(app, text, q.expr && q.expr.t === 'str') || '0', null, (e, p) => { p.params.find((x) => x.name === q.name).expr = e; });
 }
 
 function setValueExprDirect(app, q, e) {
@@ -50,32 +65,15 @@ export function renderParams(el, app) {
   el.replaceChildren();
   el.append(setBar(app));
 
-  const table = h('table', { class: 'ptable' },
-    h('thead', {}, h('tr', {}, ['Name', 'Value or expression', '=', 'Type', 'Used', '', ''].map((t) => h('th', { text: t })))));
-  const body = h('tbody');
-  table.append(body);
-
-  const users = project.params.filter((q) => q.kind !== 'offset');
-  const offsets = project.params.filter((q) => q.kind === 'offset');
-  if (!users.length) body.append(h('tr', {}, h('td', { colspan: 7, class: 'empty-hint', text: 'No parameters yet. Add one below, or press P next to any value.' })));
-  // the Customizer groups as headings (when there is more than one)
-  const groups = new Set(users.map((q) => q.group || 'Parameters'));
-  let cur = null;
-  users.forEach((q) => {
-    const g = q.group || 'Parameters';
-    if (groups.size > 1 && g !== cur) { body.append(h('tr', { class: 'sect' }, h('td', { colspan: 7, text: g }))); cur = g; }
-    body.append(...paramRow(app, q, ev));
-  });
-  if (offsets.length) {
-    body.append(h('tr', { class: 'sect' }, h('td', { colspan: 7, text: 'Offsets (created by moves; rename one to make it a normal parameter)' })));
-    offsets.forEach((q) => body.append(...paramRow(app, q, ev)));
-  }
-
+  // v004.0: the Customizer — Quality (folded), then the parameters, then the profiles
+  const qtable = h('table', { class: 'ptable quality' });
+  const qbody = h('tbody');
+  qtable.append(qbody);
   // global $fn, $fa, $fs
   // (v004.0: folded by default — set at the start of a project, then left alone)
   const qOpen = !!app.prefs.qualityOpen;
   const qSummary = ['fn', 'fa', 'fs'].map((k) => { const e = M.effectiveGlobal(project, k); return `$${k} ${e ? print(e) : '–'}`; }).join(' · ');
-  body.append(h('tr', { class: 'sect sect-toggle', title: qOpen ? 'Fold the Quality settings' : 'Show the Quality settings', onclick: () => { setPref('qualityOpen', !qOpen); app.refresh(); } },
+  qbody.append(h('tr', { class: 'sect sect-toggle', title: qOpen ? 'Fold the Quality settings' : 'Show the Quality settings', onclick: () => { setPref('qualityOpen', !qOpen); app.refresh(); } },
     h('td', { colspan: 7 }, `${qOpen ? '▾' : '▸'} ${project.qualityGroup ? `Quality — ${project.qualityGroup}` : 'Quality'}`, qOpen ? null : h('span', { class: 'q-sum', text: qSummary }))));
   const set = M.activeSet(project);
   const GLOBAL = { fn: 'Facet count of round objects that have no $fn of their own (OpenSCAD then ignores $fa and $fs)', fa: 'Minimum angle of a facet (used when $fn is 0 or empty)', fs: 'Minimum size of a facet (used when $fn is 0 or empty)' };
@@ -97,17 +95,41 @@ export function renderParams(el, app) {
     });
     let val = '';
     if (eff) { try { val = fmt(app.ev(eff)); } catch { val = 'error'; } }
-    body.append(h('tr', {},
+    qbody.append(h('tr', {},
       h('td', { class: 'ty', text: `$${k} (global)`, title: GLOBAL[k] }),
       h('td', {}, input), h('td', { class: 'v', text: val }), h('td', { class: 'ty', text: 'number' }), h('td'), h('td'), h('td')));
   }
+  el.append(qtable);
+
+  el.append(h('div', { class: 'sect-title params-sect', text: 'Parameters' }));
+  const table = h('table', { class: 'ptable' },
+    h('thead', {}, h('tr', {}, ['Name', 'Value or expression', '=', 'Type', 'Used', '', ''].map((t) => h('th', { text: t })))));
+  const body = h('tbody');
+  table.append(body);
+
+  const users = project.params.filter((q) => q.kind !== 'offset');
+  const offsets = project.params.filter((q) => q.kind === 'offset');
+  if (!users.length) body.append(h('tr', {}, h('td', { colspan: 7, class: 'empty-hint', text: 'No parameters yet. Add one below, or press P next to any value.' })));
+  // the Customizer groups as headings (when there is more than one)
+  const groups = new Set(users.map((q) => q.group || 'Parameters'));
+  let cur = null;
+  users.forEach((q) => {
+    const g = q.group || 'Parameters';
+    if (groups.size > 1 && g !== cur) { body.append(h('tr', { class: 'sect' }, h('td', { colspan: 7, text: g }))); cur = g; }
+    body.append(...paramRow(app, q, ev));
+  });
+  if (offsets.length) {
+    body.append(h('tr', { class: 'sect' }, h('td', { colspan: 7, text: 'Offsets (created by moves; rename one to make it a normal parameter)' })));
+    offsets.forEach((q) => body.append(...paramRow(app, q, ev)));
+  }
+
   el.append(table);
 
   // add row
   const name = h('input', { type: 'text', placeholder: 'new_name' });
   const value = h('input', { type: 'text', placeholder: 'value or expression', list: 'param-names' });
   const add = () => {
-    const nm = name.value.trim(), vt = value.value.trim() || '0';
+    const nm = name.value.trim(), vt = quoteText(app, value.value) || '0';
     const err = validateName(nm, M.varList(project));
     if (err) { name.classList.add('bad'); app.message('error', `Parameter name: ${err}`); return; }
     if (references(safeParse(vt) || { t: 'num' }).has(nm)) { value.classList.add('bad'); app.message('error', `${nm} cannot refer to itself`); return; }

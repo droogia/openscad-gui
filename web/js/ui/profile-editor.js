@@ -27,6 +27,7 @@ import { changed } from './tools.js';
 import { scheduleAutoWrite } from './files.js';
 import { dirName } from '../core/project.js';
 import { offsetContours } from '../core/shape2d.js';
+import { vectorLoops, organize } from '../core/vector-import.js';
 
 const SNAPS = [0, 0.01, 0.1, 0.5, 1, 2, 5, 10];
 const fmt = (v) => (Math.abs(v) < 1e-9 ? '0' : String(+v.toFixed(4)));
@@ -302,7 +303,7 @@ function renderSide(t) {
   side.replaceChildren();
   const list = listIn(app.project, t);
   if (!t || !list) {
-    side.append(h('div', { class: 'note', text: 'Select a prism or a revolved profile, or choose a profile above. Profiles are made with “Make profile…” in Properties, or added in the Parameters panel.' }));
+    side.append(h('div', { class: 'note', text: 'Select a prism or a revolved profile, or choose a profile above. Profiles are made with “Make profile…” in Properties, or added in the Customizer panel.' }));
     return;
   }
   const users = usersOf(t);
@@ -352,6 +353,7 @@ function renderSide(t) {
   side.append(group('Exchange', null, h('div', { class: 'pe-grid' },
     h('button', { title: 'Copy the points as OpenSCAD text', onclick: () => copyPoints(t) }, '⧉ Copy'),
     h('button', { title: 'Replace the points: paste OpenSCAD text or two columns from a spreadsheet', onclick: () => replaceDialog(t) }, '⎘ Paste…'),
+    h('button', { title: 'The outline (and its holes) from an SVG or DXF drawing: Inkscape, a CAD program, a laser-cutting file', onclick: () => importOutline(t) }, '⇩ Import outline…'),
     h('button', { title: t.kind === 'node' ? 'Turn these points into a named profile that other objects can use' : 'These points are already a profile', disabled: t.kind === 'node' ? null : true, onclick: () => makeProfile(t) }, '⬡ Make profile…'))));
 
   if (st.mode === 'cursors' && st.cursors) side.append(cursorSection(t));
@@ -416,6 +418,126 @@ function removeHole(t) {
     x.holes.splice(k, 1);
     if (!x.holes.length) delete x.holes;
   });
+}
+
+/**
+ * Import outline (v004.0): the closed paths of an SVG or DXF file — the largest is the
+ * outline, those inside it the holes (a profile's) — fitted with smooth points or corners
+ * within a tolerance, scaled and placed; a preview first, nothing changes until Import.
+ */
+async function importOutline(t) {
+  let text = null, name = '';
+  try {
+    if (B.isDesktop) {
+      const p = await B.openDialog([{ name: 'Drawing', extensions: ['svg', 'dxf'] }], 'Import an outline');
+      if (!p) return;
+      text = await B.readText(p); name = p.split(/[\\/]/).pop();
+    } else {
+      const f = await B.pickBinary('.svg,.dxf,image/svg+xml');
+      if (!f) return;
+      text = new TextDecoder().decode(f.bytes); name = f.name;
+    }
+  } catch (e) { app.message('error', `Import outline: ${e.message || e}`); return; }
+  let found;
+  try { found = vectorLoops(text, 0.01); } catch (e) { app.message('error', `${name}: ${e.message}`); return; }
+  const org = organize(found.loops);
+  if (!org.outline) { app.message('error', `${name}: no closed path${found.notes.length ? ` (${found.notes.join('; ')})` : ''}.`); return; }
+  const prof = t.kind === 'profile';
+  const res = (profileOf(t) && profileOf(t).res) || CV.DEFAULT_RES;
+  const o = { smooth: prof && (app.prefs.profileTraceSmooth ?? true), tol: app.prefs.profileImportTol || 0.05, holes: prof, place: app.prefs.profileImportPlace || 'origin', k: 1 };
+  /** The points as they will be: scaled, placed, fitted. */
+  const result = () => {
+    const all = [org.outline, ...(o.holes ? org.holes : [])].map((l) => l.map(([x, y]) => [x * o.k, y * o.k]));
+    const xs = all[0].map((p) => p[0]), ys = all[0].map((p) => p[1]);
+    const d = o.place === 'origin' ? [-Math.min(...xs), -Math.min(...ys)] : [0, 0];
+    const r3 = (v) => { const x = Math.round(v * 1000) / 1000; return Object.is(x, -0) ? 0 : x; };
+    return all.map((l, j) => {
+      const pts = l.map(([x, y]) => [x + d[0], y + d[1]]);
+      return o.smooth
+        ? CV.fitSmooth(pts, o.tol, { axis: false, res }).map(([x, y, k]) => (k ? [r3(x), r3(y), k] : [r3(x), r3(y)]))
+        : P2.simplifyClosed(pts, o.tol).map((i) => [r3(pts[i][0]), r3(pts[i][1])]);
+    });
+  };
+  let preview = () => {};
+  const ok = await formDialog(`Import outline — ${name}`, (form) => {
+    form.classList.add('mv-dialog');
+    const cv = h('canvas', { class: 'mv-preview', width: 560, height: 470 });
+    const info = h('div', { class: 'mv-info' });
+    const sm = h('select', { disabled: prof ? null : true }, h('option', { value: 's', selected: o.smooth ? 'selected' : null }, 'smooth curves'), h('option', { value: 'c', selected: o.smooth ? null : 'selected' }, 'corners'));
+    const tol = h('input', { type: 'text', value: String(o.tol), class: 'mv-num', title: 'Every point of the drawing stays within this distance (mm) of the outline: larger, fewer points' });
+    const holes = h('input', { type: 'checkbox', checked: o.holes, disabled: prof ? null : true });
+    const place = h('select', {}, h('option', { value: 'origin', selected: o.place === 'origin' ? 'selected' : null }, 'bottom-left corner at 0, 0'), h('option', { value: 'file', selected: o.place === 'file' ? 'selected' : null }, 'as in the file'));
+    const k = h('input', { type: 'text', value: '1', class: 'mv-num', title: 'A factor for a drawing in other units (25.4: inches read as mm); an expression such as 25.4 or 1/10' });
+    const read = () => {
+      o.smooth = sm.value === 's'; o.holes = holes.checked; o.place = place.value;
+      const tv = Number(tol.value); if (tv > 0) o.tol = tv;
+      try { const kv = app.ev(parse(k.value || '1')); if (kv > 0) o.k = kv; k.classList.remove('bad'); } catch { k.classList.add('bad'); }
+      preview();
+    };
+    for (const x of [sm, holes, place]) x.addEventListener('change', read);
+    for (const x of [tol, k]) x.addEventListener('change', read);
+    const row2 = (label, ...c) => h('div', { class: 'mv-row' }, h('label', { text: label }), ...c);
+    form.append(
+      h('div', { class: 'mv-left' }, cv, info),
+      h('div', { class: 'mv-right' },
+        h('fieldset', { class: 'mv-group' }, h('legend', {}, h('span', { class: 'mv-icon', text: '⇩' }), 'Found'),
+          h('div', { class: 'note', text: `${org.loops} closed path${org.loops > 1 ? 's' : ''}: the largest is the outline, ${org.holes.length} inside it ${org.holes.length === 1 ? 'is a hole' : 'are holes'}${org.others ? `, ${org.others} outside it left out` : ''}.` }),
+          ...found.notes.map((n) => h('div', { class: 'note', text: n }))),
+        h('fieldset', { class: 'mv-group' }, h('legend', {}, h('span', { class: 'mv-icon', text: '◠' }), 'Points'),
+          row2('Points', sm), row2('Tolerance', tol, h('span', { class: 'mv-note', text: 'mm' })),
+          h('div', { class: 'mv-row' }, h('label'), h('label', { class: 'mv-check', title: prof ? 'The paths inside the outline become the profile’s holes' : 'Holes belong to profiles: “Make profile…” first' }, holes, ' with holes'))),
+        h('fieldset', { class: 'mv-group' }, h('legend', {}, h('span', { class: 'mv-icon', text: '⇲' }), 'Size and place'),
+          row2('Factor', k), row2('Place', place)),
+        h('div', { class: 'note', text: 'The points (and holes) of the outline shown are replaced; Undo brings them back.' })));
+    preview = () => {
+      const g = cv.getContext('2d'), W = cv.width, H = cv.height;
+      g.fillStyle = '#0b0d0c'; g.fillRect(0, 0, W, H);
+      let paths;
+      try { paths = result(); } catch (e) { info.textContent = e.message; return; }
+      const allPts = paths.flat();
+      const xs = allPts.map((p) => p[0]), ys = allPts.map((p) => p[1]);
+      const lo = [Math.min(...xs, 0), Math.min(...ys, 0)], hi = [Math.max(...xs), Math.max(...ys)];
+      const s = Math.min((W - 50) / Math.max(hi[0] - lo[0], 1e-6), (H - 50) / Math.max(hi[1] - lo[1], 1e-6));
+      const S = ([x, y]) => [25 + (x - lo[0]) * s, H - 25 - (y - lo[1]) * s];
+      const o0 = S([0, 0]);
+      g.strokeStyle = '#5a7a62'; g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(o0[0], 0); g.lineTo(o0[0], H); g.moveTo(0, o0[1]); g.lineTo(W, o0[1]); g.stroke();
+      g.beginPath();
+      for (const l of paths) {
+        const q = l.some((p) => p[2]) ? CV.bake(l, res).points : l;
+        q.forEach((p, i) => { const [a, b] = S(p); if (i) g.lineTo(a, b); else g.moveTo(a, b); });
+        g.closePath();
+      }
+      g.fillStyle = 'rgba(57, 255, 20, 0.12)'; g.fill('evenodd');
+      g.strokeStyle = '#39ff14'; g.lineWidth = 2; g.stroke();
+      g.fillStyle = '#39ff14';
+      for (const l of paths) for (const p of l) { const [a, b] = S(p); g.fillRect(a - 2, b - 2, 4, 4); }
+      const w = hi[0] - Math.min(...xs), hh = hi[1] - Math.min(...ys);
+      info.textContent = `${paths[0].length} points${paths.length > 1 ? ` + ${paths.length - 1} hole${paths.length > 2 ? 's' : ''} (${paths.slice(1).reduce((a, l) => a + l.length, 0)} points)` : ''} · ${fmt(w)} × ${fmt(hh)} mm`;
+    };
+    setTimeout(preview, 0);
+    return () => ({ ...o });
+  }, 'Import');
+  if (!ok) return;
+  setPref('profileImportTol', ok.tol);
+  setPref('profileImportPlace', ok.place);
+  if (prof) setPref('profileTraceSmooth', ok.smooth);
+  const paths = result();
+  const pts = (l) => l.map(([x, y, kk]) => (kk ? [num(x), num(y), kk] : [num(x), num(y)]));
+  st.path = 0; st.sel = null; st.multi = new Set(); st.fitPending = true;
+  app.commit(`Import outline ${name}`, (p) => {
+    const l = listIn(p, t);
+    l.splice(0, l.length, ...pts(paths[0]));
+    const pr = prof ? M.findProfile(p, t.name) : null;
+    if (pr) {
+      // the drawing replaces the profile: its holes too
+      if (ok.holes && paths.length > 1) pr.holes = paths.slice(1).map((hq) => ({ points: pts(hq) }));
+      else delete pr.holes;
+      if (M.isCurved(pr) && !pr.res) pr.res = { ...CV.DEFAULT_RES };
+      if (!M.isCurved(pr)) delete pr.res;
+    }
+  });
+  app.message('ok', `${name}: the outline is imported (${paths[0].length} points${paths.length > 1 ? `, ${paths.length - 1} holes` : ''}). Undo brings the old points back.`);
 }
 
 /** A titled group of the side panel. */
@@ -2585,7 +2707,7 @@ function applyCursors(t, vx, vy) {
   imageChanged('Scale picture (cursors)');
 }
 
-/** Open the tab on a target (from Properties or the Parameters panel). */
+/** Open the tab on a target (from Properties or the Customizer panel). */
 export function editInTab(t) {
   st.target = t;
   st.sel = null;

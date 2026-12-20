@@ -331,7 +331,7 @@ function offsetRow(box, app, n) {
 
 function fnRow(app, n) {
   const fn = exprRow(app, n, '$fn', 'fn', () => n.fn, (e) => { n.fn = e; }, {
-    allowEmpty: true, placeholder: 'global', title: 'Facet count. Empty: use the global $fn (Parameters panel)',
+    allowEmpty: true, placeholder: 'global', title: 'Facet count. Empty: use the global $fn (Customizer panel)',
   });
   if (!n.fa && !n.fs) return fn;
   // $fa / $fs (from an opened file): used when there is no $fn
@@ -501,7 +501,7 @@ function pointsSection(box, app, n, title, hint) {
   const p = app.project;
   const profiles = p.profiles || [];
   box.append(h('h4', {}, `${title} `, h('small', { text: `— ${hint}` })));
-  const src = h('select', { title: 'Its own points, or a profile: a named list of points that several objects can share (Parameters panel, Profiles)' },
+  const src = h('select', { title: 'Its own points, or a profile: a named list of points that several objects can share (Customizer panel, Profiles)' },
     h('option', { value: '' }, 'its own points'),
     profiles.map((pr) => h('option', { value: pr.name, selected: pr.name === n.profile ? 'selected' : null }, `profile  ${pr.name}`)));
   if (n.profile && !M.findProfile(p, n.profile)) src.prepend(h('option', { value: n.profile, selected: 'selected' }, `profile  ${n.profile} (missing)`));
@@ -520,7 +520,7 @@ function pointsSection(box, app, n, title, hint) {
       : h('button', { title: 'Turn these points into a named profile, written once in the .scad and usable by other objects', onclick: () => makeProfileDialog(app, n) }, 'Make profile…'),
   ]));
   if (n.profile) {
-    if (!pr) { box.append(h('div', { class: 'note bad', text: `The profile ${n.profile} does not exist: choose another one, or add it in the Parameters panel.` })); return; }
+    if (!pr) { box.append(h('div', { class: 'note bad', text: `The profile ${n.profile} does not exist: choose another one, or add it in the Customizer panel.` })); return; }
     const k = M.profileUsers(p, pr.name).nodes.length;
     box.append(h('div', { class: 'note', text: k > 1 ? `Profile ${pr.name}, shared by ${k} objects: changing the points changes all of them.` : `Profile ${pr.name}: written once in the .scad as ${pr.name} = [[x, y], …];` }));
     if (M.isCurved(pr)) box.append(h('div', { class: 'note', text: 'It has curves (smooth or rounded points: ~ ◠): these are its control points, plain numbers only. The Profile tab shows the curves.' }));
@@ -540,7 +540,7 @@ function choiceRows(box, app, n) {
   const c = n.choice;
   const by = h('select', {
     disabled: n.profile && texts.length ? null : true,
-    title: !n.profile ? 'Choose a profile above first' : texts.length ? 'A text parameter (one with a drop-down list in the Customizer) picks the profile; parameter sets switch it' : 'No text parameter yet: add one in the Parameters panel, e.g. style = "tall" with the values tall, squat',
+    title: !n.profile ? 'Choose a profile above first' : texts.length ? 'A text parameter (one with a drop-down list in the Customizer) picks the profile; parameter sets switch it' : 'No text parameter yet: add one in the Customizer panel, e.g. style = "tall" with the values tall, squat',
   }, h('option', { value: '' }, 'nothing (always this profile)'), texts.map((q) => h('option', { value: q.name, selected: c && c.param === q.name ? 'selected' : null }, q.name)));
   by.addEventListener('change', () => app.commit(`${n.name}: profile chosen by ${by.value || 'nothing'}`, (q) => M.setChoice(q, n.id, by.value || null)));
   box.append(row('Chosen by', by));
@@ -548,7 +548,7 @@ function choiceRows(box, app, n) {
   const q = p.params.find((x) => x.name === c.param);
   const listed = q && q.custom && q.custom.type === 'list' ? q.custom.items.map((it) => it.value) : [];
   const values = [...new Set([...listed, ...c.cases.map((x) => x.value)])];
-  if (!values.length) box.append(h('div', { class: 'note', text: `${c.param} has no list of values: give it one in the Parameters panel (e.g. tall, squat), or type a value below.` }));
+  if (!values.length) box.append(h('div', { class: 'note', text: `${c.param} has no list of values: give it one in the Customizer panel (e.g. tall, squat), or type a value below.` }));
   for (const v of values) {
     const cur = (c.cases.find((x) => x.value === v) || {}).profile || '';
     const sel = h('select', { title: `The profile used when ${c.param} is "${v}"` },
@@ -558,7 +558,7 @@ function choiceRows(box, app, n) {
     box.append(row(`when “${v}”`, sel));
   }
   const add = h('input', { type: 'text', placeholder: 'another value…', title: 'A value of the parameter not in its list' });
-  add.addEventListener('change', () => { const v = add.value.trim(); if (v) app.commit(`${n.name}: value ${v}`, (qq) => { const x = M.find(qq, n.id).node; if (!x.choice.cases.some((k) => k.value === v)) x.choice.cases.push({ value: v, profile: n.profile }); }); });
+  add.addEventListener('change', () => { const v = add.value.trim().replace(/^"(.*)"$/, '$1'); if (v) app.commit(`${n.name}: value ${v}`, (qq) => { const x = M.find(qq, n.id).node; if (!x.choice.cases.some((k) => k.value === v)) x.choice.cases.push({ value: v, profile: n.profile }); }); });
   if (!listed.length) box.append(row('', add));
   const now = M.activeProfile(p, n);
   box.append(h('div', { class: 'note', text: `Now: ${now}. Any other value: ${n.profile}. Written as polygon(${c.param} == … ? … : ${n.profile}); a parameter set can switch it.` }));

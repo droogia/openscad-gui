@@ -226,9 +226,13 @@ body.resizing, body.resizing * { user-select: none !important; }
 }
 .code .ln { display: block; padding: 0 10px 0 0; white-space: pre; cursor: pointer; }
 .code .ln::before {
-  counter-increment: ln; content: counter(ln); display: inline-block; width: 3.2em;
-  padding-right: .8em; text-align: right; color: #4b5a50; user-select: none;
+  content: attr(data-line); display: inline-block; width: 3.2em;
+  padding-right: .4em; text-align: right; color: #4b5a50; user-select: none;
 }
+/* v004.0: folding of point lists and @gui comments, as in OpenSCAD's editor */
+.code .fold { display: inline-block; width: 1.4em; text-align: center; color: var(--dim); user-select: none; cursor: pointer; }
+.code .fold:hover { color: var(--acid); }
+.code .folded-note { color: var(--dim); font-style: italic; }
 .code .ln.hl { background: #17301a; }
 .code .ln.errline { background: #3a1616; }
 .tok-c { color: #6f8a73; font-style: italic; }
@@ -559,3 +563,4 @@ tr.sect-toggle:hover td { color: var(--acid); }
 tr.sect-toggle .q-sum { text-transform: none; letter-spacing: 0; color: var(--dim); margin-left: 1.2em; }
 .pe-checkline.note { border-left-color: var(--amber); color: var(--amber); }
 .pe-checkline.note button { margin-top: 4px; }
+.sect-title.params-sect { color: var(--acid); font-size: .82em; text-transform: uppercase; letter-spacing: 1px; margin: 8px 0 3px; }

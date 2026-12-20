@@ -476,6 +476,9 @@ export function parseListItems(text) {
     const m = /^([^:,\[\]]+?)(?:\s*:\s*([^,\[\]]+))?$/.exec(x);
     if (!m) throw new Error(`“${x}” is not a value or value:label`);
     const v = m[1].trim();
+    // v004.0: quotes only say "text" ("squat", '10'): they are not part of the value
+    const q = /^"(.*)"$|^'(.*)'$/.exec(v);
+    if (q) return { value: q[1] ?? q[2], label: m[2] ? m[2].trim() : '' };
     return { value: /^-?\d+(?:\.\d+)?$/.test(v) ? Number(v) : v, label: m[2] ? m[2].trim() : '' };
   });
   if (items.length < 2) throw new Error('a list needs at least two values');

@@ -56,7 +56,7 @@ export function loadProject(project, file, manual = null) {
   app.manual = manual;
   app.file = { ...file, dirty: false };
   app.messages = [];
-  if (project.sets.length) app.message('info', `Parameter sets (${file.name}.json): ${project.sets.map((x) => `“${x.name}”`).join(', ')} — choose one at the top of the Parameters panel.`);
+  if (project.sets.length) app.message('info', `Parameter sets (${file.name}.json): ${project.sets.map((x) => `“${x.name}”`).join(', ')} — choose one at the top of the Customizer panel.`);
   $('source').replaceChildren();
   app.includeAbs = new Map();
   if (app.syncLocalLib) app.syncLocalLib();
