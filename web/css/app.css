@@ -557,3 +557,5 @@ button.small { padding: 1px 8px; margin-left: 6px; }
 tr.sect-toggle td { cursor: pointer; }
 tr.sect-toggle:hover td { color: var(--acid); }
 tr.sect-toggle .q-sum { text-transform: none; letter-spacing: 0; color: var(--dim); margin-left: 1.2em; }
+.pe-checkline.note { border-left-color: var(--amber); color: var(--amber); }
+.pe-checkline.note button { margin-top: 4px; }

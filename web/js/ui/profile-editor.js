@@ -283,9 +283,15 @@ function renderSide(t) {
 
   // the checks, in one status line (the details on hover; problems in full, in red)
   const issues = checks(t, list, vals);
-  const bad = issues.filter((x) => x.bad);
-  side.append(h('div', { class: `pe-checkline${bad.length ? ' bad' : ''}`, title: issues.map((x) => `${x.bad ? '✕' : '✓'} ${x.text}`).join('\n') },
-    bad.length ? bad.map((x) => h('div', { text: `✕ ${x.text}` })) : `✓ ${issues.map((x) => x.text).join(' · ')}`));
+  const bad = issues.filter((x) => x.bad), notes = issues.filter((x) => x.note);
+  side.append(h('div', { class: `pe-checkline${bad.length ? ' bad' : ''}`, title: issues.map((x) => `${x.bad ? '✕' : x.note ? '↓' : '✓'} ${x.text}`).join('\n') },
+    bad.length ? bad.map((x) => h('div', { text: `✕ ${x.text}` })) : `✓ ${issues.filter((x) => !x.note).map((x) => x.text).join(' · ')}`));
+  // rounds too large for their edges: the curve uses the largest radius that fits
+  if (notes.length) {
+    side.append(h('div', { class: 'pe-checkline note', title: 'A rounded point’s arc must fit between its two edges: when the edges are too short, the largest radius that fits is used (in the file too). Fit the radii sets each radius to the one used.' },
+      ...notes.map((x) => h('div', { text: `↓ ${x.text}` })),
+      h('button', { title: 'Set every reduced radius to the one actually used (the shape does not change)', onclick: () => fitRadii(t) }, '↓ Fit the radii')));
+  }
 
   // Points: the table (folded: the selected point only), the kind of the selected points
   side.append(group('Points', null,
@@ -314,6 +320,18 @@ function renderSide(t) {
   if (st.mode === 'cursors' && st.cursors) side.append(cursorSection(t));
   side.append(imageSection(t));
   markRow();
+}
+
+/** Every round point whose radius does not fit gets the radius that is used (the shape stays). */
+function fitRadii(t) {
+  const pr = profileOf(t);
+  const b = pr && M.isCurved(pr) ? M.bakedProfile(pr) : null;
+  if (!b || !b.reduced.length) return;
+  app.commit(`Fit the radii of ${t.name}`, (p) => {
+    const l = M.findProfile(p, t.name).points;
+    // a hair under the radius that fits, so that it fits once written with 6 decimals
+    for (const x of b.reduced) if (l[x.i]) l[x.i] = [l[x.i][0], l[x.i][1], `r${Math.floor(x.used * 1e4) / 1e4}`];
+  });
 }
 
 /** A titled group of the side panel. */
@@ -395,6 +413,7 @@ function checks(t, list, vals0) {
   if (!ok) { out.push({ text: `point ${vals.findIndex((v) => !v) + 1}: its value cannot be computed`, bad: true }); return out; }
   const baked = outlineOf(t, vals);
   for (const w of baked.warnings) out.push({ text: w, bad: true });
+  for (const x of baked.reduced || []) out.push({ text: `point ${x.i + 1}: radius ${fmt(x.r)} reduced to ${fmt(x.used)} (its edges are too short)`, note: true });
   if (baked.points.length !== vals.length) out.push({ text: `curves: ${baked.points.length} points written to the file`, bad: false });
   vals = baked.points;
   const area = P2.area(vals);

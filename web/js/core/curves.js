@@ -50,6 +50,7 @@ export function bake(ctrl, res = DEFAULT_RES) {
   const step = Math.max(Number(res.step) || DEFAULT_RES.step, 0.01);
   const maxTurn = (Math.min(Math.max(Number(res.angle) || DEFAULT_RES.angle, 0.5), 90) * Math.PI) / 180;
   const warnings = [];
+  const reduced = []; // rounds too large for their edges: [{ i, r (asked), used }]
   const smooth = (i) => !!(K[(i + n) % n] && K[(i + n) % n].smooth);
   const curved = (i) => smooth(i) || smooth(i + 1); // segment i: point i → point i + 1
   const at = (i) => P[(i + n) % n];
@@ -80,7 +81,8 @@ export function bake(ctrl, res = DEFAULT_RES) {
     let t = f.r / Math.tan(f.theta / 2);
     if (t > avail * (1 + 1e-6) + 1e-6) { // stored numbers have 6 decimals
       const r = avail * Math.tan(f.theta / 2);
-      warnings.push(`point ${i + 1}: round ${+f.r.toFixed(3)} does not fit between its edges: ${+r.toFixed(3)} is used`);
+      // not an error: the largest radius that fits is used (v004.0: a note, with a fix)
+      reduced.push({ i, r: f.r, used: r });
       f.r = r;
       t = avail;
     }
@@ -131,7 +133,7 @@ export function bake(ctrl, res = DEFAULT_RES) {
     }
   }
   if (out.length > 1 && out[0][0] === out[out.length - 1][0] && out[0][1] === out[out.length - 1][1]) out.pop();
-  return { points: out, warnings };
+  return { points: out, warnings, reduced };
 }
 
 /**

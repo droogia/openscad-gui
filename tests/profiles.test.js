@@ -279,7 +279,8 @@ test('curves: a rounded corner is an arc of radius r tangent to both edges', () 
   for (const q of points.filter((p) => p[0] > 15 + 1e-6 && p[1] < 5 - 1e-6)) assert.ok(near(Math.hypot(q[0] - 15, q[1] - 5), 5, 2e-3));
   // too large for its edges: the largest that fits, with a warning
   const big = CV.bake([[0, 0], [10, 0, 'r50'], [10, 10], [0, 10]]);
-  assert.match(big.warnings[0], /point 2: round 50 does not fit/);
+  assert.deepEqual(big.warnings, []);
+  assert.deepEqual([big.reduced[0].i, big.reduced[0].r], [1, 50]);
   // next to a smooth point: left sharp, with a warning
   assert.match(CV.bake([[0, 0], [10, 0, 'r2'], [12, 10, 's'], [0, 10]]).warnings[0], /needs straight edges/);
 });

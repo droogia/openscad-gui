@@ -298,16 +298,16 @@ function convertDiameter(n, toDiameter) {
 /** Prism (v004.0): twist, top scale (one factor or X and Y), slices — greyed when they do not apply. */
 function extrudeRows(box, app, n) {
   box.append(exprRow(app, n, 'Twist °', 'twist', () => n.twist, (e) => { n.twist = e; }, {
-    allowEmpty: true, placeholder: 'none', title: 'Degrees the top turns, clockwise seen from above (as OpenSCAD). Empty: no twist',
+    allowEmpty: true, placeholder: 'none', arrows: 'size', step: 5, start: 0, title: 'Degrees the top turns, clockwise seen from above (as OpenSCAD). Empty: no twist',
   }));
   const sx = exprRow(app, n, 'Top scale', 'scaleTop.x', () => (n.scaleTop ? n.scaleTop[0] : null), (e) => { n.scaleTop = e ? [e, n.scaleTop ? n.scaleTop[1] : null] : null; }, {
-    allowEmpty: true, placeholder: '1', title: 'The top is this size of the bottom (0.5: half; 0: a point). Empty: the same size',
+    allowEmpty: true, placeholder: '1', arrows: 'factor', step: 0.1, start: 1, title: 'The top is this size of the bottom (0.5: half; 0: a point). Empty: the same size',
   });
   const sy = exprRow(app, n, 'Top scale Y', 'scaleTop.y', () => (n.scaleTop ? n.scaleTop[1] : null), (e) => { if (n.scaleTop) n.scaleTop[1] = e; }, {
-    allowEmpty: true, placeholder: n.scaleTop ? 'same as X' : '1', readOnly: !n.scaleTop, title: 'A different top scale along Y (the first one is then along X). Empty: the same as X',
+    allowEmpty: true, placeholder: n.scaleTop ? 'same as X' : '1', readOnly: !n.scaleTop, arrows: 'factor', step: 0.1, start: n.scaleTop ? 1 : null, title: 'A different top scale along Y (the first one is then along X). Empty: the same as X',
   });
   const sl = exprRow(app, n, 'Slices', 'slices', () => n.slices, (e) => { n.slices = e; }, {
-    allowEmpty: true, placeholder: 'auto', readOnly: !n.twist && !n.scaleTop && !n.slices,
+    allowEmpty: true, placeholder: 'auto', readOnly: !n.twist && !n.scaleTop && !n.slices, arrows: 'size', step: 1,
     title: 'Steps from the bottom to the top of a twist or a scale. Empty: as OpenSCAD chooses (from the twist and $fn / $fa / $fs)',
   });
   box.append(sx, sy, sl);
@@ -324,7 +324,7 @@ function offsetRow(box, app, n) {
     n.offset = mode.value ? { mode: mode.value, v: o ? o.v : num(0.2) } : null;
   }));
   const value = exprRow(app, n, 'by', 'offset', () => (o ? o.v : null), (e) => { if (n.offset && e) n.offset.v = e; }, {
-    placeholder: '0.2', readOnly: !o, arrows: o ? 'size' : null, title: 'mm (negative: smaller). A parameter such as gap makes a clearance that follows it',
+    placeholder: '0.2', readOnly: !o, arrows: o ? 'size' : null, step: 0.1, title: 'mm (negative: smaller). A parameter such as gap makes a clearance that follows it',
   });
   box.append(row('Offset', mode), value);
 }
@@ -385,10 +385,18 @@ function exprRow(app, n, label, key, get, set, opts = {}) {
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); if (e.key === 'Escape') { input.value = cur ? print(cur) : ''; input.blur(); } });
 
   const tools = [];
+  if (opts.arrows && !cur && opts.start != null && !opts.readOnly) {
+    // an empty value (v004.0): − / + start it from its default (twist 0, scale 1)
+    const step = opts.step ?? (opts.arrows === 'factor' ? 0.1 : app.prefs.translateStep);
+    [-1, 1].forEach((sign, i) => {
+      tools.push(h('button', { class: 'arrow', title: `Start at ${fmt(opts.start + sign * step)} (Shift ×10)`,
+        onclick: (e) => app.commit(`${n.name} · ${label}`, () => set(num(+(opts.start + sign * step * (e.shiftKey ? 10 : 1)).toFixed(6)))) }, ARROWS[opts.arrows === 'factor' ? 'factor' : 'size'][i]));
+    });
+  }
   if (opts.arrows && cur && !opts.readOnly) {
     const kind = opts.arrows;
     const icons = kind === 'size' || kind === 'factor' ? ARROWS[kind] : ARROWS[kind][opts.axis];
-    const base = kind === 'rotate' ? app.prefs.rotateStep : kind === 'factor' ? 0.1 : app.prefs.translateStep;
+    const base = opts.step ?? (kind === 'rotate' ? app.prefs.rotateStep : kind === 'factor' ? 0.1 : app.prefs.translateStep);
     [-1, 1].forEach((sign, i) => {
       const shiftText = kind === 'rotate' ? 'Shift: 90°' : 'Shift ×10';
       const b = h('button', { class: `arrow${opts.axis ? ` ax-${opts.axis}` : ''}`, title: `${arrowTitle(kind, opts.axis, sign, base)} — hold to repeat, ${shiftText}` }, icons[i]);
