@@ -313,12 +313,12 @@ function extrudeRows(box, app, n) {
   box.append(sx, sy, sl);
 }
 
-const OFFSET_MODES = [['', 'none'], ['r', 'round (r)'], ['delta', 'sharp (delta)'], ['chamfer', 'chamfer']];
+const OFFSET_MODES = [['', 'none'], ['r', 'round (r)'], ['round', 'round all'], ['delta', 'sharp (delta)'], ['chamfer', 'chamfer']];
 
 /** Offset (v004.0) of a prism / revolved profile: the outline grows (or shrinks, negative) before it is extruded. */
 function offsetRow(box, app, n) {
   const o = n.offset;
-  const mode = h('select', { title: 'OpenSCAD’s offset() around the outline: round corners (r), sharp corners (delta) or cut corners (chamfer). For a clearance: a parameter such as gap' },
+  const mode = h('select', { title: 'OpenSCAD’s offset() around the outline. Round (r): the corners pointing outwards round when growing, inwards when shrinking. Round all: every corner rounded, written as offset(r = -d) offset(r = 2 * d). Sharp (delta), chamfer (cut corners). For a clearance: a parameter such as gap' },
     OFFSET_MODES.map(([v, l]) => h('option', { value: v, selected: (o ? o.mode : '') === v ? 'selected' : null }, l)));
   mode.addEventListener('change', () => app.commit('Offset', () => {
     n.offset = mode.value ? { mode: mode.value, v: o ? o.v : num(0.2) } : null;

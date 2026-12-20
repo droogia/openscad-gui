@@ -418,8 +418,21 @@ export function profileLines(pr, ind = '') {
 function shapeLines(n, ind, holes = 0) {
   if (!n.offset) return holeLines(n, ind, holes);
   const o = n.offset;
+  // round all (v004.0): every corner rounded by d — offset(r = -d) offset(r = 2 * d)
+  if (o.mode === 'round') {
+    const [a, b] = roundAllArgs(o.v);
+    return [`${ind}offset(r = ${a})`, `${ind}${IND}offset(r = ${b})`, ...holeLines(n, ind + IND + IND, holes)];
+  }
   const call = o.mode === 'r' ? `offset(r = ${print(o.v)})` : `offset(delta = ${print(o.v)}${o.mode === 'chamfer' ? ', chamfer = true' : ''})`;
   return [`${ind}${call}`, ...holeLines(n, ind + IND, holes)];
+}
+
+/** The two radii of "round all" for an offset d: -d and 2 * d, as text. */
+export function roundAllArgs(v) {
+  if (isNum(v)) return [formatNumber(-v.v), formatNumber(2 * v.v)];
+  const t = print(v);
+  const plain = /^[A-Za-z_][A-Za-z0-9_]*$/.test(t);
+  return [plain ? `-${t}` : `-(${t})`, plain ? `2 * ${t}` : `2 * (${t})`];
 }
 
 /** A profile with holes (v004.0): difference() { polygon(name); polygon(name_hole1); … } */

@@ -19,6 +19,11 @@ export function offsetContours(wasm, contours, mode, d, frags = () => 32) {
   const keep = (x) => { own.push(x); return x; };
   try {
     const cs = keep(new CrossSection(contours, 'EvenOdd'));
+    // round all (v004.0): offset(r = -d) offset(r = 2 * d) — every corner rounded by d
+    if (mode === 'round') {
+      const a = keep(cs.offset(2 * d, 'Round', 2, Math.max(frags(Math.abs(2 * d)), 3)));
+      return contoursOf(keep(a.offset(-d, 'Round', 2, Math.max(frags(Math.abs(d)), 3))));
+    }
     const segs = mode === 'r' ? Math.max(frags(Math.abs(d)), 3) : 4;
     // OpenSCAD's delta keeps sharp corners however sharp (a large miter limit)
     const out = keep(cs.offset(d, JOIN[mode] || 'Round', mode === 'delta' ? 1e6 : 2, segs));

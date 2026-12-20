@@ -134,3 +134,23 @@ test('offset: without Manifold the outline is shown as it is (approximate); erro
   const axis = importScad('rotate_extrude() offset(delta = 2) polygon([[1, 0], [5, 0], [5, 5], [1, 5]]);\n').project;
   assert.match(M.evaluateScene(axis, { wasm: w }).errors[0].msg, /crosses the axis/);
 });
+
+test('round all: offset(r = -d) offset(r = 2 * d), read back, same volume as OpenSCAD', async () => {
+  for (const [v, a, b] of [['2', '-2', '4'], ['gap', '-gap', '2 * gap'], ['gap - 1', '-(gap - 1)', '2 * (gap - 1)']]) {
+    const src = `gap = 1.5;\nlinear_extrude(height = 5)\n    offset(r = ${a})\n        offset(r = ${b})\n            polygon([[0, 0], [20, 0], [20, 10], [10, 10], [10, 20], [0, 20]]);\n`;
+    const { project } = importScad(src);
+    const n = project.root[0];
+    assert.equal(n.type, 'prism', v);
+    assert.equal(n.offset.mode, 'round');
+    assert.ok(generate(project).text.includes(`offset(r = ${a})\n        offset(r = ${b})`), v);
+  }
+  if (!exe) return;
+  const w = await manifold();
+  for (const d of [2, -1.5]) {
+    const src = `$fn = 48;\nlinear_extrude(height = 5) offset(r = ${-d}) offset(r = ${2 * d}) polygon([[0, 0], [20, 0], [20, 10], [10, 10], [10, 20], [0, 20]]);\n`;
+    const { project } = importScad(src);
+    const mine = volume(meshOf(M.evaluateScene(project, { wasm: w }), project.root[0]));
+    const theirs = volume(openscadMesh(src));
+    assert.ok(Math.abs(mine - theirs) / theirs < 0.01, `${d}: ${mine} vs ${theirs}`);
+  }
+});
