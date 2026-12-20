@@ -231,6 +231,7 @@ function renderBar(t) {
   bar.replaceChildren(
     h('span', { class: 'tb-label', text: 'Edit' }), sel,
     h('button', { title: 'Start a new profile here: a name, then a square or a copy of the one shown', onclick: () => newProfileDialog() }, '＋ New profile…'),
+    deleteButton(t),
     h('span', { class: 'tgroup' },
       h('button', { title: 'Fit the outline and the picture in the view (F)', onclick: () => { st.fitPending = true; draw(); } }, 'Fit'),
       snap,
@@ -725,11 +726,31 @@ function contextMenu(sx, sy, cx, cy) {
       { label: '▣  Select all (Ctrl+A)', onclick: () => { st.multi = new Set(list.map((_, i) => i)); st.sel = 0; markRow(); renderSide(t); draw(); }, disabled: !list },
       { label: '⇲  Move and scale…', onclick: () => transformDialog(t, 'scale'), disabled: !list },
       { label: '＋  New profile…', onclick: () => newProfileDialog() },
+      { label: '✕  Delete profile', onclick: () => deleteShown(t), disabled: !!deleteBlock(t), hint: deleteBlock(t) || null },
       '-', { head: 'Picture' },
       { label: '📋  Paste picture', onclick: () => pasteFromClipboard(t), disabled: !t },
       { label: '✥  Move picture and points', onclick: () => { st.mode = 'move-image'; renderSide(t); draw(); }, disabled: !ref, hint: 'Right-drag moves the picture alone' });
   }
   popupMenu(cx, cy, items);
+}
+
+/** Why the profile shown cannot be deleted, or '' when it can. */
+function deleteBlock(t) {
+  if (!t || t.kind !== 'profile') return 'The points shown are an object’s own, not a profile';
+  const u = M.profileUsers(app.project, t.name);
+  return u.count ? `Used by ${u.count} object${u.count > 1 ? 's' : ''}: choose another profile for ${u.count > 1 ? 'them' : 'it'}, or “Make inline”, first` : '';
+}
+
+function deleteButton(t) {
+  const why = deleteBlock(t);
+  return h('button', { title: why || 'Delete this profile (Ctrl+Z brings it back); its picture file is not touched', disabled: why ? true : null, onclick: () => deleteShown(t) }, '✕ Delete profile');
+}
+
+/** Delete the profile shown; the editor then follows the selection again. */
+function deleteShown(t) {
+  if (deleteBlock(t)) return;
+  st.target = null; st.sel = null; st.multi = new Set();
+  app.commit(`Delete profile ${t.name}`, (p) => M.deleteProfile(p, t.name));
 }
 
 /** A new profile, started from the editor (v003.0): a square, or a copy of the one shown. */
