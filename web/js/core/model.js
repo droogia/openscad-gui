@@ -222,7 +222,8 @@ export function takenNames(p) {
 }
 
 /** Every top-level variable of the project (parameters and profiles): { name } items for validateName. */
-export const varList = (p) => [...p.params, ...(p.profiles || [])];
+// a profile's holes (v004.0) are lists of their own in the file: their names are taken too
+export const varList = (p) => [...p.params, ...(p.profiles || []), ...(p.profiles || []).flatMap((pr) => (pr.holes || []).map((_, k) => ({ name: holeName(pr, k) })))];
 
 /**
  * A free loop variable name: i, j, k, m, n, … — not a parameter and not the variable
@@ -522,8 +523,30 @@ export function nodePoints(p, n) {
   return n.points || null;
 }
 
-/** Does the profile have smooth or rounded points? */
-export const isCurved = (pr) => !!pr && pr.points.some((pt) => C.parseKind(pt[2]));
+/** Does the profile have smooth or rounded points (in its outline or a hole)? */
+export const isCurved = (pr) => !!pr && [pr.points, ...(pr.holes || []).map((x) => x.points)].some((l) => l.some((pt) => C.parseKind(pt[2])));
+
+// ---- holes (v004.0): pr.holes = [{ points }], each a closed outline inside the profile's
+// outline, written as name_hole1, name_hole2, … and cut out with difference()
+
+/** The name of hole k (from 0) of a profile in the file. */
+export const holeName = (pr, k) => `${pr.name}_hole${k + 1}`;
+
+/**
+ * Every path of a profile as numbers: [outline, hole1, …], each [[x, y], …] (curves
+ * baked). ev: the evaluator for expressions. Throws on a value that cannot be computed.
+ */
+export function profilePaths(pr, ev) {
+  const one = (pts) => {
+    if (pts.some((pt) => C.parseKind(pt[2]))) {
+      const bad = pts.findIndex((pt) => pt[0].t !== 'num' || pt[1].t !== 'num');
+      if (bad >= 0) throw new ExprError(`point ${bad + 1}: a path with curves holds plain numbers only`);
+      return C.bake(pts.map((pt) => [pt[0].v, pt[1].v, pt[2]]), pr.res || C.DEFAULT_RES).points;
+    }
+    return pts.map((pt) => [ev(pt[0]), ev(pt[1])]);
+  };
+  return [pr.points, ...(pr.holes || []).map((x) => x.points)].map(one);
+}
 
 /**
  * The baked outline of a profile with curves: { points: [[x, y]] (numbers), warnings }, or
@@ -553,16 +576,18 @@ export function setPointKind(p, name, i, kind) {
 /** A profile's curves become plain points (the baked outline). */
 export function bakeCurves(p, name) {
   const pr = findProfile(p, name);
-  const b = bakedProfile(pr);
-  if (!b) return;
-  pr.points = b.points.map(([x, y]) => [num(x), num(y)]);
+  if (!isCurved(pr)) return;
+  const res = pr.res || C.DEFAULT_RES;
+  const bakeList = (pts) => (pts.some((pt) => C.parseKind(pt[2])) ? C.bake(pts.map((pt) => [pt[0].v, pt[1].v, pt[2]]), res).points.map(([x, y]) => [num(x), num(y)]) : pts.map((pt) => pt.slice(0, 2)));
+  pr.points = bakeList(pr.points);
+  for (const hole of pr.holes || []) hole.points = bakeList(hole.points);
   delete pr.res;
 }
 
 /** The names a profile's points use. */
 export function profileRefs(pr) {
   const out = new Set();
-  for (const pt of pr.points) for (const e of [pt[0], pt[1]]) for (const r of references(e)) out.add(r);
+  for (const l of [pr.points, ...(pr.holes || []).map((x) => x.points)]) for (const pt of l) for (const e of [pt[0], pt[1]]) for (const r of references(e)) out.add(r);
   return out;
 }
 
@@ -570,6 +595,7 @@ export function profileRefs(pr) {
 export function profileSlots(pr) {
   const out = [];
   pr.points.forEach((pt, i) => [0, 1].forEach((k) => out.push({ key: `pt.${i}.${'xy'[k]}`, get: () => pt[k], set: (e) => { pt[k] = e; } })));
+  (pr.holes || []).forEach((hole, h) => hole.points.forEach((pt, i) => [0, 1].forEach((k) => out.push({ key: `hole.${h}.pt.${i}.${'xy'[k]}`, get: () => pt[k], set: (e) => { pt[k] = e; } }))));
   return out;
 }
 
@@ -605,15 +631,20 @@ export function renameProfile(p, from, to) {
   if (from === to) return;
   const err = validateProfileName(p, to, from);
   if (err) throw new ExprError(err);
-  findProfile(p, from).name = to;
+  const pr = findProfile(p, from);
+  // the holes' names follow (name_hole1, …)
+  const pairs = [[from, to], ...(pr.holes || []).map((_, k) => [`${from}_hole${k + 1}`, `${to}_hole${k + 1}`])];
+  pr.name = to;
   movePicture(p, `profile:${from}`, `profile:${to}`);
-  for (const { node } of walk(trees(p))) {
-    if (node.profile === from) node.profile = to;
-    if (node.type === 'libcall') for (const k of Object.keys(node.args)) node.args[k] = renameRaw(node.args[k], from, to);
-    if (node.type === 'code') node.code = renameRaw(node.code, from, to);
+  for (const [a, b] of pairs) {
+    for (const { node } of walk(trees(p))) {
+      if (node.profile === a) node.profile = b;
+      if (node.type === 'libcall') for (const k of Object.keys(node.args)) node.args[k] = renameRaw(node.args[k], a, b);
+      if (node.type === 'code') node.code = renameRaw(node.code, a, b);
+    }
+    if (p.defs) p.defs = renameRaw(p.defs, a, b);
+    if (p.localLib) p.localLib = renameRaw(p.localLib, a, b);
   }
-  if (p.defs) p.defs = renameRaw(p.defs, from, to);
-  if (p.localLib) p.localLib = renameRaw(p.localLib, from, to);
 }
 
 export function deleteProfile(p, name) {
@@ -644,6 +675,7 @@ export function makeInline(p, id) {
   const n = find(p, id).node;
   const pr = n.profile ? findProfile(p, n.profile) : null;
   if (!pr) throw new Error(`“${n.name}” does not use a profile`);
+  if (pr.holes && pr.holes.length) throw new Error(`the profile ${pr.name} has holes: an object’s own points are one outline, so it stays a profile`);
   // curves: the object gets the baked outline (its own points have no curves)
   n.points = isCurved(pr) ? bakedProfile(pr).points.map(([x, y]) => [num(x), num(y)]) : JSON.parse(JSON.stringify(pr.points)).map((pt) => pt.slice(0, 2));
   delete n.profile;
@@ -1208,6 +1240,15 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
           // offset (v004.0): the outline grows or shrinks (Manifold's CrossSection; without
           // it, the viewport shows the outline as it is)
           let shape = [pts];
+          // a profile's holes (v004.0): cut out of the outline
+          if (prof && prof.holes && prof.holes.length) {
+            try {
+              const top = evaluator(p, evaluated);
+              const holes = profilePaths(prof, top).slice(1).filter((hp) => hp.length >= 3);
+              if (wasm) shape = [pts, ...holes];
+              else if (holes.length) info.approximate = true;
+            } catch (err) { report(n.id, 'profile', `profile ${prof.name}, hole: ${err.message}`); }
+          }
           if (n.offset) {
             const d = val(n, 'offset', n.offset.v, 0);
             if (d && wasm) {
@@ -1229,11 +1270,11 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
             let slices = n.slices ? Math.max(Math.round(val(n, 'slices', n.slices, 1)), 1) : 1;
             if (!n.slices && twist) slices = Math.max(Math.floor(((facets(rmax) || G.fragments(rmax)) * Math.abs(twist)) / 360), 1);
             const opt = { twist, scale: [Math.max(sx, 0), Math.max(sy, 0)], slices };
-            if (shape.length === 1) info.mesh = G.extrudeMesh(shape[0], h, n.center, opt);
+            if (shape.length === 1 && !(prof && prof.holes && prof.holes.length && wasm)) info.mesh = G.extrudeMesh(shape[0], h, n.center, opt);
             else if (wasm) info.mesh = S2.extrudeContours(wasm, shape, h, n.center, opt);
             else info.mesh = G.extrudeMesh(shape[0], h, n.center, opt);
           } else if (shape.flat().some(([x]) => x < -1e-9)) report(n.id, n.offset ? 'offset' : 'points', n.offset ? 'with this offset the profile crosses the axis (x < 0)' : 'a revolved profile must stay on one side of the axis (x ≥ 0)');
-          else if (shape.length === 1) info.mesh = G.revolveMesh(shape[0], val(n, 'angle', n.angle, 360), facets(Math.max(...shape[0].map(([x]) => x))));
+          else if (shape.length === 1 && !(prof && prof.holes && prof.holes.length && wasm)) info.mesh = G.revolveMesh(shape[0], val(n, 'angle', n.angle, 360), facets(Math.max(...shape[0].map(([x]) => x))));
           else if (wasm) info.mesh = S2.revolveContours(wasm, shape, val(n, 'angle', n.angle, 360), (r) => facets(r) || G.fragments(r));
           else info.mesh = G.revolveMesh(shape[0], val(n, 'angle', n.angle, 360), facets(Math.max(...shape[0].map(([x]) => x))));
         }

@@ -3,7 +3,7 @@
 import * as M from '../core/model.js';
 import { num, references, print } from '../core/expr.js';
 import { setExternal, dependencyOrder } from '../core/params.js';
-import { statementOf, moduleSource, profileLines } from '../core/codegen.js';
+import { statementOf, moduleSource, profileBlock } from '../core/codegen.js';
 import { formatNumber } from '../core/expr.js';
 import { hashText, dirName } from '../core/project.js';
 import * as B from './backend.js';
@@ -297,7 +297,7 @@ export function libScad(n, scope) {
   const profiles = (p.profiles || []).filter((pr) => names.has(pr.name));
   for (const pr of profiles) for (const r of M.profileRefs(pr)) visit(r);
   for (const q of dependencyOrder(params)) if (need.has(q.name)) lines.push(`${q.name} = ${print(q.expr)};`);
-  for (const pr of profiles) lines.push(...profileLines(pr));
+  for (const pr of profiles) lines.push(...profileBlock(pr));
   for (const k of ['fn', 'fa', 'fs']) { const e = M.effectiveGlobal(p, k); if (e) lines.push(`$${k} = ${print(e)};`); }
   if (own) lines.push(absoluteFiles(own));
   if (scope) for (const [k, v] of Object.entries(scope)) if (M.nodeRefs(n).has(k)) lines.push(`${k} = ${v};`);

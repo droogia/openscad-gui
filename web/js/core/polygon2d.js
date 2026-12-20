@@ -98,3 +98,22 @@ export function simplifyClosed(pts, tol) {
   for (let i = 0; i < n; i++) if (keep[i]) out.push(i);
   return out;
 }
+
+/** Is p inside the closed outline pts (even-odd)? (v004.0) */
+export function pointInPolygon(p, pts) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i], [xj, yj] = pts[j];
+    if ((yi > p[1]) !== (yj > p[1]) && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Do two closed outlines cross (an edge of one crosses an edge of the other)? (v004.0) */
+export function pathsCross(a, b) {
+  for (let i = 0; i < a.length; i++) {
+    const a1 = a[i], a2 = a[(i + 1) % a.length];
+    for (let j = 0; j < b.length; j++) if (segmentsCross(a1, a2, b[j], b[(j + 1) % b.length])) return true;
+  }
+  return false;
+}

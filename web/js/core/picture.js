@@ -314,6 +314,31 @@ export function outerOutline(m, w, h) {
   return best;
 }
 
+/**
+ * The outer outline of the object and its holes (v004.0): { outer, holes: [loop, …] }, or
+ * null. Holes are the loops that go the other way round inside the outer one, at least
+ * minArea pixels; what lies inside a hole (an island) is left out.
+ */
+export function outlineWithHoles(m, w, h, minArea = 16) {
+  const loops = contours(m, w, h).map((l) => {
+    let a = 0;
+    for (let i = 0; i < l.length; i++) { const p = l[i], q = l[(i + 1) % l.length]; a += p[0] * q[1] - q[0] * p[1]; }
+    return { l, a: a / 2 };
+  });
+  if (!loops.length) return null;
+  const outer = loops.reduce((b, x) => (Math.abs(x.a) > Math.abs(b.a) ? x : b));
+  const inside = (p, pts) => {
+    let k = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [xi, yi] = pts[i], [xj, yj] = pts[j];
+      if ((yi > p[1]) !== (yj > p[1]) && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) k = !k;
+    }
+    return k;
+  };
+  const holes = loops.filter((x) => x !== outer && Math.sign(x.a) !== Math.sign(outer.a) && Math.abs(x.a) >= minArea && inside(x.l[0], outer.l)).map((x) => x.l);
+  return { outer: outer.l, holes };
+}
+
 // ---------------------------------------------------------------- perspective (v003.0)
 
 /**

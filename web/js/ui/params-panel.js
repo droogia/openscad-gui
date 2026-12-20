@@ -158,7 +158,7 @@ function profilesSection(app) {
       onclick: () => app.commit(`Delete profile ${pr.name}`, (p) => M.deleteProfile(p, pr.name)),
     }, '✕');
     body.append(h('tr', { class: u.count ? '' : 'unused', title: pr.note || null },
-      h('td', {}, name), h('td', { class: 'v', text: `${pr.points.length} points${size}` }), h('td', {}, used), h('td', {}, draw), h('td', {}, edit), h('td', {}, del)));
+      h('td', {}, name), h('td', { class: 'v', text: `${pr.points.length} points${(pr.holes || []).length ? ` + ${pr.holes.length} hole${pr.holes.length > 1 ? 's' : ''}` : ''}${size}` }), h('td', {}, used), h('td', {}, draw), h('td', {}, edit), h('td', {}, del)));
   }
   wrap.append(h('div', { class: 'sect-title', text: 'Profiles — lists of points for prisms and revolved profiles' }), table);
   const nm = h('input', { type: 'text', placeholder: 'new_profile' });

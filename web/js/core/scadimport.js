@@ -155,6 +155,20 @@ export function importScad(text, { libModules = new Map(), libPaths = [] } = {})
     p.profiles.push(pr);
     if (c.picture) { if (!p.pictures) p.pictures = {}; p.pictures[`profile:${name}`] = c.picture; }
   }
+  // holes (v004.0): name_hole1, name_hole2, … of a profile name are its holes, in order
+  for (const pr of [...p.profiles]) {
+    const holes = [];
+    for (let k = 1; ; k++) {
+      const hp = p.profiles.find((x) => x.name === `${pr.name}_hole${k}`);
+      if (!hp) break;
+      holes.push(hp);
+    }
+    if (!holes.length) continue;
+    // curves of a hole: its own @gui comment (the profile's resolution is shared)
+    pr.holes = holes.map((hp) => ({ points: hp.points }));
+    if (!pr.res) { const r = holes.find((hp) => hp.res); if (r) pr.res = r.res; }
+    p.profiles = p.profiles.filter((x) => !holes.includes(x));
+  }
   report.profiles = p.profiles.length;
   for (const st of assigns) {
     const c = cand.get(st.name);
@@ -178,7 +192,7 @@ export function importScad(text, { libModules = new Map(), libPaths = [] } = {})
 
   // ---- 4. objects
   const codeCount = new Map();
-  const ctx = { p, text, report, libModules, moduleStmts, shapeIds: new Map(), known, defNames, profiles: new Set(p.profiles.map((x) => x.name)), codeName: (base) => { const k = (codeCount.get(base) || 0) + 1; codeCount.set(base, k); return k > 1 ? `${base} ${k}` : base; } };
+  const ctx = { p, text, report, libModules, moduleStmts, shapeIds: new Map(), known, defNames, profiles: new Set(p.profiles.map((x) => x.name)), holes: new Map(p.profiles.map((x) => [x.name, (x.holes || []).length])), codeName: (base) => { const k = (codeCount.get(base) || 0) + 1; codeCount.set(base, k); return k > 1 ? `${base} ${k}` : base; } };
   // parameterless local modules made only of known objects → project shapes (linked copies)
   const libKeep = [];
   for (const d of localDefs) {
@@ -736,7 +750,7 @@ function convertExtrude(ctx, st, scope) {
     });
     return n;
   }
-  if (c.name === 'polygon') {
+  if (c.name === 'polygon' || c.name === 'difference') {
     const n = M.makeNode(p, 'prism');
     Object.assign(n, { h, center }, polygonFields(ctx, c, scope));
     if (a.twist != null) n.twist = expr(ctx, a.twist, scope);
@@ -768,7 +782,7 @@ function convertRevolve(ctx, st, scope) {
   if (off) c = off.inner;
   const fn = a.$fn != null ? expr(ctx, a.$fn, scope) : null;
   const fafs = { ...(a.$fa != null ? { fa: expr(ctx, a.$fa, scope) } : {}), ...(a.$fs != null ? { fs: expr(ctx, a.$fs, scope) } : {}) };
-  if (c.name === 'polygon') {
+  if (c.name === 'polygon' || c.name === 'difference') {
     const n = M.makeNode(p, 'revolve');
     Object.assign(n, { angle: a.angle != null ? expr(ctx, a.angle, scope) : num(360), fn, ...fafs }, polygonFields(ctx, c, scope));
     if (n.profile) delete n.points;
@@ -801,7 +815,7 @@ function offsetOf(ctx, c, scope) {
   const a = argsOf(c, ['r', 'delta', 'chamfer']);
   only(a, ['r', 'delta', 'chamfer']);
   const kids = single(c);
-  if (kids.length !== 1 || kids[0].k !== 'call' || kids[0].mods || kids[0].name !== 'polygon') throw new Opaque();
+  if (kids.length !== 1 || kids[0].k !== 'call' || kids[0].mods || !['polygon', 'difference'].includes(kids[0].name)) throw new Opaque();
   let offset;
   if (a.r != null && a.delta == null && a.chamfer == null) offset = { mode: 'r', v: expr(ctx, a.r, scope) };
   else if (a.delta != null && a.r == null) offset = { mode: a.chamfer != null && bool(a.chamfer) ? 'chamfer' : 'delta', v: expr(ctx, a.delta, scope) };
@@ -811,9 +825,21 @@ function offsetOf(ctx, c, scope) {
 
 /** polygon(points) → { points } (a list written in place) or { profile } (the name of a profile). */
 function polygonFields(ctx, c, scope) {
+  // a profile with holes (v004.0): difference() { polygon(name); polygon(name_hole1); … }
+  if (c.name === 'difference') {
+    const kids = single(c);
+    const names = kids.map((k) => (k.k === 'call' && k.name === 'polygon' && !k.mods ? String(argsOf(k, ['points']).points || '').trim() : null));
+    const base = names[0];
+    if (!base || !ctx.profiles.has(base) || scope.has(base)) throw new Opaque();
+    const holes = ctx.holes.get(base) || 0;
+    if (names.length !== holes + 1 || names.slice(1).some((x, k) => x !== `${base}_hole${k + 1}`)) throw new Opaque();
+    return { profile: base };
+  }
   const a = argsOf(c, ['points']);
   only(a, ['points']);
   const t = String(a.points || '').trim();
+  // a profile with holes used without them: kept as written (the GUI would cut the holes)
+  if (ctx.profiles.has(t) && !scope.has(t) && ctx.holes.get(t)) throw new Opaque();
   if (ctx.profiles.has(t) && !scope.has(t)) return { profile: t };
   return { points: points(ctx, t, scope) };
 }

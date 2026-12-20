@@ -44,6 +44,7 @@ const st = {
   fitPending: true,
   mode: null,          // reference picture: 'move-image' | 'scale-a' | 'scale-b' | 'crop'
   scaleA: null,        // the first point of 'scale-b' (world)
+  path: 0,             // v004.0: the path of a profile being edited (0: the outline, k: hole k)
 };
 // the full-detail pictures of this session (picture id → canvas): crops and turns start from them
 const originals = new Map();
@@ -67,6 +68,7 @@ function target() {
     if (shape) {
       st.target = shape.profile ? { kind: 'profile', name: shape.profile } : { kind: 'node', id: shape.id };
       st.sel = null;
+      st.path = 0;
       st.fitPending = true;
     }
   }
@@ -79,12 +81,36 @@ function target() {
 /** The points list of a target in a project (null when it is gone). */
 function listIn(p, t) {
   if (!t) return null;
-  if (t.kind === 'profile') { const pr = M.findProfile(p, t.name); return pr ? pr.points : null; }
+  if (t.kind === 'profile') {
+    const pr = M.findProfile(p, t.name);
+    if (!pr) return null;
+    // the path being edited: the outline or a hole (v004.0)
+    if (st.path > 0 && pr.holes && pr.holes[st.path - 1]) return pr.holes[st.path - 1].points;
+    if (st.path > 0) st.path = 0;
+    return pr.points;
+  }
   const f = M.find(p, t.id);
   return f && f.node.points ? f.node.points : null;
 }
 
 const profileOf = (t) => (t && t.kind === 'profile' ? M.findProfile(app.project, t.name) : null);
+
+/** Does this list of points have curves? (one path of a profile) */
+const pathCurved = (list) => !!list && list.some((pt) => CV.parseKind(pt[2]));
+
+/** Every path of the target in a project: [outline, hole 1, …] (own points: one). */
+function allLists(p, t) {
+  if (t && t.kind === 'profile') { const pr = M.findProfile(p, t.name); return pr ? [pr.points, ...(pr.holes || []).map((x) => x.points)] : []; }
+  const l = listIn(p, t);
+  return l ? [l] : [];
+}
+
+/** The other paths of a profile as drawn (numbers, curves baked): [[x, y], …][] (not the one edited). */
+function otherPaths(t) {
+  const pr = profileOf(t);
+  if (!pr || !pr.holes || !pr.holes.length) return [];
+  try { return M.profilePaths(pr, evOf(t)).filter((_, k) => k !== st.path); } catch { return []; }
+}
 
 /** The objects that use the target (for the revolve checks and the title). */
 function usersOf(t) {
@@ -131,8 +157,15 @@ const movedPt = (pt, x, y) => [num(round6(x)), num(round6(y)), ...pt.slice(2)];
 /** The outline as drawn and written: the baked one for a profile with curves. */
 function outlineOf(t, vals) {
   const pr = profileOf(t);
-  if (pr && M.isCurved(pr)) { try { return M.bakedProfile(pr); } catch (e) { return { points: vals.map((v) => v || [0, 0]), warnings: [e.message] }; } }
-  return { points: vals.map((v) => v || [0, 0]), warnings: [] };
+  const list = listIn(app.project, t);
+  if (pr && pathCurved(list)) {
+    try {
+      const bad = list.findIndex((pt) => pt[0].t !== 'num' || pt[1].t !== 'num');
+      if (bad >= 0) throw new Error(`point ${bad + 1}: a path with curves holds plain numbers only`);
+      return CV.bake(list.map((pt) => [pt[0].v, pt[1].v, pt[2]]), pr.res || CV.DEFAULT_RES);
+    } catch (e) { return { points: vals.map((v) => v || [0, 0]), warnings: [e.message], reduced: [] }; }
+  }
+  return { points: vals.map((v) => v || [0, 0]), warnings: [], reduced: [] };
 }
 
 const imageKey = (t) => (t ? (t.kind === 'profile' ? `profile:${t.name}` : `node:${t.id}`) : null);
@@ -231,6 +264,7 @@ function renderBar(t) {
     const [k, v] = sel.value.split(/:(.*)/s);
     st.target = k === 'profile' ? { kind: 'profile', name: v } : k === 'node' ? { kind: 'node', id: Number(v) } : null;
     st.sel = null;
+    st.path = 0;
     st.fitPending = true;
     renderProfileEditor();
   });
@@ -277,7 +311,7 @@ function renderSide(t) {
     h('small', { text: ` — ${users.length ? `used by ${users.map((u) => u.name).join(', ')}` : 'not used yet'}` })));
   if (pr && pr.note) side.append(h('div', { class: 'note', text: pr.note }));
 
-  const curvedT = M.isCurved(pr);
+  const curvedT = pathCurved(list);
   const ev = evOf(t);
   const vals = values(list, ev);
 
@@ -301,6 +335,9 @@ function renderSide(t) {
       h('button', { title: 'Remove the selected points (Del); 3 stay', disabled: selection().length && list.length > 3 ? null : true, onclick: () => removePoints(t, selection()) }, '✕ Delete point'),
       h('button', { title: 'Insert a point after the selected one, half way to the next', disabled: st.sel != null && list[st.sel] ? null : true, onclick: () => insertAfter(t, st.sel) }, '✚ Insert after'))));
 
+  // Paths (v004.0): the outline and the holes of a profile
+  side.append(pathsGroup(t, pr));
+
   // Shape: what changes the whole outline
   side.append(group('Shape', null, h('div', { class: 'pe-grid' },
     h('button', { title: 'Move and scale the points (and the picture), with a preview: factors or expressions, lock ratio, fit to a largest X / Y, fixed point, dX / dY, align to 0', onclick: () => transformDialog(t, 'scale') }, '⇲ Move and scale…'),
@@ -309,7 +346,7 @@ function renderSide(t) {
     h('button', { title: 'Reverse the order of the points (the outline runs the other way)', onclick: () => transform(t, 'Reverse points', (pts) => pts.reverse(), false) }, '⇄ Reverse'),
     h('button', { title: 'Remove points that lie (almost) on the line through their neighbours', onclick: () => simplifyDialog(t) }, '⌁ Simplify…'),
     h('button', { title: 'Make the outline a wall of a given thickness (a hollow object once revolved), open at the top and/or the bottom', onclick: () => shellDialog(t) }, '◫ Shell…'),
-    h('button', { title: curvedT ? 'Replace the curves by the plain points written to the file (the curves are gone; Undo brings them back)' : 'No curves in this outline', disabled: curvedT ? null : true, onclick: () => app.commit(`Bake curves of ${t.name}`, (p) => M.bakeCurves(p, t.name)) }, '▦ Bake curves'))));
+    h('button', { title: M.isCurved(pr) ? 'Replace the curves by the plain points written to the file (the curves are gone; Undo brings them back)' : 'No curves in this outline', disabled: M.isCurved(pr) ? null : true, onclick: () => app.commit(`Bake curves of ${t.name}`, (p) => M.bakeCurves(p, t.name)) }, '▦ Bake curves'))));
 
   // Exchange: in and out as text
   side.append(group('Exchange', null, h('div', { class: 'pe-grid' },
@@ -324,13 +361,60 @@ function renderSide(t) {
 
 /** Every round point whose radius does not fit gets the radius that is used (the shape stays). */
 function fitRadii(t) {
-  const pr = profileOf(t);
-  const b = pr && M.isCurved(pr) ? M.bakedProfile(pr) : null;
+  const list = listIn(app.project, t);
+  const b = pathCurved(list) ? outlineOf(t, values(list, evOf(t))) : null;
   if (!b || !b.reduced.length) return;
   app.commit(`Fit the radii of ${t.name}`, (p) => {
-    const l = M.findProfile(p, t.name).points;
+    const l = listIn(p, t);
     // a hair under the radius that fits, so that it fits once written with 6 decimals
     for (const x of b.reduced) if (l[x.i]) l[x.i] = [l[x.i][0], l[x.i][1], `r${Math.floor(x.used * 1e4) / 1e4}`];
+  });
+}
+
+/** The Paths group: which path is edited, ＋ Hole, ✕ Hole (profiles only). */
+function pathsGroup(t, pr) {
+  const holes = pr ? (pr.holes || []).length : 0;
+  const sel = h('select', { title: 'The path the points, the table and the tools work on; the others are drawn dim', disabled: pr ? null : true },
+    h('option', { value: '0', selected: st.path === 0 ? 'selected' : null }, 'outline'),
+    ...Array.from({ length: holes }, (_, k) => h('option', { value: String(k + 1), selected: st.path === k + 1 ? 'selected' : null }, `hole ${k + 1}`)));
+  sel.addEventListener('change', () => { st.path = Number(sel.value); st.sel = null; st.multi = new Set(); renderSide(t); draw(); });
+  return group('Paths', pr ? (holes ? `${holes} hole${holes > 1 ? 's' : ''}, cut out of the outline` : 'one outline, no holes') : 'holes belong to profiles',
+    h('div', { class: 'pe-grid' }, sel,
+      h('button', { disabled: pr ? null : true, title: pr ? 'Add a hole (a small square in the middle of the outline) and edit it' : 'Holes belong to profiles: “Make profile…” first', onclick: () => addHole(t) }, '＋ Hole'),
+      h('button', { disabled: pr && st.path > 0 ? null : true, title: 'Remove the hole being edited (Undo brings it back)', onclick: () => removeHole(t) }, '✕ Hole')));
+}
+
+function addHole(t) {
+  const pr = profileOf(t);
+  if (!pr) return;
+  let outer;
+  try { outer = M.profilePaths(pr, evOf(t))[0]; } catch { outer = [[0, 0], [10, 10]]; }
+  // where it fits best: the point inside the outline farthest from its edges (a 24 × 24 search)
+  const xs = outer.map((q) => q[0]), ys = outer.map((q) => q[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  let c = [(x0 + x1) / 2, (y0 + y1) / 2], best = -1;
+  for (let i = 1; i < 24; i++) for (let j = 1; j < 24; j++) {
+    const q = [x0 + ((x1 - x0) * i) / 24, y0 + ((y1 - y0) * j) / 24];
+    if (!P2.pointInPolygon(q, outer)) continue;
+    const d = Math.min(...outer.map((a, k) => P2.segmentDistance(q, a, outer[(k + 1) % outer.length]).d));
+    if (d > best) { best = d; c = q; }
+  }
+  const s = Math.max(best > 0 ? best / 2 : Math.min(x1 - x0, y1 - y0) / 8, 0.25);
+  const sq = [[-s, -s], [s, -s], [s, s], [-s, s]].map(([x, y]) => [num(round6(c[0] + x)), num(round6(c[1] + y))]);
+  st.path = (pr.holes || []).length + 1;
+  st.sel = null; st.multi = new Set();
+  app.commit(`Add hole ${st.path} to ${pr.name}`, (p) => { const x = M.findProfile(p, t.name); x.holes = [...(x.holes || []), { points: sq }]; });
+}
+
+function removeHole(t) {
+  const pr = profileOf(t);
+  if (!pr || st.path < 1) return;
+  const k = st.path - 1;
+  st.path = 0; st.sel = null; st.multi = new Set();
+  app.commit(`Remove hole ${k + 1} of ${pr.name}`, (p) => {
+    const x = M.findProfile(p, t.name);
+    x.holes.splice(k, 1);
+    if (!x.holes.length) delete x.holes;
   });
 }
 
@@ -395,7 +479,7 @@ function markRow() {
   if (box && list) box.replaceWith(curveSection(t, list));
   // a folded table shows the selected point: a new selection, a new row
   const tb = side.querySelector('.pe-table');
-  if (tb && list && tb.dataset.open === '0' && tb.dataset.sel !== String(st.sel ?? '')) tb.replaceWith(tableBox(t, list, values(list, evOf(t)), M.isCurved(profileOf(t))));
+  if (tb && list && tb.dataset.open === '0' && tb.dataset.sel !== String(st.sel ?? '')) tb.replaceWith(tableBox(t, list, values(list, evOf(t)), pathCurved(list)));
   const del = side.querySelector('.pe-group .pe-grid button');
   if (del && list) {
     const [d, ins] = side.querySelectorAll('.pe-group:first-of-type .pe-grid button');
@@ -422,6 +506,25 @@ function checks(t, list, vals0) {
   out.push({ text: cross.length ? `${cross.length} crossing${cross.length === 1 ? '' : 's'} of edges (red): OpenSCAD may give a wrong shape` : 'no crossing edges', bad: !!cross.length });
   const dup = P2.duplicates(vals);
   if (dup.length) out.push({ text: `points ${dup.map(([a, b]) => `${a + 1} and ${b + 1}`).join(', ')} are at the same place`, bad: true });
+  // holes (v004.0): inside the outline, apart from each other
+  const pr = profileOf(t);
+  if (pr && pr.holes && pr.holes.length) {
+    let all = null;
+    try { all = M.profilePaths(pr, evOf(t)); } catch (e) { out.push({ text: `holes: ${e.message}`, bad: true }); }
+    if (all) {
+      const [outer, ...holes] = all;
+      const probs = [];
+      holes.forEach((hp, k) => {
+        if (P2.pathsCross(outer, hp) || !hp.every((q) => P2.pointInPolygon(q, outer))) probs.push(`hole ${k + 1} is not inside the outline`);
+        holes.forEach((hq, j) => {
+          if (j <= k) return;
+          if (P2.pathsCross(hp, hq) || P2.pointInPolygon(hq[0], hp) || P2.pointInPolygon(hp[0], hq)) probs.push(`holes ${k + 1} and ${j + 1} overlap`);
+        });
+      });
+      if (probs.length) for (const x of probs) out.push({ text: x, bad: true });
+      else out.push({ text: `${holes.length} hole${holes.length > 1 ? 's' : ''} inside the outline`, bad: false });
+    }
+  }
   if (usersOf(t).some((u) => u.type === 'revolve')) {
     const neg = vals0.map((v, i) => (v[0] < -1e-9 ? i + 1 : 0)).filter(Boolean);
     if (!neg.length && vals.some((v) => v[0] < -1e-9)) neg.push('of the curve');
@@ -468,6 +571,9 @@ function draw() {
       ctx.beginPath(); K.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke();
       // control points: a circle for smooth, a square for a corner
       R.forEach(([x, y], i) => { ctx.beginPath(); if (st.trace.result[i][2]) ctx.arc(x, y, 4, 0, Math.PI * 2); else ctx.rect(x - 3.5, y - 3.5, 7, 7); ctx.fill(); });
+      // the holes (v004.0), dashed
+      ctx.setLineDash([6, 4]);
+      for (const hc of st.trace.holeCurves || []) { const H = hc.map(toScreen); ctx.beginPath(); H.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke(); }
       ctx.restore();
     }
     drawCursors(C);
@@ -559,17 +665,23 @@ function draw() {
   }
   const ok = vals.map((v) => v || [0, 0]);
   const S = ok.map(toScreen);
-  const curved = M.isCurved(profileOf(t));
+  const curved = pathCurved(listIn(app.project, t));
   const outline = outlineOf(t, vals).points;
   const O = outline.map(toScreen);
-  // the outline, filled
+  // the outline, filled (v004.0: with the profile's other paths — the holes are cut out)
+  const others = otherPaths(t).map((l) => l.map(toScreen));
   if (O.length >= 3) {
     ctx.beginPath();
-    O.forEach(([sx, sy], i) => (i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy)));
-    ctx.closePath();
+    for (const L of [O, ...others]) { L.forEach(([sx, sy], i) => (i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy))); ctx.closePath(); }
     ctx.fillStyle = 'rgba(57, 255, 20, 0.10)';
     ctx.fill('evenodd');
   }
+  // the paths not being edited: dim
+  ctx.save();
+  ctx.strokeStyle = 'rgba(57, 255, 20, 0.45)';
+  ctx.lineWidth = 1.5;
+  for (const L of others) { ctx.beginPath(); L.forEach(([sx, sy], i) => (i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy))); ctx.closePath(); ctx.stroke(); }
+  ctx.restore();
   // the edges: crossing ones in red
   const bad = new Set(P2.crossings(outline).flat());
   O.forEach((a, i) => {
@@ -836,7 +948,7 @@ function deleteButton(t) {
 /** Delete the profile shown; the editor then follows the selection again. */
 function deleteShown(t) {
   if (deleteBlock(t)) return;
-  st.target = null; st.sel = null; st.multi = new Set();
+  st.target = null; st.sel = null; st.multi = new Set(); st.path = 0;
   app.commit(`Delete profile ${t.name}`, (p) => M.deleteProfile(p, t.name));
 }
 
@@ -867,7 +979,7 @@ async function newProfileDialog() {
     pts = cur.map((pt, i) => [num(round6((vals[i] || [0, 0])[0])), num(round6((vals[i] || [0, 0])[1])), ...pt.slice(2)]);
   } else pts = [[0, 0], [10, 0], [10, 10], [0, 10]].map(([x, y]) => [num(x), num(y)]);
   const curved = r.start === 'copy' && t.kind === 'profile' ? M.findProfile(app.project, t.name) : null;
-  st.target = { kind: 'profile', name: r.name };
+  st.target = { kind: 'profile', name: r.name }; st.path = 0;
   st.sel = null; st.multi = new Set();
   st.fitPending = true;
   app.commit(`New profile ${r.name}`, (p) => {
@@ -1114,18 +1226,20 @@ function setKinds(t, list, kind) {
 function transform(t, label, fn, numeric, axis = 'xy') {
   const list = listIn(app.project, t);
   const idx = axis === 'x' ? [0] : axis === 'y' ? [1] : [0, 1];
-  if (numeric && list.some((pt) => idx.some((k) => pt[k].t !== 'num'))) {
+  // a mirror changes every path of a profile, about the outline's centre (v004.0)
+  const lists = numeric ? allLists(app.project, t) : [list];
+  if (numeric && lists.some((l) => l.some((pt) => idx.some((k) => pt[k].t !== 'num')))) {
     app.message('warning', `${label}: some points hold expressions; this tool changes plain numbers only. Change those values in the table.`);
     return;
   }
   if (!numeric) { app.commit(label, (p) => { const l = listIn(p, t); const r = fn([...l]); l.splice(0, l.length, ...r); }); return; }
-  const vals = list.map((pt) => pt.map((e) => (e.t === 'num' ? e.v : 0)));
-  const xs = vals.map((v) => v[0]), ys = vals.map((v) => v[1]);
+  const valsOf = (l) => l.map((pt) => pt.map((e) => (e.t === 'num' ? e.v : 0)));
+  const base = valsOf(lists[0]);
+  const xs = base.map((v) => v[0]), ys = base.map((v) => v[1]);
   const c = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
-  const out = fn(vals, c);
+  const outs = lists.map((l) => fn(valsOf(l), c));
   app.commit(label, (p) => {
-    const l = listIn(p, t);
-    out.forEach(([x, y], i) => { if (idx.includes(0)) l[i][0] = num(round6(x)); if (idx.includes(1)) l[i][1] = num(round6(y)); });
+    allLists(p, t).forEach((l, j) => outs[j].forEach(([x, y], i) => { if (idx.includes(0)) l[i][0] = num(round6(x)); if (idx.includes(1)) l[i][1] = num(round6(y)); }));
   });
 }
 
@@ -1135,11 +1249,14 @@ function transform(t, label, fn, numeric, axis = 'xy') {
  * bottom to Y = 0). The picture can follow (its file is not changed: placement and steps).
  */
 async function transformDialog(t, focus = 'scale') {
-  const list = listIn(app.project, t);
+  // v004.0: the outline sets the sizes; every path (holes too) moves and scales with it
+  const lists = allLists(app.project, t);
+  const list = lists[0];
   if (!list) return;
   const key = imageKey(t), ref = refOf(key);
   const vals = values(list, evOf(t)).map((v) => v || [0, 0]);
-  const plain = list.every(isNumPt);
+  const holeVals = lists.slice(1).map((l) => values(l, evOf(t)).map((v) => v || [0, 0]));
+  const plain = lists.every((l) => l.every(isNumPt));
   const xs = vals.map((v) => v[0]), ys = vals.map((v) => v[1]);
   const max0 = [Math.max(...xs), Math.max(...ys)];
   const curved = t.kind === 'profile' && M.isCurved(M.findProfile(app.project, t.name));
@@ -1278,6 +1395,13 @@ async function transformDialog(t, focus = 'scale') {
       const kinds = list.map((pt) => pt[2]);
       outline(vals, kinds, '#2a8f18', null, 2);
       outline(pts, scaledKinds(kinds), '#39ff14', 'rgba(57, 255, 20, 0.10)', 2.5);
+      // the holes, now and after
+      const { shift: sh2, sc: sc2 } = compute();
+      holeVals.forEach((hv, j) => {
+        const hk = lists[j + 1].map((pt) => pt[2]);
+        outline(hv, hk, '#2a8f18', null, 1.5);
+        outline(hv.map(sc2).map((v) => [v[0] + sh2[0], v[1] + sh2[1]]), scaledKinds(hk), '#39ff14', 'rgba(11, 13, 12, 0.9)', 2);
+      });
       // the fixed point
       const c = S([st2.cx, st2.cy]);
       g.strokeStyle = '#ffc04d'; g.lineWidth = 2; g.beginPath(); g.arc(c[0], c[1], 6, 0, 2 * Math.PI); g.moveTo(c[0] - 10, c[1]); g.lineTo(c[0] + 10, c[1]); g.moveTo(c[0], c[1] - 10); g.lineTo(c[0], c[1] + 10); g.stroke();
@@ -1299,10 +1423,14 @@ async function transformDialog(t, focus = 'scale') {
   const { pts, shift, sc } = compute();
   const label = r.fx !== 1 || r.fy !== 1 ? (shift[0] || shift[1] ? 'Scale and move points' : 'Scale points') : 'Move points';
   const kinds = r.scaledKinds(list.map((pt) => pt[2]));
+  const holeOut = holeVals.map((hv) => hv.map(sc).map((v) => [v[0] + shift[0], v[1] + shift[1]]));
+  const holeKinds = lists.slice(1).map((l) => r.scaledKinds(l.map((pt) => pt[2])));
   app.commit(label + (r.pic ? ' and picture' : ''), (p) => {
-    const l = listIn(p, t);
-    if (plain) l.forEach((pt, i) => { l[i] = [num(round6(pts[i][0])), num(round6(pts[i][1])), ...(kinds[i] ? [kinds[i]] : [])]; });
-    else for (const pt of l) [0, 1].forEach((k) => { if (shift[k]) pt[k] = pt[k].t === 'num' ? num(round6(pt[k].v + shift[k])) : M.addExpr(pt[k], num(round6(shift[k]))); });
+    allLists(p, t).forEach((l, j) => {
+      const P = j ? holeOut[j - 1] : pts, K = j ? holeKinds[j - 1] : kinds;
+      if (plain) l.forEach((pt, i) => { l[i] = [num(round6(P[i][0])), num(round6(P[i][1])), ...(K[i] ? [K[i]] : [])]; });
+      else for (const pt of l) [0, 1].forEach((k) => { if (shift[k]) pt[k] = pt[k].t === 'num' ? num(round6(pt[k].v + shift[k])) : M.addExpr(pt[k], num(round6(shift[k]))); });
+    });
     const pr = p.pictures && p.pictures[key];
     if (r.pic && pr) movePictureRef(pr, r.fx, r.fy, sc, shift);
   });
@@ -1554,6 +1682,8 @@ function applyPerspective(t, worldPts, W, Hmm) {
 /** The outline becomes a wall of thickness t: Manifold's CrossSection offset. */
 async function shellDialog(t) {
   if (!app.manifold) { app.message('warning', 'Shell needs the geometry engine (Manifold), which is not loaded (yet).'); return; }
+  const prs = profileOf(t);
+  if (prs && prs.holes && prs.holes.length) { app.message('warning', 'Shell works on a profile without holes: remove them first (Paths → ✕ Hole), or shell a copy.'); return; }
   const list = listIn(app.project, t);
   const vals = values(list, evOf(t));
   if (vals.some((v) => !v)) { app.message('error', 'Shell: some points cannot be computed.'); return; }
@@ -2208,8 +2338,12 @@ function computeTrace(t, quick = false) {
   const tr = st.trace;
   const ref = refOf(tr.key);
   const m = PIC.objectMask(tr.grey, tr.w, tr.h, tr.threshold, !!(ref && ref.invert));
-  const loop = PIC.outerOutline(m, tr.w, tr.h);
+  // the holes too (v004.0): inner outlines, at least 4 × 4 traced pixels
+  const withHoles = traceHoles(t);
+  const found = PIC.outlineWithHoles(m, tr.w, tr.h, 16);
+  const loop = found ? found.outer : null;
   tr.result = null;
+  tr.holes = [];
   if (!loop) { tr.note = 'No object at this threshold.'; return; }
   let pts = loop.map(([x, y]) => [tr.x0 + x * tr.mm, tr.top - y * tr.mm]);
   const half = tr.part !== 'whole';
@@ -2233,6 +2367,22 @@ function computeTrace(t, quick = false) {
     tr.result = P2.simplifyClosed(pts, tol).map((i) => [r3(pts[i][0]), r3(pts[i][1])]);
   }
   if (tr.result.length < 3) { tr.result = null; tr.note = 'Too small an outline.'; }
+  // the holes: in the same frame (the right half: those at x > 0; the left half: mirrored)
+  if (tr.result && withHoles && found.holes.length) {
+    let skipped = 0;
+    const res = (profileOf(t) && profileOf(t).res) || CV.DEFAULT_RES;
+    for (const hl of found.holes) {
+      let hp = hl.map(([x, y]) => [tr.x0 + x * tr.mm, tr.top - y * tr.mm]);
+      if (tr.part === 'left') hp = hp.map(([x, y]) => [-x, y]).reverse();
+      if (half && hp.some(([x]) => x <= 0)) { skipped++; continue; }
+      const fit = traceSmooth(t) && !quick
+        ? CV.fitSmooth(hp, tol, { axis: false, res }).map(([x, y, k]) => (k ? [r3(x), r3(y), k] : [r3(x), r3(y)]))
+        : P2.simplifyClosed(hp, tol).map((i) => [r3(hp[i][0]), r3(hp[i][1])]);
+      if (fit.length >= 3) tr.holes.push(fit);
+    }
+    if (skipped) tr.note = `${tr.note ? `${tr.note}; ` : ''}${skipped} hole${skipped > 1 ? 's' : ''} on the axis left out`;
+  }
+  tr.holeCurves = tr.holes.map((hq) => (hq.some((p) => p[2]) ? CV.bake(hq, (profileOf(t) && profileOf(t).res) || CV.DEFAULT_RES).points : hq));
   // what is drawn: the curve the points make
   tr.curve = tr.result && tr.result.some((p) => p[2]) ? CV.bake(tr.result, (profileOf(t) && profileOf(t).res) || CV.DEFAULT_RES).points : tr.result;
 }
@@ -2255,6 +2405,8 @@ function traceSection(t) {
     h('option', { value: 'smooth', selected: traceSmooth(t) ? 'selected' : null }, 'smooth curves'),
     h('option', { value: 'corners', selected: traceSmooth(t) ? null : 'selected' }, 'corners'));
   pointsKind.addEventListener('change', () => { setPref('profileTraceSmooth', pointsKind.value === 'smooth'); computeTrace(t); draw(); updateTraceInfo(); });
+  const holesBox = h('input', { type: 'checkbox', checked: traceHoles(t), disabled: t.kind === 'profile' ? null : true });
+  holesBox.addEventListener('change', () => { setPref('profileTraceHoles', holesBox.checked); computeTrace(t); draw(); updateTraceInfo(); });
   const info = h('div', { class: 'note pe-trace-info' });
   const accept = h('button', { class: 'primary', title: 'Replace the points with the traced outline (Undo brings them back)', onclick: () => acceptTrace(t) }, '✓ Replace the points');
   box.append(
@@ -2262,11 +2414,12 @@ function traceSection(t) {
     h('div', { class: 'pe-res' }, h('label', { text: 'Tolerance' }), tol, h('label', { text: 'mm' })),
     h('div', { class: 'pe-res' }, h('label', { text: 'Part' }), part),
     h('div', { class: 'pe-res' }, h('label', { text: 'Points' }), pointsKind),
+    h('div', { class: 'pe-res' }, h('label', { class: 'mv-check', title: t.kind === 'profile' ? 'The inner outlines of the object become the profile’s holes' : 'Holes belong to profiles: “Make profile…” first' }, holesBox, ' with holes')),
     info,
     h('div', { class: 'pe-tools' }, accept, h('button', { onclick: () => { st.mode = null; st.trace = null; draw(); renderSide(t); } }, 'Cancel')));
   function updateTraceInfo() {
     const r = tr.result;
-    info.textContent = r ? `${r.length} points, ${fmt(Math.max(...r.map((p) => p[0])) - Math.min(...r.map((p) => p[0])))} × ${fmt(Math.max(...r.map((p) => p[1])) - Math.min(...r.map((p) => p[1])))} mm${tr.note ? ` — ${tr.note}` : ''}` : tr.note || 'No outline.';
+    info.textContent = r ? `${r.length} points${tr.holes && tr.holes.length ? `, ${tr.holes.length} hole${tr.holes.length > 1 ? 's' : ''}` : ''}, ${fmt(Math.max(...r.map((p) => p[0])) - Math.min(...r.map((p) => p[0])))} × ${fmt(Math.max(...r.map((p) => p[1])) - Math.min(...r.map((p) => p[1])))} mm${tr.note ? ` — ${tr.note}` : ''}` : tr.note || 'No outline.';
     info.classList.toggle('bad', !r);
     accept.disabled = r ? null : true;
   }
@@ -2291,17 +2444,24 @@ function tolField(t, after = null) {
   return tol;
 }
 
+/** Holes in the trace: a profile only (holes belong to profiles), as the user chose (v004.0). */
+const traceHoles = (t) => t.kind === 'profile' && (app.prefs.profileTraceHoles ?? true);
+
 /** Smooth points for the trace: a profile only (curves belong to profiles), as the user chose. */
 const traceSmooth = (t) => t.kind === 'profile' && (app.prefs.profileTraceSmooth ?? true);
 
 function acceptTrace(t) {
   const r = st.trace && st.trace.result;
   if (!r) return;
+  const holes = st.trace.holes || [];
+  const pts = (l) => l.map(([x, y, k]) => (k ? [num(x), num(y), k] : [num(x), num(y)]));
   st.mode = null; st.trace = null; st.sel = null; st.multi = new Set();
-  app.commit(`Profile from picture (${r.length} points)`, (p) => {
+  st.path = 0; // the outline and the holes are replaced together (v004.0)
+  app.commit(`Profile from picture (${r.length} points${holes.length ? `, ${holes.length} holes` : ''})`, (p) => {
     const l = listIn(p, t);
-    l.splice(0, l.length, ...r.map(([x, y, k]) => (k ? [num(x), num(y), k] : [num(x), num(y)])));
+    l.splice(0, l.length, ...pts(r));
     const pr = t.kind === 'profile' ? M.findProfile(p, t.name) : null;
+    if (pr && traceHoles(t)) { if (holes.length) pr.holes = holes.map((hq) => ({ points: pts(hq) })); else delete pr.holes; }
     if (pr && M.isCurved(pr) && !pr.res) pr.res = { ...CV.DEFAULT_RES };
     if (pr && !M.isCurved(pr)) delete pr.res;
   });

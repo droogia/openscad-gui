@@ -50,6 +50,7 @@ const vec = (v) => `[${v.map(print).join(', ')}]`;
 export function generate(p, { title = 'untitled', version = '', importPath = (f) => f, includes = [] } = {}) {
   CTX.importPath = importPath;
   CTX.modules = new Map((p.modules || []).map((m) => [m.id, m.name]));
+  CTX.holes = new Map((p.profiles || []).map((pr) => [pr.name, (pr.holes || []).length]));
   // loop variable of "mirror and keep the original", clear of every other name
   const taken = new Set(p.params.map((q) => q.name));
   const walkAll = (list) => list.forEach((x) => { if (x.variable) taken.add(x.variable); if (x.children) walkAll(x.children); });
@@ -128,7 +129,7 @@ export function generate(p, { title = 'untitled', version = '', importPath = (f)
       if (pr.note) for (const l of String(pr.note).split('\n')) out(`// ${l}`.trimEnd());
       const pic = pictureLine((p.pictures || {})[`profile:${pr.name}`]);
       if (pic) out(`// ${pic}`);
-      for (const l of profileLines(pr)) out(l);
+      for (const l of profileBlock(pr)) out(l);
     });
   }
 
@@ -329,14 +330,14 @@ function call(n, ind, lead) {
       if (n.twist) a.push(`twist = ${print(n.twist)}`);
       if (n.scaleTop) a.push(`scale = ${n.scaleTop[1] ? `[${print(n.scaleTop[0])}, ${print(n.scaleTop[1])}]` : print(n.scaleTop[0])}`);
       if (n.slices) a.push(`slices = ${print(n.slices)}`);
-      return [`${ind}${lead}linear_extrude(${a.join(', ')})`, ...shapeLines(n, ind + IND)];
+      return [`${ind}${lead}linear_extrude(${a.join(', ')})`, ...shapeLines(n, ind + IND, CTX.holes?.get(n.profile) || 0)];
     }
     case 'revolve': {
       const a = [];
       if (!(isNum(n.angle) && n.angle.v === 360)) a.push(`angle = ${print(n.angle)}`);
       if (n.fn) a.push(`$fn = ${print(n.fn)}`);
       a.push(...fafs(n));
-      return [`${ind}${lead}rotate_extrude(${a.join(', ')})`, ...shapeLines(n, ind + IND)];
+      return [`${ind}${lead}rotate_extrude(${a.join(', ')})`, ...shapeLines(n, ind + IND, CTX.holes?.get(n.profile) || 0)];
     }
     case 'text': {
       const t = [str(n.text), `size = ${print(n.size)}`];
@@ -379,6 +380,11 @@ function call(n, ind, lead) {
  *         [ 0.0, 29.6], [ 2.8, 33.0], …
  *     ];
  */
+/** A profile and its holes (v004.0: name_hole1, … after it), as written in the file. */
+export function profileBlock(pr, ind = '') {
+  return [...profileLines(pr, ind), ...(pr.holes || []).flatMap((hole, k) => profileLines({ name: `${pr.name}_hole${k + 1}`, points: hole.points, res: pr.res }, ind))];
+}
+
 export function profileLines(pr, ind = '') {
   // curves: the control points in a // @gui comment, the baked outline as the value
   if (pr.points.some((pt) => parseKind(pt[2])) && pr.points.every((pt) => isNum(pt[0]) && isNum(pt[1]))) {
@@ -409,11 +415,18 @@ export function profileLines(pr, ind = '') {
 
 /** polygon(profile); for a profile, else polygon([[x, y], ...]); (one point per line when long). */
 /** The 2D shape of a prism / revolved profile: the polygon, inside offset() when it has one (v004.0). */
-function shapeLines(n, ind) {
-  if (!n.offset) return polygonLines(n, ind);
+function shapeLines(n, ind, holes = 0) {
+  if (!n.offset) return holeLines(n, ind, holes);
   const o = n.offset;
   const call = o.mode === 'r' ? `offset(r = ${print(o.v)})` : `offset(delta = ${print(o.v)}${o.mode === 'chamfer' ? ', chamfer = true' : ''})`;
-  return [`${ind}${call}`, ...polygonLines(n, ind + IND)];
+  return [`${ind}${call}`, ...holeLines(n, ind + IND, holes)];
+}
+
+/** A profile with holes (v004.0): difference() { polygon(name); polygon(name_hole1); … } */
+function holeLines(n, ind, holes) {
+  if (!holes || !n.profile) return polygonLines(n, ind);
+  return [`${ind}difference() {`, `${ind}${IND}polygon(${n.profile});`,
+    ...Array.from({ length: holes }, (_, k) => `${ind}${IND}polygon(${n.profile}_hole${k + 1});`), `${ind}}`];
 }
 
 function polygonLines(n, ind) {
@@ -468,6 +481,7 @@ export function statementOf(n) {
  */
 export function moduleSource(p, node, opts) {
   CTX.modules = new Map((p.modules || []).map((m) => [m.id, m.name]));
+  CTX.holes = new Map((p.profiles || []).map((pr) => [pr.name, (pr.holes || []).length]));
   const taken = new Set([...opts.args.map((a) => a.name), ...opts.locals.map((l) => l.name), ...(opts.profiles || []).map((x) => x.name)]);
   const walkAll = (list) => list.forEach((x) => { if (x.variable) taken.add(x.variable); if (x.children) walkAll(x.children); });
   walkAll([node]);
@@ -488,7 +502,7 @@ export function moduleSource(p, node, opts) {
   for (const a of opts.args) out(`//  @gui arg    ${a.name.padEnd(w)}  number${a.help ? `  ${a.help}` : ''}`);
   out(`module ${opts.name}(${opts.args.map((a) => `${a.name} = ${formatNumber(a.value)}`).join(', ')}) {`);
   for (const l of opts.locals) out(`${IND}${l.name} = ${print(l.expr)};`);
-  for (const pr of opts.profiles || []) for (const l of profileLines(pr, IND)) out(l);
+  for (const pr of opts.profiles || []) for (const l of profileBlock(pr, IND)) out(l);
   if (opts.locals.length || (opts.profiles || []).length) out('');
   const clone = { ...node, translate: [num(0), num(0), num(0)], rotate: [num(0), num(0), num(0)], visible: true };
   emit(clone, IND, (t) => out(t), false);

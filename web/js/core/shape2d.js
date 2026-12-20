@@ -18,7 +18,7 @@ export function offsetContours(wasm, contours, mode, d, frags = () => 32) {
   const own = [];
   const keep = (x) => { own.push(x); return x; };
   try {
-    const cs = keep(new CrossSection(contours, 'Positive'));
+    const cs = keep(new CrossSection(contours, 'EvenOdd'));
     const segs = mode === 'r' ? Math.max(frags(Math.abs(d)), 3) : 4;
     // OpenSCAD's delta keeps sharp corners however sharp (a large miter limit)
     const out = keep(cs.offset(d, JOIN[mode] || 'Round', mode === 'delta' ? 1e6 : 2, segs));
@@ -38,7 +38,7 @@ function meshOf(m) {
 /** linear_extrude of several contours: opt { twist (clockwise, as OpenSCAD), scale: [x, y], slices }. */
 export function extrudeContours(wasm, contours, h, center, opt = {}) {
   const { CrossSection, Manifold } = wasm;
-  const cs = new CrossSection(contours, 'Positive');
+  const cs = new CrossSection(contours, 'EvenOdd');
   try {
     const twist = opt.twist || 0, scale = opt.scale || [1, 1];
     const plain = !twist && scale[0] === 1 && scale[1] === 1;
@@ -57,7 +57,7 @@ export function revolveContours(wasm, contours, angle = 360, frags = () => 32) {
   const full = Math.abs(angle) >= 360;
   const all = Math.max(frags(maxX), 3);
   const steps = full ? all : Math.max(Math.floor((all * Math.abs(angle)) / 360 + 1e-9), 1);
-  const cs = new CrossSection(contours, 'Positive');
+  const cs = new CrossSection(contours, 'EvenOdd');
   try {
     // Manifold's revolve turns the XY outline (x: radius, y: height) around Y and puts Y
     // on Z; segments for a full turn
