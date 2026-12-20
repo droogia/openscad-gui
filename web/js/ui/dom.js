@@ -102,6 +102,9 @@ export function formDialog(title, build, okLabel = 'OK') {
 export function popupMenu(x, y, items) {
   document.querySelectorAll('.popup-menu').forEach((m) => m.remove());
   const menu = h('div', { class: 'popup-menu', role: 'menu' });
+  // Windows sends the right button's contextmenu after the release, when this menu is already
+  // under the pointer: the WebView's own menu (Back, Refresh, Print…) must not open over it
+  menu.addEventListener('contextmenu', (e) => e.preventDefault());
   const close = () => { menu.remove(); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', esc, true); };
   const away = (e) => { if (!menu.contains(e.target)) close(); };
   const esc = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
