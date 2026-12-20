@@ -123,8 +123,8 @@ click one to go back (or forward) several steps at once.
 
 - **Sizes, translation, rotation**, and per type: radius / diameter, Centered, `$fn`
   (`$fa` / `$fs` when a file has them), a loop's variable and values, the points of a
-  prism, the text and font, the arguments of a library shape, **Edit code…** for OpenSCAD
-  code objects.
+  prism (▸ / ▾ folds the list; folded at first above 12 points), the text and font, the
+  arguments of a library shape, **Edit code…** for OpenSCAD code objects.
 - For every object: **Note** (comment lines written above it), **Color** (OpenSCAD
   `color()`), **Show when** (a condition), **Modifier** (`#` highlight, `%` background),
   Visible, and Locked for groups.
@@ -202,6 +202,8 @@ objects can share one profile: change its points and they all follow.
   to select the users), **✎** (the Profile tab), **⋯** (the points as text: paste OpenSCAD
   text or two columns from a spreadsheet, decimal commas accepted), delete when unused,
   **+ Add profile…**.
+- **In the Profile tab**: **＋ New profile…** (a 10 × 10 square or a copy of the one shown)
+  and **✕ Delete profile** (greyed while an object uses it).
 - Values may be expressions of parameters (`[wall + 2, h]`); a profile and a parameter
   cannot have the same name.
 - In the file, profiles come after the parameters, under `/* [Hidden] */` (the Customizer
@@ -220,20 +222,34 @@ the objects follow while you drag.
 | Drag a point | Move it (snap: the step in the bar; Alt: no snap); the 3D view follows |
 | Click an edge | Add a point there (and drag it) |
 | Ctrl+click | Add a point to the selection, or take it out (also on the table's numbers) |
+| Shift+click | Select the points from the last one clicked to this one, the shorter way round |
+| Shift+drag on the background | Select the points inside a rectangle (Ctrl+Shift: added) |
+| Ctrl+A | Select all the points |
 | Drag one of several selected | Move them together |
 | Del, Tab, arrows | Remove the selected points (3 stay), next point, nudge by the snap step (Shift: ×10) |
-| S / C | Smooth / corner |
-| Wheel, right-drag or drag the background | Zoom about the cursor, pan |
+| S / C / R | Smooth / corner / Fillet… |
+| Right-click | A menu: on a point (corner, smooth, Round…, Fillet…, Insert a point after, Make it point 1, Delete), on an edge (Add a point here, Select both ends), on the view (Fit, Select all, Move and scale…, New / Delete profile, Paste picture) |
+| Right-drag, Ctrl+Shift+drag | Move the reference picture alone |
+| Wheel, drag the background | Zoom about the cursor, pan |
 | F | Fit the outline and the picture |
-| Ctrl+Shift+drag | Move the reference picture alone |
 | Esc | End a tool, deselect |
 
 A point holding an expression is drawn hollow and changed in the table only. Under the
 table: the **kind** of the selected points (corner / smooth / round + radius; greyed with
 none selected), the **checks** (crossing edges in red, no area, two points at the same
-place, x < 0 for a revolved profile) and the **tools**: Reverse, Mirror X / Y, Move…,
-Scale…, Copy (OpenSCAD text), Paste…, Simplify… (tolerance), **Shell…**, Bake curves,
+place, x < 0 for a revolved profile) and the **tools**: Reverse, Mirror X / Y, **Move… /
+Scale…**, Copy (OpenSCAD text), Paste…, Simplify… (tolerance), **Shell…**, Bake curves,
 Make profile….
+
+**Move… and Scale…** open one dialog, with a preview of the outline now and after:
+- *Scale*: factors X and Y (numbers or expressions such as `3/4`), 🔗 *Lock ratio*
+  (changing one changes the other), *Fit to max* (the largest X or Y to reach), the
+  *fixed point* that stays in place;
+- *Move* by dX, dY; *Align* the left edge to X = 0 and / or the bottom to Y = 0;
+- *Picture*: the reference picture moves and scales too (its placement only).
+
+Scale, then move, then align; round radii scale with the outline. Nothing changes until
+**Apply**. With points holding expressions, only Move and Align.
 
 ### Curves
 
@@ -251,6 +267,12 @@ vase = [
 ];
 ```
 
+A round point needs straight edges: next to a smooth point it is refused (no point
+changes, the reason is in Messages). **◜ Fillet…** (R, or the right-click menu) rounds the
+selected corners by a **distance**: a corner point is added on each edge at that distance
+(on the straight line to the neighbour, whatever its kind), and the corner becomes round
+with the radius whose arc ends on them. The distance is cut to half the shorter edge.
+
 A profile with curves holds plain numbers. If its points are edited by hand so that they
 no longer match the comment, it is read as plain points, with a warning. **Bake curves**
 turns the curves into plain points; **Make inline** gives an object the baked outline.
@@ -267,8 +289,23 @@ opening. Undo brings the outline back.
 ### Reference picture
 
 A photo or a scan behind the points, to trace an outline (Picture section of the tab).
-**Load…**, **drop** a PNG / JPEG on the tab, or **Ctrl+V** / **📋 Paste**. The picture is
-kept in the `.scadgui.json` (not in the `.scad`); every change to it can be undone.
+**Load…**, **drop** a PNG / JPEG on the tab, or **Ctrl+V** / **📋 Paste**.
+
+The picture file is **never changed**: the project refers to it (relative to the project
+folder when it is inside it, with its full path as a fallback), and Perspective, Crop,
+Rotate, Straighten and the aspect correction are **steps** applied on screen, replayed
+when the project is opened. So the same file can serve several projects. For a profile,
+the picture, its placement and its steps are written in the `.scad` too, above the
+profile:
+
+```
+// @gui picture {"file":"scans/knob.png","x":-12.3,"y":-4,"mm":0.084667,"ops":[…],…}
+```
+
+A **pasted** picture has no file: the desktop app saves it in the project folder as
+`picture-YYYYMMDD-HHMMSS.png` (at the first save when the project has none yet). The
+browser version keeps pasted and loaded pictures in the `.scadgui.json`. Every change to a
+picture can be undone.
 
 | Tool | What it does |
 |---|---|
@@ -282,8 +319,8 @@ kept in the `.scadgui.json` (not in the `.scad`); every change to it can be undo
 | ⌖ Find axis | The mirror axis of the object (magenta), with its symmetry % |
 | ⟂ Straighten | Turn the picture so the axis is vertical (or horizontal) |
 | Axis → Z, Base → 0 | Put the axis on x = 0, the object's lowest point on y = 0 |
-| ◩ Profile from picture | Trace the object's outline: threshold (automatic to start), invert, tolerance, the right half / the left half (mirrored) closed along Z, or the whole outline; smooth points or corners; preview in orange; *Replace the points* |
-| 💾 Save picture… | A PNG with its dpi written in it (the project folder first) |
+| ◩ Profile from picture | Trace the object's outline: tolerance (set beside the button, before tracing), threshold (automatic to start), invert, the right half / the left half (mirrored) closed along Z, or the whole outline; smooth points or corners; preview in orange; *Replace the points* |
+| 💾 Save picture… | A PNG of the picture as shown, with its dpi written in it (the project folder first); it then becomes the picture's file |
 
 A typical revolved object from a photo: Load → ⊡ Perspective or ⊞ Cursors (or a scan's
 own dpi) → ⌖ Find axis → ⟂ Straighten → Axis → Z → Base → 0 → ◩ Profile from picture →
@@ -340,7 +377,9 @@ own dpi) → ⌖ Find axis → ⟂ Straighten → Axis → Z → Base → 0 → 
   drop-down list `[10, 20:Medium, 30]` (texts too: `[base, lid:The lid, both]`). They are
   written as the comments OpenSCAD's Customizer reads (`size = 20; // [10:0.5:25]`).
 - **⋯** also sets the parameter's Customizer **group** (`/* [Sizes] */`), shown as a
-  heading. Offsets and Quality (`$fn`, `$fa`, `$fs`) have their own groups.
+  heading. Offsets and Quality (`$fn`, `$fa`, `$fs`) have their own groups. A new project
+  starts with `$fn = 120`, `$fa = 3`, `$fs = 0.5` (with `$fn` above 0, OpenSCAD ignores the
+  other two).
 
 ### Parameter sets
 

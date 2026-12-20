@@ -64,6 +64,8 @@ Notes for whoever continues the development (a person or a new Claude session).
 - [26. Curves — v003.0](#26-curves--v0030)
 - [27. Reference pictures — v003.0](#27-reference-pictures--v0030)
 - [28. Profile from a picture, Shell — v003.0](#28-profile-from-a-picture-shell--v0030)
+- [29. Pictures as file references — v003.0](#29-pictures-as-file-references--v0030)
+- [30. Editing profiles: Fillet, Move and scale, menus, selection — v003.0](#30-editing-profiles-fillet-move-and-scale-menus-selection--v0030)
 
 ## 1. Technology
 
@@ -634,6 +636,8 @@ and by the parametric snapping (always checked against OpenSCAD's real mesh).
 
 ## 27. Reference pictures — v003.0
 
+(a and b as of dev3–dev9; dev10 replaced the stored pixels with a file and steps: §29.)
+
 - a) **Storage**: `project.pictures[key]` (`'profile:name'` / `'node:id'`) holds the
   placement and the rest (`id, w, h, mm, x, y, opacity, name, dpi?, axis?, file?,
   invert?`): part of the project, so Undo covers every picture change (`imageChanged`
@@ -680,3 +684,56 @@ and by the parametric snapping (always checked against OpenSCAD's real mesh).
   opening, offset inwards (miter), a thicker bottom by cutting the inside, subtracted
   from the outline, cut at x = 0 again; the largest piece; a ring (prism outline closed
   all round) is refused; points within 0.01 mm of a line are dropped.
+
+## 29. Pictures as file references — v003.0
+
+- a) **Record**: `project.pictures[key] = { src, ops, id, w, h, mm, x, y, opacity, name,
+  dpi?, axis?, invert?, save? }`. `src` is `{ file, abs }` (a PNG / JPEG file, `file`
+  relative to the project folder when inside it, `abs` its full path as a fallback) or
+  `{ data }` (a copy in `app.pictureData`, saved in the `.scadgui.json`: the browser, or a
+  pasted picture before the project has a folder). The file is never written.
+- b) **Steps** (`ops`, replayed in order by `applyOp`): `persp {H, box}` (inverse
+  homography and output box, bilinear), `crop {x, y, w, h}`, `turn {deg}`, `stretch {h}`
+  (square pixels after the cursors, or Move and scale with different factors), `flip
+  {x, y}` (negative factors). Pixel coordinates refer to the canvas at that step, so a
+  stored copy is kept at the size it was edited at (≤ 3000 px) and a file is used at full
+  size. `sources` caches the decoded sources (or 'loading' / 'missing'), `originals` the
+  results by `id` (a new id per change, so Undo finds the old one; a miss replays).
+- c) **Loading**: desktop Load… uses `openDialog` (a path); a dropped file has its path; a
+  paste is written as `picture-YYYYMMDD-HHMMSS.png` in the project folder, or kept as
+  `{ data }` with `save: true` and written by `flushPictures` before the next save
+  (`app.flushPictures`, called by `writeAll`, which also makes paths relative when the
+  project moved). Save picture writes the shown picture with its dpi and makes it the
+  source (`ops` emptied).
+- d) **In the `.scad`** (`core/picref.js`): above a profile, `// @gui picture {JSON}` with
+  `file, abs, name, x, y, mm, w, h, opacity, ops, dpi, axis` (6 decimals, the homography
+  kept whole); only for a picture with a file. `scadimport` reads it back into
+  `project.pictures` (the `.scadgui.json` wins when there is one). An object's own points
+  keep their picture in the `.scadgui.json` only.
+- e) **Older projects**: a record without `src` is read as `{ data: id }` with no steps.
+
+## 30. Editing profiles: Fillet, Move and scale, menus, selection — v003.0
+
+- a) **Fillet** (`curves.filletCorners`): for each selected corner, a corner point on each
+  edge at distance d (cut to half the shorter edge) on the straight line to the
+  neighbour, whatever its kind; the corner becomes `r = d · tan(α/2)`, α the angle between
+  the edges, so the arc ends on the new points. Refused: not a corner, edges in line. Two
+  corners cut on a shared edge share its midpoint. `bake` accepts a round that fits with
+  6-decimal rounding.
+- b) **Kind rule** (`curves.kindProblems`): a round point next to a smooth one. A change of
+  kinds that adds a problem is refused whole, with the reason in Messages.
+- c) **Move and scale** (`transformDialog`): factors parsed as expressions (`app.ev`), lock
+  ratio (pref `profileLockScale`), fit to the largest X / Y (`f = (target − c) / (max −
+  c)`), fixed point, dX / dY, align min X / min Y to 0; scale → move → align. Round radii
+  × √|fx·fy|. Picture too (`movePictureRef`): the frame through the same scale, a flip /
+  stretch step when needed, the axis transformed. Preview on a canvas fitted to the
+  outlines. Points with expressions: move and align only (`addExpr`).
+- d) **Mouse**: right button down → a click opens `popupMenu` (`dom.js`; it blocks
+  `contextmenu`, which Windows sends after the release, over the menu), a drag moves the
+  picture alone (or pans without one). Shift+click: range the shorter way round
+  (`rangeTo`); Shift+drag on the background: rectangle (`boxSelect`); Ctrl+A.
+- e) **Profiles in the tab**: ＋ New profile… (a square or a copy, with the same curve
+  settings) and ✕ Delete profile (refused while used: `profileUsers`).
+- f) **Also**: `guiNewProject` (`$fn` 120, `$fa` 3, `$fs` 0.5; the core's `newProject` is
+  unchanged for the tests), the Properties point list folds (pref `propsPointsOpen`,
+  null: open up to 12 points), the trace tolerance next to ◩ Profile from picture.

@@ -16,13 +16,14 @@ stays the engine for rendering and export.
 - Live: https://droogia.github.io/openscad-gui/
 
 CURRENT STATE
-- Stable version: v002.5 (released; I use its openscad-gui.exe for real work, so it must
-  stay untouched). v003.0 is being tested as v003.0-devN pre-releases
-  (openscad-gui-dev.exe); once I have tested it, v003.0 is only a version bump.
-- v003.0 adds profiles (named lists of points for prisms and revolved profiles), the
-  Profile tab (2D editor with curves: smooth and rounded points), Shell, and reference
-  pictures (scan dpi, crop, perspective, measuring cursors, mirror axis, profile traced
-  from a picture). IMPLEMENTATION.md §24–§28.
+- Stable version: v003.0 (released; I use its openscad-gui.exe for real work, so it must
+  stay untouched). Test builds of the next round are vNNN.N-devN pre-releases
+  (openscad-gui-dev.exe).
+- v003.0 added profiles (named lists of points for prisms and revolved profiles), the
+  Profile tab (2D editor with curves: smooth and rounded points, Fillet, Move and scale,
+  right-click menus, range / rectangle selection), Shell, and reference pictures (a file
+  referred to, never changed; scan dpi, crop, perspective, measuring cursors, mirror axis
+  as replayed steps; profile traced from a picture). IMPLEMENTATION.md §24–§30.
 - It opens hand-written .scad files. Parameter sets (OpenSCAD's name.json), Customizer
   groups/lists, conditions (if/else, ternaries), "Show this branch", notes and the file
   comment, reload when files change on disk, and a view snapshot all work.
@@ -32,7 +33,7 @@ CURRENT STATE
 
 BEFORE ANYTHING ELSE
 1. Clone the repo and read IMPLEMENTATION.md, starting with "Working on this project",
-   then the version sections (§24–§28 are the recent ones), then README.md and
+   then the version sections (§24–§30 are the recent ones), then README.md and
    tools/README.md.
 2. Run npm test (Node 22.2+; install OpenSCAD in the sandbox for the geometry tests).
 3. Tell me in a few lines what you understood, then wait for my description of the new
