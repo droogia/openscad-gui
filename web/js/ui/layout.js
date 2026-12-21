@@ -214,7 +214,7 @@ export function cmdState() {
     undo: !locked && app.history.past.length > 0,
     redo: !locked && app.history.future.length > 0,
     addCube: !locked, addCylinder: !locked, addSphere: !locked,
-    addTorus: !locked, addPrism: !locked, addRegular: !locked, addRevolve: !locked, addText: !locked, addImport: !locked,
+    addTorus: !locked, addPrism: !locked, addRegular: !locked, addRevolve: !locked, addText: !locked, addImport: !locked, addDrawing: !locked, addSurface: !locked,
     wrapUnion: !locked && sel > 0, wrapDifference: !locked && sel > 1, wrapIntersection: !locked && sel > 1, wrapGroup: !locked && sel > 0,
     wrapFor: !locked && sel > 0, pattern: !locked && sel > 0,
     wrapHull: !locked && sel > 0, wrapMinkowski: !locked && sel > 1, wrapMirror: !locked && sel > 0, wrapScale: !locked && sel > 0,
@@ -311,7 +311,7 @@ export function renderInfo() {
 }
 
 export const ICONS = {
-  cube: '▣', cylinder: '⌭', sphere: '◯', torus: '◎', prism: '⬠', revolve: '⏚', text: 'T', import: '⇩', libcall: '❏', code: '{}',
+  cube: '▣', cylinder: '⌭', sphere: '◯', torus: '◎', prism: '⬠', revolve: '⏚', text: 'T', import: '⇩', drawing: '✎', surface: '▦', libcall: '❏', code: '{}',
   group: '⊞', union: '∪', difference: '∖', intersection: '∩', for: '∀', hull: '⬡', minkowski: '⊕', mirror: '⇋', scale: '⤢', resize: '⤡', module: '❖', instance: '⧈',
 };
 

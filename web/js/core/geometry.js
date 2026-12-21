@@ -335,9 +335,9 @@ export function extrudeMesh(pts, h, center, opt = {}) {
     const lo = rings[s], hi = rings[s + 1];
     for (let i = 0; i < ccw.length; i++) {
       const j = (i + 1) % ccw.length;
-      // the diagonal OpenSCAD uses for a twist (the quads are not flat)
-      b.tri(lo[i], lo[j], hi[j]);
-      b.tri(lo[i], hi[j], hi[i]);
+      // OpenSCAD splits each (non-flat) quad along its shorter diagonal
+      const P = b.positions, d2 = (u, v) => (P[3 * u] - P[3 * v]) ** 2 + (P[3 * u + 1] - P[3 * v + 1]) ** 2 + (P[3 * u + 2] - P[3 * v + 2]) ** 2;
+      if (d2(lo[j], hi[i]) < d2(lo[i], hi[j]) - 1e-9) { b.tri(lo[i], lo[j], hi[i]); b.tri(lo[j], hi[j], hi[i]); } else { b.tri(lo[i], lo[j], hi[j]); b.tri(lo[i], hi[j], hi[i]); }
     }
   }
   return { positions: b.positions, indices: b.indices };
@@ -607,4 +607,50 @@ export function rotationBetween(a, b) {
   const m = identity();
   for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) m[j * 4 + i] = R[i][j];
   return m;
+}
+
+/**
+ * OpenSCAD's surface() of a picture (v004.0): each pixel a point at x = column,
+ * y = h − 1 − row, z = grey × 100 (grey 0..1, rows from the top; invert, as OpenSCAD
+ * 2021: z = 100 / 255 − grey × 100),
+ * each cell 4 triangles meeting at the mean of its corners, closed by sides and a bottom 1
+ * below the lowest point. center: x and y about 0.
+ */
+export function heightMapMesh(w, h, grey, invert = false, center = false) {
+  const b = meshBuilder();
+  const z = (i, j) => {
+    const g = grey[j * w + i];
+    return invert ? -g * 100 + 100 / 255 : g * 100;
+  };
+  const ox = center ? (w - 1) / 2 : 0, oy = center ? (h - 1) / 2 : 0;
+  const X = (i) => i - ox, Y = (j) => h - 1 - j - oy;
+  let lo = Infinity;
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) lo = Math.min(lo, z(i, j));
+  const base = lo - 1;
+  const top = new Int32Array(w * h);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) top[j * w + i] = b.add([X(i), Y(j), z(i, j)]);
+  for (let j = 0; j + 1 < h; j++) {
+    for (let i = 0; i + 1 < w; i++) {
+      // corners: a top-left, b top-right, c bottom-right, d bottom-left (y up: row j above j+1)
+      const a = top[j * w + i], bb = top[j * w + i + 1], c = top[(j + 1) * w + i + 1], d = top[(j + 1) * w + i];
+      const m = b.add([X(i) + 0.5, Y(j) - 0.5, (z(i, j) + z(i + 1, j) + z(i + 1, j + 1) + z(i, j + 1)) / 4]);
+      b.tri(a, d, m); b.tri(d, c, m); b.tri(c, bb, m); b.tri(bb, a, m);
+    }
+  }
+  // the sides and the bottom
+  const ring = [];
+  for (let i = 0; i < w; i++) ring.push([i, h - 1]);
+  for (let j = h - 2; j >= 0; j--) ring.push([w - 1, j]);
+  for (let i = w - 2; i >= 0; i--) ring.push([i, 0]);
+  for (let j = 1; j < h - 1; j++) ring.push([0, j]);
+  const low = ring.map(([i, j]) => b.add([X(i), Y(j), base]));
+  for (let k = 0; k < ring.length; k++) {
+    const k2 = (k + 1) % ring.length;
+    const [i1, j1] = ring[k], [i2, j2] = ring[k2];
+    const t1 = top[j1 * w + i1], t2 = top[j2 * w + i2];
+    b.tri(t1, low[k], low[k2]); b.tri(t1, low[k2], t2);
+  }
+  const c0 = b.add([X(0) + (w - 1) / 2, Y(h - 1) + (h - 1) / 2, base]);
+  for (let k = 0; k < ring.length; k++) b.tri(low[(k + 1) % ring.length], low[k], c0);
+  return { positions: b.positions, indices: b.indices };
 }

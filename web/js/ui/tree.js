@@ -4,7 +4,7 @@ import { h } from './dom.js';
 import * as M from '../core/model.js';
 import { print } from '../core/expr.js';
 
-const ICON = { cube: '▣', cylinder: '⌭', sphere: '◯', torus: '◎', prism: '⬠', revolve: '⏚', text: 'T', import: '⇩', group: '⊞', union: '∪', difference: '∖', intersection: '∩', for: '∀', hull: '⬡', minkowski: '⊕', mirror: '⇋', scale: '⤢', resize: '⤡', module: '❖', instance: '⧈', libcall: '❏', code: '{}' };
+const ICON = { cube: '▣', cylinder: '⌭', sphere: '◯', torus: '◎', prism: '⬠', revolve: '⏚', text: 'T', import: '⇩', drawing: '✎', surface: '▦', group: '⊞', union: '∪', difference: '∖', intersection: '∩', for: '∀', hull: '⬡', minkowski: '⊕', mirror: '⇋', scale: '⤢', resize: '⤡', module: '❖', instance: '⧈', libcall: '❏', code: '{}' };
 const collapsed = new Set();
 let dragIds = null;
 

@@ -548,6 +548,18 @@ function convertOne(ctx, st, scope) {
       nameFromComments(imp, ch[0]);
       return hide(imp);
     }
+    // v004.0: scale([sx / (w - 1), sy / (h - 1), depth / 100]) surface(…) → a height map
+    if (ch.length === 1 && ch[0].k === 'call' && ch[0].name === 'surface' && !ch[0].mods) {
+      const n = surfaceOf(ctx, ch[0]);
+      const per = (e) => (e.t === 'bin' && e.op === '/' && isNum(e.b) && e.b.v >= 1 ? { size: e.a, px: e.b.v + 1 } : isNum(e) && e.v === 1 ? { size: null } : null);
+      const sx = per(f[0]), sy = per(f[1]);
+      const dz = f[2].t === 'bin' && f[2].op === '/' && isNum(f[2].b) && f[2].b.v === 100 ? f[2].a : null;
+      if (!sx || !sy || !dz || !!sx.size !== !!sy.size) throw new Opaque();
+      n.depth = dz;
+      if (sx.size) { n.size = [sx.size, sy.size]; n.px = [sx.px, sy.px]; }
+      nameFromComments(n, ch[0]);
+      return hide(n);
+    }
     const n = M.makeNode(p, 'scale');
     Object.assign(n, { factor: f, children: kids() });
     return hide(n);
@@ -634,6 +646,7 @@ function convertOne(ctx, st, scope) {
     if (!/\.stl$/i.test(n.file)) throw new Opaque();
     return hide(n);
   }
+  if (name === 'surface') { const n = surfaceOf(ctx, st); n.depth = num(100); return hide(n); }
   if (name === 'linear_extrude') return hide(convertExtrude(ctx, st, scope));
   if (name === 'rotate_extrude') return hide(convertRevolve(ctx, st, scope));
 
@@ -756,6 +769,23 @@ function convertExtrude(ctx, st, scope) {
   const extra = a.twist != null || a.slices != null || a.scale != null;
   const off = offsetOf(ctx, c, scope);
   if (off) c = off.inner;
+  // v004.0: an SVG / DXF drawing, extruded
+  if (c.name === 'import') {
+    const ia = argsOf(c, ['file']);
+    only(ia, ['file', 'convexity']);
+    const file = strLit(ia.file);
+    if (!/\.(svg|dxf)$/i.test(file) || c.children) throw new Opaque();
+    const n = M.makeNode(p, 'drawing');
+    Object.assign(n, { file, h: a.height != null ? expr(ctx, a.height, scope) : num(100), center: a.center != null ? bool(a.center) : false });
+    if (a.twist != null) n.twist = expr(ctx, a.twist, scope);
+    if (a.slices != null) n.slices = expr(ctx, a.slices, scope);
+    if (a.scale != null) {
+      const sc = String(a.scale).trim();
+      if (sc.startsWith('[')) { const xy = splitTop(sc.slice(1, -1)); if (xy.length !== 2) throw new Opaque(); n.scaleTop = [expr(ctx, xy[0], scope), expr(ctx, xy[1], scope)]; } else n.scaleTop = [expr(ctx, sc, scope), null];
+    }
+    if (off) n.offset = off.offset;
+    return n;
+  }
   const h = a.height != null ? expr(ctx, a.height, scope) : num(100);
   const center = bool(a.center);
   if (c.name === 'text') {
@@ -825,6 +855,17 @@ function convertRevolve(ctx, st, scope) {
   throw new Opaque();
 }
 
+/** surface(file, center, invert) of a PNG → a height map node (v004.0). */
+function surfaceOf(ctx, c) {
+  const a = argsOf(c, ['file', 'center', 'invert', 'convexity']);
+  only(a, ['file', 'center', 'invert', 'convexity']);
+  const file = strLit(a.file);
+  if (!/\.png$/i.test(file) || c.children) throw new Opaque();
+  const n = M.makeNode(ctx.p, 'surface');
+  Object.assign(n, { file, center: bool(a.center), invert: bool(a.invert) });
+  return n;
+}
+
 /**
  * offset(r) / offset(delta[, chamfer]) around a single polygon (v004.0) → { offset, inner },
  * or null when c is not an offset.
@@ -834,13 +875,13 @@ function offsetOf(ctx, c, scope) {
   const a = argsOf(c, ['r', 'delta', 'chamfer']);
   only(a, ['r', 'delta', 'chamfer']);
   const kids = single(c);
-  if (kids.length !== 1 || kids[0].k !== 'call' || kids[0].mods || !['polygon', 'difference', 'offset'].includes(kids[0].name)) throw new Opaque();
+  if (kids.length !== 1 || kids[0].k !== 'call' || kids[0].mods || !['polygon', 'difference', 'offset', 'import'].includes(kids[0].name)) throw new Opaque();
   let offset;
   // round all (v004.0): offset(r = -d) offset(r = 2 * d)
   if (a.r != null && a.delta == null && a.chamfer == null && kids[0].name === 'offset') {
     const b = argsOf(kids[0], ['r', 'delta', 'chamfer']);
     const inner = single(kids[0]);
-    if (b.r == null || b.delta != null || b.chamfer != null || inner.length !== 1 || inner[0].k !== 'call' || inner[0].mods || !['polygon', 'difference'].includes(inner[0].name)) throw new Opaque();
+    if (b.r == null || b.delta != null || b.chamfer != null || inner.length !== 1 || inner[0].k !== 'call' || inner[0].mods || !['polygon', 'difference', 'import'].includes(inner[0].name)) throw new Opaque();
     const ea = expr(ctx, a.r, scope), eb = expr(ctx, b.r, scope);
     let d = null;
     if (isNum(ea) && isNum(eb) && Math.abs(eb.v + 2 * ea.v) < 1e-9) d = num(eb.v / 2);

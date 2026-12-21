@@ -18,7 +18,7 @@ import { bindUi, menus } from './commands.js';
 import { checkDisk, confirmDiscard, reopenLast, scheduleAutoWrite } from './files.js';
 import { moveAll } from './objects.js';
 import { desktopDialog, showBanner } from './desktop-info.js';
-import { gizmoTarget, importMesh, loadImports } from './imports.js';
+import { gizmoTarget, importMesh, loadImports, fileData, loadFiles } from './imports.js';
 import { applyPrefs, bindGutters, renderMessages, updateButtons, updateTitle } from './layout.js';
 import { libIncludes, libMesh } from './libraries.js';
 import { detectOpenscad, scheduleCheck } from './openscad.js';
@@ -66,9 +66,10 @@ function computeBooleans() {
 
 app.refresh = function refresh() {
   const p = app.project;
-  app.scene = M.evaluateScene(p, { importMesh, libMesh, wasm: app.manifold });
+  app.scene = M.evaluateScene(p, { importMesh, libMesh, wasm: app.manifold, fileData });
   computeBooleans();
   loadImports();
+  loadFiles();
   app.ev = M.evaluator(p, app.scene.evaluated);
   app.gen = generate(p, { title: `${app.file.name}.scad`, version: APP_VERSION, includes: libIncludes() });
   app.selection = app.selection.filter((id) => M.find(p, id));
@@ -91,7 +92,7 @@ app.refresh = function refresh() {
 
 /** The scene and the 3D view only (a drag in the profile editor): the panels wait for the end of the drag. */
 app.refreshScene = function refreshScene() {
-  app.scene = M.evaluateScene(app.project, { importMesh, libMesh, wasm: app.manifold });
+  app.scene = M.evaluateScene(app.project, { importMesh, libMesh, wasm: app.manifold, fileData });
   computeBooleans();
   app.ev = M.evaluator(app.project, app.scene.evaluated);
   app.viewport.update(app.scene, app.selection, gizmoTarget());

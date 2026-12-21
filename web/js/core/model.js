@@ -29,14 +29,14 @@ import * as S2 from './shape2d.js';
 export const FORMAT = 4; // 2 (v002.2): parameter groups and sets, global $fa / $fs, conditions; 3 (v003.0): profiles; 4 (v004.0): twist, top scale, slices, offset
 /** Project formats this version reads (format 2 has no profiles: they are simply absent). */
 export const FORMATS_READ = [2, 3, 4];
-export const PRIMITIVES = ['cube', 'cylinder', 'sphere', 'torus', 'prism', 'revolve', 'text', 'import', 'libcall', 'code'];
+export const PRIMITIVES = ['cube', 'cylinder', 'sphere', 'torus', 'prism', 'revolve', 'text', 'import', 'drawing', 'surface', 'libcall', 'code'];
 export const CONTAINERS = ['group', 'union', 'difference', 'intersection', 'for', 'hull', 'minkowski', 'mirror', 'scale', 'resize'];
 /** Containers whose type can be switched in the properties (they have no fields of their own). */
 export const SWITCHABLE = ['group', 'union', 'difference', 'intersection', 'hull', 'minkowski'];
 export const LOOP_LIMIT = 500; // iterations drawn per loop
 export const TYPE_LABEL = {
   cube: 'Cube', cylinder: 'Cylinder', sphere: 'Sphere', torus: 'Torus', prism: 'Prism', revolve: 'Revolved',
-  text: 'Text', import: 'Imported STL', libcall: 'Library shape', code: 'Code', group: 'Group',
+  text: 'Text', import: 'Imported STL', drawing: 'Extruded drawing', surface: 'Height map', libcall: 'Library shape', code: 'Code', group: 'Group',
   union: 'Union', difference: 'Difference', intersection: 'Intersection', for: 'For',
   hull: 'Hull', minkowski: 'Minkowski', mirror: 'Mirror', scale: 'Scale', resize: 'Resize', module: 'Shape', instance: 'Linked copy',
 };
@@ -86,6 +86,12 @@ export function makeNode(p, type) {
     case 'mirror': Object.assign(n, { axis: 'x', keep: true, children: [] }); break;
     case 'scale': Object.assign(n, { factor: [num(1), num(1), num(1)], children: [] }); break;
     // resize(newsize, auto) (v004.0): a size per axis (0: kept, or proportional with auto)
+    // v004.0: linear_extrude(…) [offset(…)] import("logo.svg") — the file stays linked
+    case 'drawing': Object.assign(n, { file: '', h: num(2), center: false, twist: null, scaleTop: null, slices: null, offset: null }); break;
+    // v004.0: scale([sx / (w - 1), sy / (h - 1), depth / 100]) surface(file, center, invert)
+    // size: [Expr, Expr] mm (null: a pixel per mm), depth: Expr (the height of white), px:
+    // the picture's [w, h] in pixels (from the file)
+    case 'surface': Object.assign(n, { file: '', size: null, depth: num(3), invert: false, center: false, px: null }); break;
     case 'resize': Object.assign(n, { size: [num(0), num(0), num(0)], auto: [false, false, false], children: [] }); break;
     case 'for':
       // a loop: `variable` takes the values of the range [start : step : end], or of the
@@ -162,14 +168,14 @@ export function slots(n) {
   if (n.type === 'cylinder') ['h', 'r', 'r1', 'r2'].forEach((k) => add(k, n, k));
   if (n.type === 'sphere') add('r', n, 'r');
   if (n.type === 'torus') ['r', 'r2'].forEach((k) => add(k, n, k));
-  if (n.type === 'prism') {
+  if (n.type === 'prism' || n.type === 'drawing') {
     add('h', n, 'h');
     if (n.twist) add('twist', n, 'twist');
     if (n.slices) add('slices', n, 'slices');
     if (n.scaleTop) ['x', 'y'].forEach((a, i) => { if (n.scaleTop[i]) add(`scaleTop.${a}`, n.scaleTop, i); });
   }
   if (n.type === 'revolve') add('angle', n, 'angle');
-  if ((n.type === 'prism' || n.type === 'revolve') && n.offset) add('offset', n.offset, 'v');
+  if ((n.type === 'prism' || n.type === 'revolve' || n.type === 'drawing') && n.offset) add('offset', n.offset, 'v');
   if (n.type === 'text') ['size', 'h'].forEach((k) => add(k, n, k));
   if (n.type === 'libcall' && n.extrude) add('extrude', n, 'extrude');
   if (n.type === 'import' && n.scale) ['x', 'y', 'z'].slice(0, n.uniform !== false ? 1 : 3).forEach((a, i) => add(`scale.${a}`, n.scale, i));
@@ -196,6 +202,17 @@ export function slots(n) {
   if (n.condition) add('condition', n, 'condition');
   if (n.type === 'scale') ['x', 'y', 'z'].forEach((a, i) => add(`scale.${a}`, n.factor, i));
   if (n.type === 'resize') ['x', 'y', 'z'].forEach((a, i) => add(`resize.${a}`, n.size, i));
+  if (n.type === 'drawing') {
+    add('h', n, 'h');
+    if (n.twist) add('twist', n, 'twist');
+    if (n.slices) add('slices', n, 'slices');
+    if (n.scaleTop) ['x', 'y'].forEach((a, i) => { if (n.scaleTop[i]) add(`scaleTop.${a}`, n.scaleTop, i); });
+    if (n.offset) add('offset', n.offset, 'v');
+  }
+  if (n.type === 'surface') {
+    if (n.size) ['x', 'y'].forEach((a, i) => add(`surface.${a}`, n.size, i));
+    add('depth', n, 'depth');
+  }
   return out;
 }
 
@@ -1186,7 +1203,7 @@ export function loopValues(n, ev) {
 /** A child that OpenSCAD counts as an operand of a boolean (not hidden with *, not %). */
 export const isOperand = (c) => c.visible && c.modifier !== '%';
 
-export function evaluateScene(p, { importMesh = () => null, libMesh = () => null, wasm = null } = {}) {
+export function evaluateScene(p, { importMesh = () => null, libMesh = () => null, wasm = null, fileData = () => null } = {}) {
   const evaluated = evaluateParams(effectiveParams(p));
   const errors = [], seen = new Set();
   const out = new Map(), instances = [];
@@ -1268,7 +1285,59 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
         const fa = n.fa ? val(n, 'fa', n.fa, 12) : globalFa || 12, fs = n.fs ? val(n, 'fs', n.fs, 2) : globalFs || 2;
         return Math.max(Math.ceil(Math.min(360 / Math.max(fa, 0.01), (2 * Math.PI * Math.abs(r)) / Math.max(fs, 0.01))), 5);
       };
-      if (n.type === 'cube') {
+      /** linear_extrude's twist, top scale and slices for a shape (as OpenSCAD 2021). */
+      const prismOpt = (shape) => {
+        const twist = n.twist ? val(n, 'twist', n.twist, 0) : 0;
+        const sx = n.scaleTop ? val(n, 'scaleTop.x', n.scaleTop[0], 1) : 1;
+        const sy = n.scaleTop ? (n.scaleTop[1] ? val(n, 'scaleTop.y', n.scaleTop[1], 1) : sx) : 1;
+        if (sx < 0 || sy < 0) report(n.id, 'scaleTop', 'the top scale cannot be negative');
+        const rmax = Math.max(...shape.flat().map(([x, y]) => Math.hypot(x, y)), 1e-6);
+        let slices = n.slices ? Math.max(Math.round(val(n, 'slices', n.slices, 1)), 1) : 1;
+        if (!n.slices && twist) slices = Math.max(Math.ceil(((facets(rmax) || G.fragments(rmax)) * Math.abs(twist)) / 360 - 1e-9), 1);
+        return { twist, scale: [Math.max(sx, 0), Math.max(sy, 0)], slices };
+      };
+      const placeholder = () => { info.mesh = G.cubeMesh([10, 10, 10], true); info.placeholder = true; };
+      if (n.type === 'drawing') {
+        // v004.0: an SVG / DXF file, extruded (its shapes: OpenSCAD fills each, then unites them)
+        const d = n.file ? fileData(n) : null;
+        if (!n.file) { report(n.id, 'file', 'choose an SVG or DXF file'); placeholder(); }
+        else if (!d) { placeholder(); info.pending = true; }
+        else if (d.error) { report(n.id, 'file', d.error); placeholder(); }
+        else if (!wasm) { placeholder(); info.approximate = true; }
+        else {
+          let shape = [];
+          try { shape = S2.drawingContours(wasm, d.elems); } catch (err) { report(n.id, 'file', err.message); }
+          if (!shape.length) report(n.id, 'file', 'the drawing has no closed shape');
+          if (shape.length && n.offset) {
+            const dd = val(n, 'offset', n.offset.v, 0);
+            if (dd) {
+              try { shape = S2.offsetContours(wasm, shape, n.offset.mode, dd, (r) => facets(r) || G.fragments(r)); } catch (err) { report(n.id, 'offset', err.message); }
+              if (!shape.length) report(n.id, 'offset', 'nothing is left of the drawing after this offset');
+            }
+          }
+          if (shape.length) info.mesh = S2.extrudeContours(wasm, shape, Math.max(val(n, 'h', n.h, 1), 1e-6), n.center, prismOpt(shape));
+        }
+      } else if (n.type === 'surface') {
+        // v004.0: a height map from a PNG (OpenSCAD's surface(), scaled to a size)
+        const d = n.file ? fileData(n) : null;
+        if (!n.file) { report(n.id, 'file', 'choose a PNG picture'); placeholder(); }
+        else if (!d) { placeholder(); info.pending = true; }
+        else if (d.error) { report(n.id, 'file', d.error); placeholder(); }
+        else {
+          const m = G.heightMapMesh(d.w, d.h, d.grey, n.invert, n.center);
+          // a large picture is shown from a smaller copy (d.full: its real pixels)
+          const full = d.full || [d.w, d.h];
+          const k = [
+            (n.size ? val(n, 'surface.x', n.size[0], 1) : full[0] - 1) / Math.max(d.w - 1, 1),
+            (n.size ? val(n, 'surface.y', n.size[1], 1) : full[1] - 1) / Math.max(d.h - 1, 1),
+            val(n, 'depth', n.depth, 100) / 100];
+          const P = Float32Array.from(m.positions);
+          for (let i = 0; i < P.length; i += 3) { P[i] *= k[0]; P[i + 1] *= k[1]; P[i + 2] *= k[2]; }
+          info.mesh = { ...m, positions: P };
+          if (d.approx) info.approximate = true;
+          if (n.px && (n.px[0] !== full[0] || n.px[1] !== full[1])) report(n.id, 'file', `the picture is now ${full[0]} × ${full[1]} pixels (it was ${n.px[0]} × ${n.px[1]}): choose the file again to update the size`);
+        }
+      } else if (n.type === 'cube') {
         info.mesh = G.cubeMesh(n.size.map((e, k) => val(n, `size.${'xyz'[k]}`, e, 1)), n.center);
       } else if (n.type === 'cylinder') {
         const h = val(n, 'h', n.h, 1);
@@ -1341,9 +1410,9 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
             const sy = n.scaleTop ? (n.scaleTop[1] ? val(n, 'scaleTop.y', n.scaleTop[1], 1) : sx) : 1;
             if (sx < 0 || sy < 0) report(n.id, 'scaleTop', 'the top scale cannot be negative');
             const rmax = Math.max(...shape.flat().map(([x, y]) => Math.hypot(x, y)), 1e-6);
-            // OpenSCAD 2021: slices from the fragments of the largest radius and the twist
+            // OpenSCAD 2021: slices from the fragments of the largest radius and the twist (rounded up)
             let slices = n.slices ? Math.max(Math.round(val(n, 'slices', n.slices, 1)), 1) : 1;
-            if (!n.slices && twist) slices = Math.max(Math.floor(((facets(rmax) || G.fragments(rmax)) * Math.abs(twist)) / 360), 1);
+            if (!n.slices && twist) slices = Math.max(Math.ceil(((facets(rmax) || G.fragments(rmax)) * Math.abs(twist)) / 360 - 1e-9), 1);
             const opt = { twist, scale: [Math.max(sx, 0), Math.max(sy, 0)], slices };
             if (shape.length === 1 && !(prof && prof.holes && prof.holes.length && wasm)) info.mesh = G.extrudeMesh(shape[0], h, n.center, opt);
             else if (wasm) info.mesh = S2.extrudeContours(wasm, shape, h, n.center, opt);
@@ -1635,7 +1704,7 @@ export function moduleNeeds(p, node) {
   for (const { node: n } of walk([node])) {
     for (const r of nodeRefs(n)) visit(r);
     if (n.type === 'instance') blockers.push(`“${n.name}” is a linked copy of a project shape: make it independent first`);
-    if (n.type === 'import') blockers.push(`“${n.name}” imports an STL file: libraries cannot carry it`);
+    if (n.type === 'import' || n.type === 'drawing' || n.type === 'surface') blockers.push(`“${n.name}” uses a file: libraries cannot carry it`);
     // a profile goes inside the module, with the parameters it uses
     if (n.profile && !profiles.includes(n.profile)) {
       const pr = findProfile(p, n.profile);

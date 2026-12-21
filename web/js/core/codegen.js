@@ -7,7 +7,7 @@
 // A translation or rotation that is literally [0, 0, 0] is left out; the order never
 // changes. The generator also returns a source map: line number (1-based) → node id.
 
-import { print, isNum, num, references, formatNumber } from './expr.js';
+import { print, isNum, num, references, formatNumber, bin } from './expr.js';
 import { dependencyOrder } from './params.js';
 import { bake, guiLines, parseKind, DEFAULT_RES } from './curves.js';
 import { pictureLine } from './picref.js';
@@ -372,6 +372,33 @@ function call(n, ind, lead) {
       const same = sc.every((e) => print(e) === print(sc[0]));
       const scale = sc.every((e) => isNum(e) && e.v === 1) ? '' : same ? `scale(${print(sc[0])}) ` : `scale(${vec(sc)}) `;
       return [`${ind}${lead}${scale}import(${str(String(CTX.importPath(n.file)).replace(/\\/g, '/'))});`];
+    }
+    case 'drawing': {
+      // v004.0: linear_extrude(…) [offset(…)] import("logo.svg")
+      const a = [`height = ${print(n.h)}`];
+      if (n.center) a.push('center = true');
+      if (n.twist) a.push(`twist = ${print(n.twist)}`);
+      if (n.scaleTop) a.push(`scale = ${n.scaleTop[1] ? `[${print(n.scaleTop[0])}, ${print(n.scaleTop[1])}]` : print(n.scaleTop[0])}`);
+      if (n.slices) a.push(`slices = ${print(n.slices)}`);
+      const imp = `import(${str(String(CTX.importPath(n.file)).replace(/\\/g, '/'))});`;
+      const out = [`${ind}${lead}linear_extrude(${a.join(', ')})`];
+      const o = n.offset;
+      if (o && o.mode === 'round') {
+        const [r1, r2] = roundAllArgs(o.v);
+        out.push(`${ind}${IND}offset(r = ${r1})`, `${ind}${IND}${IND}offset(r = ${r2})`, `${ind}${IND}${IND}${IND}${imp}`);
+      } else if (o) {
+        out.push(`${ind}${IND}${o.mode === 'r' ? `offset(r = ${print(o.v)})` : `offset(delta = ${print(o.v)}${o.mode === 'chamfer' ? ', chamfer = true' : ''})`}`, `${ind}${IND}${IND}${imp}`);
+      } else out.push(`${ind}${IND}${imp}`);
+      return out;
+    }
+    case 'surface': {
+      // v004.0: a height map — scale([sx / (w - 1), sy / (h - 1), depth / 100]) surface(…)
+      const px = n.px || [2, 2];
+      const k = n.size ? n.size.map((e, i) => print(bin('/', e, num(px[i] - 1)))) : ['1', '1'];
+      const f = [`file = ${str(String(CTX.importPath(n.file)).replace(/\\/g, '/'))}`];
+      if (n.center) f.push('center = true');
+      if (n.invert) f.push('invert = true');
+      return [`${ind}${lead}scale([${k.join(', ')}, ${print(bin('/', n.depth, num(100)))}])`, `${ind}${IND}surface(${f.join(', ')});`];
     }
   }
   const one = `${ind}${lead}${name}(${args.join(', ')});`;

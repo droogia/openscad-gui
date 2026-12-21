@@ -7,6 +7,9 @@ import * as B from './backend.js';
 import { info, ask } from './dom.js';
 import * as G from '../core/geometry.js';
 import { app } from './state.js';
+import { num } from '../core/expr.js';
+import { vectorLoops } from '../core/vector-import.js';
+import { pngGrey, shrinkGrey } from '../core/png.js';
 
 // ---------------------------------------------------------------- imported STL files
 
@@ -43,6 +46,81 @@ export function loadImports() {
   }
 }
 
+// ---------------------------------------------------------------- drawings and height maps (v004.0)
+
+export const fileCache = new Map(); // resolved path or browser file name → { data } | { error } | 'loading'
+
+const inflate = async (d) => new Uint8Array(await new Response(new Blob([d]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+
+/** What a drawing or a height map is made from, once its file is read (null: not yet). */
+export function fileData(n) {
+  const abs = importAbs(n.file);
+  if (!abs) return { error: 'save the project first: the file is relative to the .scad file' };
+  const c = fileCache.get(abs);
+  if (!c || c === 'loading') return B.isDesktop ? null : { error: `open “${n.file}” again (Browse…): browser mode keeps files for one session` };
+  return c.data || { error: c.error };
+}
+
+/** The file's bytes → what the viewport needs. */
+async function decodeFile(type, name, bytes) {
+  if (type === 'surface') return shrinkGrey(await pngGrey(bytes, inflate));
+  const text = new TextDecoder().decode(bytes);
+  const r = vectorLoops(text, 0.01, { page: true });
+  return { elems: r.elems, notes: r.notes };
+}
+
+export function loadFiles() {
+  for (const { node } of M.walk(app.project.root)) {
+    if ((node.type !== 'drawing' && node.type !== 'surface') || !node.file) continue;
+    const abs = importAbs(node.file);
+    if (!abs || fileCache.has(abs) || !B.isDesktop) continue;
+    fileCache.set(abs, 'loading');
+    B.readBase64(abs)
+      .then((b64) => decodeFile(node.type, node.file, Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0))))
+      .then((data) => fileCache.set(abs, { data }))
+      .catch((e) => fileCache.set(abs, { error: `${node.file}: ${e.message || e}` }))
+      .finally(() => app.refresh());
+  }
+}
+
+/** Choose the SVG / DXF file of a drawing, or the PNG of a height map. */
+app.chooseFile = async function chooseFile(n) {
+  const png = n.type === 'surface';
+  const filters = png ? [{ name: 'PNG picture', extensions: ['png'] }] : [{ name: 'SVG or DXF drawing', extensions: ['svg', 'dxf'] }];
+  let file, data;
+  try {
+    if (B.isDesktop) {
+      const path = await B.openDialog(filters, png ? 'Height map picture' : 'Drawing to extrude');
+      if (!path) return false;
+      file = path;
+      const dir = app.file.scadPath ? dirName(app.file.scadPath) : null;
+      if (dir && path.startsWith(dir)) file = path.slice(dir.length); // relative to the project
+      data = await decodeFile(n.type, file, Uint8Array.from(atob(await B.readBase64(path)), (ch) => ch.charCodeAt(0)));
+      fileCache.set(importAbs(file), { data });
+    } else {
+      const f = await B.pickBinary(png ? '.png' : '.svg,.dxf');
+      if (!f) return false;
+      file = f.name;
+      data = await decodeFile(n.type, file, f.bytes);
+      fileCache.set(file, { data });
+    }
+  } catch (e) { app.message('error', `${png ? 'Height map' : 'Drawing'}: ${e.message || e}`); return false; }
+  app.commit(png ? 'Height map file' : 'Drawing file', (p) => {
+    const m = M.find(p, n.id).node;
+    m.file = file;
+    if (png) {
+      const [w, h] = data.full;
+      // a new height map: 100 mm wide, the picture's proportions
+      if (!m.px && !m.size) m.size = [num(100), num(+((100 * (h - 1)) / Math.max(w - 1, 1)).toFixed(2))];
+      m.px = [w, h];
+    }
+  });
+  if (data.notes?.length) app.message('info', `${file}: ${data.notes.join('; ')}`);
+  if (B.isDesktop && !app.file.scadPath) app.message('info', 'The path is absolute: save the project in the same folder tree to make it relative.');
+  if (!B.isDesktop) app.message('info', `Browser mode: “${file}” is shown for this session; keep it next to the .scad file for OpenSCAD.`);
+  return true;
+};
+
 /** Choose the STL file of an import node (or of a new one). */
 app.chooseImport = async function chooseImport(n) {
   if (B.isDesktop) {
@@ -71,6 +149,7 @@ app.makeIndependent = function makeIndependent(n) {
 
 app.reloadImport = function reloadImport(n) {
   importCache.delete(importAbs(n.file));
+  if (B.isDesktop) fileCache.delete(importAbs(n.file));
   app.refresh();
 };
 

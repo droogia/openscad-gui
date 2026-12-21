@@ -258,6 +258,38 @@ export function renderProps(el, app) {
     else if (info && info.mesh) box.append(h('div', { class: 'readout', text: `${info.mesh.indices.length / 3} triangles` }));
     scaleSection(box, app, n, info);
   }
+  if (n.type === 'drawing' || n.type === 'surface') fileSection(box, app, n);
+  if (n.type === 'drawing') {
+    box.append(h('h4', { text: 'Extrusion' }));
+    box.append(exprRow(app, n, 'Height', 'h', () => n.h, (e) => { n.h = e; }, { arrows: 'size' }));
+    box.append(flags([check('Centered', n.center, (v) => app.commit('Center', () => { n.center = v; }))]));
+    extrudeRows(box, app, n);
+    offsetRow(box, app, n);
+  }
+  if (n.type === 'surface') {
+    box.append(h('h4', {}, 'Relief ', h('small', { text: '— lighter pixels are higher (black: the base)' })));
+    const px = n.px;
+    const sizeRow = (a, i) => exprRow(app, n, `Size ${a}`, `surface.${a.toLowerCase()}`, () => (n.size ? n.size[i] : null), (e) => {
+      if (!px) return;
+      if (!e) n.size = null;
+      else { n.size = n.size || [num(px[0] - 1), num(px[1] - 1)]; n.size[i] = e; }
+    }, { allowEmpty: true, placeholder: px ? `${px[i] - 1} (1 mm per pixel)` : 'choose the file', readOnly: !px, arrows: 'size',
+      title: 'Size of the relief in mm, from the first to the last pixel. Empty: 1 mm per pixel (as surface() alone)' });
+    box.append(sizeRow('X', 0), sizeRow('Y', 1));
+    if (px && n.size) {
+      box.append(h('div', { class: 'prop flags' }, h('label'), h('span', {}, h('button', {
+        title: 'Size Y from size X, with the picture’s proportions',
+        onclick: () => app.commit('Height map size', () => { let x; try { x = app.ev(n.size[0]); } catch { return; } n.size[1] = num(+((x * (px[1] - 1)) / (px[0] - 1)).toFixed(3)); }),
+      }, '⇕ Y from X (picture proportions)'))));
+    }
+    box.append(exprRow(app, n, 'Height', 'depth', () => n.depth, (e) => { n.depth = e; }, { arrows: 'size', step: 0.1,
+      title: 'Height of white above black, in mm' }));
+    box.append(flags([
+      check('Inverted', n.invert, (v) => app.commit('Invert', () => { n.invert = v; }), 'Darker is higher'),
+      check('Centered', n.center, (v) => app.commit('Center', () => { n.center = v; }), 'Centred on X and Y (Z unchanged)'),
+    ]));
+    box.append(h('div', { class: 'note', text: 'Like OpenSCAD, a base under the darkest pixel is added: 1/100 of the height thick. Large pictures are shown smaller in the viewport; OpenSCAD uses every pixel (slow over a few hundred pixels per side).' }));
+  }
   if (n.type === 'libcall') libSection(box, app, n);
   if (n.type === 'code') codeSection(box, app, n);
   if (n.type === 'for') loopSection(box, app, n);
@@ -293,10 +325,10 @@ function flags(items) {
   return h('div', { class: 'prop flags' }, h('label'), h('span', {}, items));
 }
 
-function check(label, value, onChange) {
+function check(label, value, onChange, title = null) {
   const c = h('input', { type: 'checkbox', checked: value });
   c.addEventListener('change', () => onChange(c.checked));
-  return h('label', {}, c, ' ', label);
+  return h('label', { title }, c, ' ', label);
 }
 
 /** A radius ↔ diameter switch keeps the size: wrap the expressions in * 2 or / 2. */
@@ -308,6 +340,22 @@ function convertDiameter(n, toDiameter) {
   };
   for (const k of ['r', 'r1', 'r2']) if (n[k]) n[k] = conv(n[k]);
   n.diameter = toDiameter;
+}
+
+/** The file of a drawing or a height map (v004.0): name, Browse…, Reload, what was read. */
+function fileSection(box, app, n) {
+  const png = n.type === 'surface';
+  box.append(h('h4', {}, png ? 'Picture ' : 'Drawing ', h('small', { text: '— linked: OpenSCAD reads the file; path relative to the .scad file, or absolute' })));
+  const f = h('input', { type: 'text', value: n.file, placeholder: png ? 'relief.png' : 'logo.svg' });
+  f.addEventListener('change', () => { const v = f.value.trim(); if (v !== n.file) app.commit('File', () => { n.file = v; }); });
+  box.append(row('File', f));
+  box.append(h('div', { class: 'prop flags' }, h('label'), h('span', {},
+    h('button', { onclick: () => app.chooseFile(n) }, 'Browse…'),
+    h('button', { onclick: () => app.reloadImport(n), title: 'Read the file again (after changing it in another program)' }, 'Reload'))));
+  const info = app.scene.nodes.get(n.id);
+  if (info && info.pending) box.append(h('div', { class: 'note', text: 'Reading the file…' }));
+  else if (info && info.placeholder) box.append(h('div', { class: 'note', text: 'Not loaded: a 10 mm placeholder cube is shown.' }));
+  else if (png && n.px) box.append(h('div', { class: 'readout', text: `${n.px[0]} × ${n.px[1]} pixels${info && info.approximate ? ' — shown from a smaller copy' : ''}` }));
 }
 
 /** Prism (v004.0): twist, top scale (one factor or X and Y), slices — greyed when they do not apply. */

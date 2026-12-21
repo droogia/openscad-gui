@@ -93,11 +93,11 @@ export function parseTransform(s) {
   return M;
 }
 
-/** A length with a unit → mm (a plain number: CSS px). null when missing. */
-function lengthMM(s) {
+/** A length with a unit → mm (a plain number: CSS px, or `plain`). null when missing. */
+function lengthMM(s, plain = 'px') {
   const m = /^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*(mm|cm|in|pt|pc|px|m)?\s*$/i.exec(String(s ?? ''));
   if (!m) return null;
-  const k = { mm: 1, cm: 10, m: 1000, in: 25.4, pt: 25.4 / 72, pc: 25.4 / 6, px: MM_PER_PX }[(m[2] || 'px').toLowerCase()];
+  const k = { mm: 1, cm: 10, m: 1000, in: 25.4, pt: 25.4 / 72, pc: 25.4 / 6, px: MM_PER_PX }[(m[2] || plain).toLowerCase()];
   return Number(m[1]) * k;
 }
 
@@ -201,20 +201,30 @@ function ellipse(cx, cy, rx, ry, step) {
 }
 
 /**
- * The closed loops of an SVG text in mm (Y up): { loops, notes, size: [w, h] | null }.
- * tol: the largest error of a flattened curve, in mm.
+ * The closed loops of an SVG text in mm (Y up): { loops, elems, notes }. elems: the loops
+ * of each element with its fill rule ([{ loops, rule }]: what OpenSCAD fills and unites).
+ * tol: the largest error of a flattened curve, in mm. page: Y measured from the page's
+ * bottom edge, as OpenSCAD's import() (else Y is just turned up: y → −y).
  */
-export function svgLoops(text, tol = 0.05) {
+export function svgLoops(text, tol = 0.05, { page = false } = {}) {
   const notes = [];
   const T = tags(text);
   const root = T.find((t) => t.name === 'svg' && !t.close);
   if (!root) throw new Error('not an SVG file (no <svg> element)');
   // user units → mm
   const vb = String(root.attrs.viewBox || '').split(/[\s,]+/).filter(Boolean).map(Number);
-  const wmm = lengthMM(root.attrs.width), hmm = lengthMM(root.attrs.height);
-  let kx = MM_PER_PX, ky = MM_PER_PX, ox = 0, oy = 0;
-  if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) {
-    ox = vb[0]; oy = vb[1];
+  // OpenSCAD 2021 (page: true, measured): a plain number is in points; no viewBox: one user
+  // unit is 1 mm and Y counts down from the page height; a viewBox alone is a page in points
+  const plain = page ? 'pt' : 'px';
+  const hasVB = vb.length === 4 && vb[2] > 0 && vb[3] > 0;
+  const wmm = lengthMM(root.attrs.width ?? (page && hasVB ? vb[2] : null), plain);
+  const hmm = lengthMM(root.attrs.height ?? (page && hasVB ? vb[3] : null), plain);
+  let kx = page ? 1 : MM_PER_PX, ky = kx, ox = 0, oy = 0;
+  // the page height in user units (for page: true)
+  let pageH = hmm != null ? hmm / kx : 0;
+  if (hasVB) {
+    ox = vb[0]; oy = vb[1]; pageH = vb[3];
+    kx = ky = MM_PER_PX;
     if (wmm != null) kx = wmm / vb[2];
     if (hmm != null) ky = hmm / vb[3];
     if (wmm != null && hmm == null) ky = kx;
@@ -222,7 +232,8 @@ export function svgLoops(text, tol = 0.05) {
   }
   // a chord for that error on a curve of radius 1 mm (larger curves: within 200 pieces each)
   const step = Math.max(Math.sqrt(8 * tol) / Math.max(kx, 1e-9), 1e-4);
-  const loops = [];
+  const loops = [], elems = [];
+  let cur = null;
   let open = 0, skipped = new Set();
   const stack = [ID];
   const hide = [];
@@ -232,7 +243,9 @@ export function svgLoops(text, tol = 0.05) {
       const a = pts[0], b = pts[pts.length - 1];
       if (!(a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6 * (1 + Math.abs(a[0]) + Math.abs(a[1])))) { open++; return; }
     }
-    loops.push(pts.map((p) => { const q = apply(M, p); return [(q[0] - ox) * kx, -(q[1] - oy) * ky]; }));
+    const l = pts.map((p) => { const q = apply(M, p); return [(q[0] - ox) * kx, (page ? pageH - (q[1] - oy) : -(q[1] - oy)) * ky]; });
+    loops.push(l);
+    if (cur) cur.loops.push(l);
   };
   for (const t of T) {
     if (t.close) {
@@ -245,6 +258,10 @@ export function svgLoops(text, tol = 0.05) {
     const M = mul(stack[stack.length - 1], parseTransform(t.attrs.transform));
     if (t.name === 'g' || t.name === 'svg' || t.name === 'a') { if (!t.self) stack.push(t.name === 'svg' && t === root ? ID : M); continue; }
     const a = t.attrs, num = (k, d = 0) => (a[k] != null ? Number(String(a[k]).replace(/[a-z%]+$/i, '')) : d);
+    // each shape is filled on its own, by its fill rule (style or attribute; nonzero by default)
+    const rule = /evenodd/i.test(`${a['fill-rule'] || ''} ${/fill-rule\s*:\s*([a-z]+)/i.exec(a.style || '')?.[1] || ''}`) ? 'EvenOdd' : 'NonZero';
+    cur = { loops: [], rule };
+    elems.push(cur);
     if (t.name === 'path') for (const s of flattenPath(a.d || '', step)) out(s.pts, s.closed, M);
     else if (t.name === 'polygon' || t.name === 'polyline') {
       const v = String(a.points || '').split(/[\s,]+/).filter(Boolean).map(Number);
@@ -267,7 +284,12 @@ export function svgLoops(text, tol = 0.05) {
   }
   if (open) notes.push(`${open} open path${open > 1 ? 's' : ''} left out (an outline must be closed)`);
   if (skipped.size) notes.push(`left out: ${[...skipped].map((x) => `<${x}>`).join(', ')}`);
-  return { loops: loops.map((l) => clean(l, 1e-6)).filter((l) => l.length >= 3), notes };
+  const ok = (l) => l.length >= 3;
+  return {
+    loops: loops.map((l) => clean(l, 1e-6)).filter(ok),
+    elems: elems.map((e) => ({ rule: e.rule, loops: e.loops.map((l) => clean(l, 1e-6)).filter(ok) })).filter((e) => e.loops.length),
+    notes,
+  };
 }
 
 // ---------------------------------------------------------------- DXF
@@ -385,12 +407,14 @@ export function dxfLoops(text, tol = 0.05) {
   }
   if (open) notes.push(`${open} open chain${open > 1 ? 's' : ''} of lines / arcs left out (an outline must be closed)`);
   if (skipped.size) notes.push(`left out: ${[...skipped].join(', ')}`);
-  return { loops: loops.map((l) => clean(l.map(([x, y]) => [x * unit, y * unit]), 1e-6)).filter((l) => l.length >= 3), notes };
+  const L = loops.map((l) => clean(l.map(([x, y]) => [x * unit, y * unit]), 1e-6)).filter((l) => l.length >= 3);
+  // OpenSCAD fills a DXF's closed paths even-odd (a path inside another is a hole)
+  return { loops: L, elems: [{ loops: L, rule: 'EvenOdd' }], notes };
 }
 
 /** SVG or DXF by its content. */
-export function vectorLoops(text, tol = 0.05) {
-  if (/<svg[\s>]/i.test(text)) return svgLoops(text, tol);
+export function vectorLoops(text, tol = 0.05, opt = {}) {
+  if (/<svg[\s>]/i.test(text)) return svgLoops(text, tol, opt);
   if (/^\s*0\s*\r?\n\s*SECTION/m.test(text)) return dxfLoops(text, tol);
   throw new Error('neither an SVG nor a DXF file');
 }
