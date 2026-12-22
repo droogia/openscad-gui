@@ -1,9 +1,11 @@
 # OpenSCAD GUI
 
 A visual construction tool for OpenSCAD. Build models from cubes, cylinders, spheres,
-tori, extruded polygons, revolved profiles, text and imported STL files; place and rotate
-them; combine them with union / difference / intersection; draw profiles with curves, or
-trace them from a photo or a scan; and get a clean, readable, parametric `.scad` file. OpenSCAD itself stays the engine that renders and exports the
+tori, extruded polygons (twisted, tapered, offset), revolved profiles, text, imported STL
+files, extruded SVG / DXF drawings and PNG height maps; place and rotate them; combine them
+with union / difference / intersection; draw profiles with curves and holes, trace them
+from a photo or a scan, or import them from a drawing; and get a clean, readable,
+parametric `.scad` file. OpenSCAD itself stays the engine that renders and exports the
 geometry.
 
 | | |
@@ -11,7 +13,7 @@ geometry.
 | **Live** (browser mode) | https://droogia.github.io/openscad-gui/ |
 | **Cheatsheet** (keys, tools, colours, files) | https://droogia.github.io/openscad-gui/web/cheatsheet.html |
 | **Desktop application** | `openscad-gui.exe` from the [Releases](https://github.com/droogia/openscad-gui/releases) page (test builds, marked *Pre-release*: `openscad-gui-dev.exe`) |
-| **Status** | **v003.0** — see [IMPLEMENTATION.md](IMPLEMENTATION.md) for what each version added |
+| **Status** | **v004.0** — see [IMPLEMENTATION.md](IMPLEMENTATION.md) for what each version added |
 
 The browser version builds, saves and opens projects. Launching OpenSCAD, rendering,
 checking and exporting need the desktop application, because a web page cannot start
@@ -87,8 +89,8 @@ Every object is rotated about its own origin first and translated afterwards
 | **OpenSCAD render** (centre tab) | The model as OpenSCAD renders it, from the viewport camera (F5). Desktop only. |
 | **Dependencies** (centre tab) | Parameters by level, and the objects that use them. |
 | **Messages** (centre, bottom) | Errors and warnings; OpenSCAD checks the source after every change. Click a message to select its object. |
-| **Parameters** (right, top) | Named values, parameter sets, Customizer widgets and groups. See [parameters](#parameters). |
-| **SCAD source** (right, bottom) | The generated code; click a line to select its object. **Edit manually** switches to hand editing. |
+| **Customizer** (right, top) | Quality (`$fn`, `$fa`, `$fs`; folded), parameters, parameter sets, Customizer widgets and groups, profiles. See [parameters](#parameters). |
+| **SCAD source** (right, bottom) | The generated code; click a line to select its object; ⊟ / ⊞ in the margin fold long lists and `@gui` comment blocks. **Edit manually** switches to hand editing. |
 
 Drag the thin bars between the panels to resize them (double-click: default size). Sizes
 are remembered. Commands that need the desktop application are greyed out in the browser.
@@ -123,7 +125,7 @@ click one to go back (or forward) several steps at once.
 
 - **Sizes, translation, rotation**, and per type: radius / diameter, Centered, `$fn`
   (`$fa` / `$fs` when a file has them), a loop's variable and values, the points of a
-  prism (▸ / ▾ folds the list; folded at first above 12 points), the text and font, the
+  prism (▸ / ▾ folds the list; folded at first), the text and font, the
   arguments of a library shape, **Edit code…** for OpenSCAD code objects.
 - For every object: **Note** (comment lines written above it), **Color** (OpenSCAD
   `color()`), **Show when** (a condition), **Modifier** (`#` highlight, `%` background),
@@ -146,12 +148,28 @@ click one to go back (or forward) several steps at once.
 | Cube, Cylinder, Sphere | Centered on their origin; untick *Centered* to place them by corner / base |
 | Regular prism… | 3 or more sides, sized across flats, by corner radius or by side length; a top size makes a frustum (0: a pyramid). Written as `cylinder(…, $fn = 6)`, e.g. `r = nut_af / (2 * cos(30))` |
 | Torus | Ring and tube radius |
-| Prism | A polygon extruded along Z: its own points (✚ inserts a point half way to the next, ✕ removes one) or a [profile](#profiles-and-the-profile-tab) |
-| Revolved profile | A polygon turned around Z by an angle (x = distance from the axis, y = height): its own points or a profile |
+| Prism | A polygon extruded along Z: its own points (✚ inserts a point half way to the next, ✕ removes one) or a [profile](#profiles-and-the-profile-tab). **Twist** (degrees, clockwise as OpenSCAD), **Top scale** (one factor, or X and Y; 0: a point), **Slices** (empty: as OpenSCAD), **Offset** (see below) |
+| Revolved profile | A polygon turned around Z by an angle (x = distance from the axis, y = height): its own points or a profile; Offset too |
 | Text | Text, size, height, font (*Choose…* lists the installed fonts, each in its own face), alignment |
 | Import STL | A file next to the `.scad`, or any path; the real mesh is shown, so it can be snapped to |
+| Extruded drawing… | An SVG or DXF file extruded to a height, **linked**: OpenSCAD reads the file (`linear_extrude(…) import("logo.svg")`), *Reload* after changing it. Twist, Top scale, Slices and Offset as a prism |
+| Height map… | A PNG picture as a relief, lighter is higher (OpenSCAD's `surface()`): size X / Y in mm (*⇕ Y from X* keeps the picture's proportions), height, Inverted, Centered |
 | OpenSCAD code | Any OpenSCAD statement, drawn by OpenSCAD in the viewport |
 | Library shape | A module of your include files: see [libraries](#libraries-include-files) |
+
+**Offset** (prism, revolved profile, extruded drawing): the outline grows (or shrinks,
+negative) before it is extruded, by a number or a parameter such as `gap` — a clearance
+that follows it. *round (r)* rounds the corners pointing outwards when growing (inwards
+when shrinking), *round all* rounds every corner (written as `offset(r = -d) offset(r = 2 * d)`),
+*sharp (delta)* keeps them sharp, *chamfer* cuts them. ± step 0.1 (Shift: 1).
+
+**Extruded drawings and height maps follow OpenSCAD 2021** (measured): an SVG's numbers
+without a unit are points, without a viewBox one unit is 1 mm, Y = 0 is the bottom of the
+page; each shape is filled by its own fill rule (`evenodd` makes holes), the fill colour is
+ignored, and all shapes are united. A PNG's grey is its luminance (0.2126 R + 0.7152 G +
+0.0722 B), transparency is ignored, and a base 1/100 of the height thick is added under
+the darkest pixel. Pictures over 400 pixels a side are shown from a smaller copy; OpenSCAD
+uses every pixel (slow over a few hundred).
 
 **Imported STL: scale.** A factor (the same on X, Y, Z, or one per axis), buttons for
 files made in cm, inches or metres (×10, ×25.4, ×1000), and **Scale to a size…**: the
@@ -167,6 +185,7 @@ factor is written as `50 / 30` (size / file size), so it can follow a parameter.
 | Minkowski | Sweeps one shape around another (a cube and a small sphere: rounded edges); the viewport is exact for convex shapes |
 | Mirror | Across the X, Y or Z plane through the group's origin, optionally keeping the original |
 | Scale | Factors per axis |
+| Resize | To a size in mm per axis (`resize([x, y, z])`); 0 with *auto* follows the largest factor given, *⟲ Present size* starts from what is there |
 | Loop | A `for` loop: see [loops](#loops-and-patterns) |
 
 Select objects that are in the same group and choose the operation. Adding an object
@@ -183,7 +202,7 @@ A difference with a single object is reported in Messages; grouping all the obje
 difference offers to group the difference itself instead.
 
 **Where new objects go.** Right after the selected object, or into the selected Group /
-Union. Never inside a difference, intersection, hull, minkowski, loop, mirror or scale
+Union. Never inside a difference, intersection, hull, minkowski, loop, mirror, scale or resize
 (where it would be subtracted, repeated or changed): then after it. To put an object into
 one, drag it there in the tree or use ⇥ In.
 
@@ -198,7 +217,7 @@ objects can share one profile: change its points and they all follow.
 - **In Properties** (prism, revolved profile): *Points* is *its own points* or a profile;
   **Make profile…** turns the object's own points into a profile, **Make inline** gives it
   its own copy back.
-- **In the Parameters panel → Profiles**: rename (the objects follow), size, *Used* (click
+- **In the Customizer panel → Profiles**: rename (the objects follow), size (and holes), *Used* (click
   to select the users), **✎** (the Profile tab), **⋯** (the points as text: paste OpenSCAD
   text or two columns from a spreadsheet, decimal commas accepted), delete when unused,
   **+ Add profile…**.
@@ -206,6 +225,14 @@ objects can share one profile: change its points and they all follow.
   and **✕ Delete profile** (greyed while an object uses it).
 - Values may be expressions of parameters (`[wall + 2, h]`); a profile and a parameter
   cannot have the same name.
+- **Holes**: a profile can have holes, written as `name_hole1 = […];` and
+  `difference() { polygon(name); polygon(name_hole1); }`. In the Profile tab, **Paths**
+  chooses the outline or a hole to edit (the others are drawn dim), **＋ Hole** adds one at
+  the deepest point inside the outline, **✕ Hole** removes it.
+- **Chosen by a parameter**: in Properties, **Chosen by** a text parameter with a list
+  (`style = "tall"; // [squat, tall]`) gives a prism or revolved profile one profile per
+  value (*another value…* adds one not in the list), with the default for any other:
+  `polygon(style == "squat" ? squat_p : tall_p)`.
 - In the file, profiles come after the parameters, under `/* [Hidden] */` (the Customizer
   cannot edit lists of points), with the numbers in columns. A shape saved to a library
   carries the profiles it uses inside its module.
@@ -240,6 +267,19 @@ none selected), the **checks** (crossing edges in red, no area, two points at th
 place, x < 0 for a revolved profile) and the **tools**: Reverse, Mirror X / Y, **Move… /
 Scale…**, Copy (OpenSCAD text), Paste…, Simplify… (tolerance), **Shell…**, Bake curves,
 Make profile….
+
+The side panel is in groups: the checks line, **Points** (the table, folded to the
+selected point; the kind of the selected points), **Paths** (holes), **Shape** (Reverse,
+Mirror, Move / Scale, Simplify, Shell, Bake curves), **Exchange** (Copy, Paste, **⇩ Import
+outline…**, Make profile) and the **Picture** steps ① ② ③. Buttons that do not apply are
+greyed, not hidden. A round radius too large for its edges is drawn smaller (also in the
+file), with an amber note and **↓ Fit the radii**.
+
+**⇩ Import outline…** reads the closed paths of an SVG or DXF file (Inkscape, a CAD
+program, a laser-cutting file): the largest is the outline, the paths inside it its holes.
+*Into this profile* or *a new profile*, points as corners or smooth, the tolerance of the
+curves, a scale factor, and where to place it. **＋ New profile…** can also start from a
+drawing.
 
 **Move… and Scale…** open one dialog, with a preview of the outline now and after:
 - *Scale*: factors X and Y (numbers or expressions such as `3/4`), 🔗 *Lock ratio*
@@ -319,7 +359,7 @@ picture can be undone.
 | ⌖ Find axis | The mirror axis of the object (magenta), with its symmetry % |
 | ⟂ Straighten | Turn the picture so the axis is vertical (or horizontal) |
 | Axis → Z, Base → 0 | Put the axis on x = 0, the object's lowest point on y = 0 |
-| ◩ Profile from picture | Trace the object's outline: tolerance (set beside the button, before tracing), threshold (automatic to start), invert, the right half / the left half (mirrored) closed along Z, or the whole outline; smooth points or corners; preview in orange; *Replace the points* |
+| ◩ Profile from picture | Trace the object's outline: tolerance (set beside the button, before tracing), threshold (automatic to start), invert, the right half / the left half (mirrored) closed along Z, or the whole outline, *with holes* (the inner outlines); smooth points or corners; preview in orange; *Replace the points* |
 | 💾 Save picture… | A PNG of the picture as shown, with its dpi written in it (the project folder first); it then becomes the picture's file |
 
 A typical revolved object from a photo: Load → ⊡ Perspective or ⊞ Cursors (or a scan's
@@ -370,14 +410,17 @@ own dpi) → ⌖ Find axis → ⟂ Straighten → Axis → Z → Base → 0 → 
 
 ### Parameters
 
-- A parameter holds a number, a text (`part = "lid"`) or `true` / `false` (a check box).
+- A parameter holds a number, a text (`part = "lid"`; a bare word typed in the add row
+  becomes a text) or `true` / `false` (a check box). `a, b, c` in the add row makes a text
+  parameter with that drop-down list.
   Each row shows how many objects use it (click to select them); renaming one follows
   every reference.
 - **⋯** sets a description and a **Customizer** widget: a slider `[min : step : max]` or a
   drop-down list `[10, 20:Medium, 30]` (texts too: `[base, lid:The lid, both]`). They are
   written as the comments OpenSCAD's Customizer reads (`size = 20; // [10:0.5:25]`).
 - **⋯** also sets the parameter's Customizer **group** (`/* [Sizes] */`), shown as a
-  heading. Offsets and Quality (`$fn`, `$fa`, `$fs`) have their own groups. A new project
+  heading. Offsets and Quality (`$fn`, `$fa`, `$fs`) have their own groups; Quality is the
+  first, folded section of the panel (its values shown beside the title). A new project
   starts with `$fn = 120`, `$fa = 3`, `$fs = 0.5` (with `$fn` above 0, OpenSCAD ignores the
   other two).
 
@@ -386,7 +429,7 @@ own dpi) → ⌖ Find axis → ⟂ Straighten → Axis → Z → Base → 0 → 
 OpenSCAD's Customizer keeps named sets of values in `name.json`, next to `name.scad`. The
 GUI reads it with the project (choosing the `.json` itself opens its `.scad`).
 
-- **Set** at the top of the Parameters panel selects one: its values are used in the
+- **Set** at the top of the Customizer panel selects one: its values are used in the
   viewport, the render and the export; the `.scad` keeps its own defaults.
 - While a set is selected its values are highlighted, and changing one changes the set.
 - **+ New…** makes a set from the values shown now; **Rename…** and **Delete** act on the

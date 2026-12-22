@@ -2,7 +2,7 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v004.0-dev6';
+export const APP_VERSION = 'v004.0';
 export const DEFAULT_PREFS = {
   ghostOpacity: 0.28,  // the red ghosts of subtracted parts
   overhangShow: false, // View → Overhangs

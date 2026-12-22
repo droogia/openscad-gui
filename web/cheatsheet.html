@@ -141,9 +141,9 @@
   <section>
     <h2>Objects and operations</h2>
     <ul>
-      <li><b>Add</b>: cube, cylinder / cone, sphere, torus, regular prism, prism (any outline), revolved profile, text, imported STL, library shape, OpenSCAD code.</li>
-      <li><b>Combine</b>: union, difference (first = base), intersection, hull, minkowski, group, loop, pattern, mirror (optionally keeping the original), scale.</li>
-      <li><b>Properties</b>: sizes, translation, rotation (X, then Y, then Z, about the object's own origin), Note (comment lines above it), Color, Show when (a condition: <code>if</code>), Modifier (<code>#</code> / <code>%</code>), <code>$fn</code>, Visible, Locked.</li>
+      <li><b>Add</b>: cube, cylinder / cone, sphere, torus, regular prism, prism (any outline), revolved profile, text, imported STL, extruded SVG / DXF drawing (linked), PNG height map, library shape, OpenSCAD code.</li>
+      <li><b>Combine</b>: union, difference (first = base), intersection, hull, minkowski, group, loop, pattern, mirror (optionally keeping the original), scale, resize.</li>
+      <li><b>Properties</b>: sizes, translation, rotation (X, then Y, then Z, about the object's own origin), Note (comment lines above it), Color, Show when (a condition: <code>if</code>), Modifier (<code>#</code> / <code>%</code>), <code>$fn</code>, Visible, Locked; prisms and drawings: twist, top scale, slices, offset (round / round all / sharp / chamfer: a clearance).</li>
       <li><b>Loops</b>: a range <code>[from : step : to]</code>, a pair <code>[-d, d]</code> or a list <code>[a, b, c]</code>.</li>
       <li><b>Linked copies</b> (Ctrl+Shift+D): one shape, many placements.</li>
     </ul>
@@ -167,7 +167,9 @@
     <table>
       <tr><td>Profile</td><td><code>p = [[x, y], …];</code> as <code>polygon(p)</code>, shared by objects (Make profile / inline)</td></tr>
       <tr><td>■ ● ◆ ○</td><td>Corner · smooth · round · expression; curves: <code>// @gui profile</code></td></tr>
-      <tr><td>Tools</td><td>Mirror, Move and scale (preview), Paste, Simplify, <b>Fillet</b> (R), <b>Shell</b>, Bake curves</td></tr>
+      <tr><td>Holes</td><td>Paths → ＋ Hole / ✕ Hole: <code>difference() { polygon(p); polygon(p_hole1); }</code></td></tr>
+      <tr><td>Chosen by</td><td>One profile per value of a text parameter: <code>polygon(style == "tall" ? tall : squat)</code></td></tr>
+      <tr><td>Tools</td><td>Mirror, Move and scale (preview), Paste, <b>Import outline</b> (SVG / DXF), Simplify, <b>Fillet</b> (R), <b>Shell</b>, Bake curves</td></tr>
     </table>
     <p class="small">Photo (its file is never changed) → Perspective / Cursors → Find axis → Straighten → Axis → Z → Base → 0 → Profile from picture → Shell.</p>
   </section>
@@ -175,7 +177,7 @@
   <section>
     <h2>Parameter sets and choices</h2>
     <table>
-      <tr><td>Set</td><td>Top of the Parameters panel: <i>(file defaults)</i> or a set; its values are highlighted and used in the viewport, render and export</td></tr>
+      <tr><td>Set</td><td>Top of the Customizer panel: <i>(file defaults)</i> or a set; its values are highlighted and used in the viewport, render and export</td></tr>
       <tr><td>Change a value</td><td>With a set selected it changes the set; the <code>.scad</code> keeps its defaults</td></tr>
       <tr><td>+ New… · Rename… · Delete</td><td>A new set from the values shown now; rename or delete the selected one</td></tr>
       <tr><td>Text choice</td><td><code>part = "lid"; // [base, lid:The lid]</code> → a drop-down</td></tr>

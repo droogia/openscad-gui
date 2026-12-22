@@ -66,6 +66,8 @@ Notes for whoever continues the development (a person or a new Claude session).
 - [28. Profile from a picture, Shell — v003.0](#28-profile-from-a-picture-shell--v0030)
 - [29. Pictures as file references — v003.0](#29-pictures-as-file-references--v0030)
 - [30. Editing profiles: Fillet, Move and scale, menus, selection — v003.0](#30-editing-profiles-fillet-move-and-scale-menus-selection--v0030)
+- [31. Twist, scale, offset; holes; profiles chosen by a parameter — v004.0](#31-twist-scale-offset-holes-profiles-chosen-by-a-parameter--v0040)
+- [32. Import outline, Resize, drawings, height maps — v004.0](#32-import-outline-resize-drawings-height-maps--v0040)
 
 ## 1. Technology
 
@@ -737,3 +739,72 @@ and by the parametric snapping (always checked against OpenSCAD's real mesh).
 - f) **Also**: `guiNewProject` (`$fn` 120, `$fa` 3, `$fs` 0.5; the core's `newProject` is
   unchanged for the tests), the Properties point list folds (pref `propsPointsOpen`,
   null: open up to 12 points), the trace tolerance next to ◩ Profile from picture.
+
+## 31. Twist, scale, offset; holes; profiles chosen by a parameter — v004.0
+
+Project format 4 (reads 2, 3, 4). OpenSCAD compatibility first: every new field is a plain
+OpenSCAD argument or statement, read back by `scadimport`.
+
+- a) **Prism**: `twist`, `scaleTop` (`[x, y|null]`), `slices` (null: OpenSCAD's choice),
+  written as `linear_extrude` arguments. Viewport as OpenSCAD 2021 (measured): the twist is
+  clockwise; each slice turns, then scales; default slices = `max(ceil(fragments(rmax) ·
+  |twist| / 360), 1)`; a non-flat side quad is split along its shorter diagonal
+  (`geometry.extrudeMesh`, `shape2d.twistedMesh`; Manifold's own extrude splits it the
+  other way, so it is used only without twist and scale).
+- b) **Offset** on objects, profiles stay as drawn: `{ mode: 'r' | 'round' | 'delta' |
+  'chamfer', v }` on prisms, revolved profiles and drawings, written as `offset(r)` /
+  `offset(delta[, chamfer = true])`; *round* (all corners) is `offset(r = -d) offset(r =
+  2 * d)` (`codegen.roundAllArgs`; d < 0 the other way round) and is read back from that
+  pair. Viewport: Manifold `CrossSection.offset` (`shape2d.offsetContours`).
+- c) **Holes**: `profile.holes = [{ points }]`, each with its own curves, written as
+  `name_holeN` lists and `difference() { polygon(name); polygon(name_hole1); … }`. The
+  reader merges `name_holeN` lists into their profile; a profile with holes used without
+  them is read as code. Viewport: even-odd `CrossSection`. Editor: `st.path` chooses the
+  path; point kinds, transforms and checks act per path (`setPointKind(…, path)`); ＋ Hole
+  at the deepest inside point (largest distance to the edges on a grid); Shell refuses
+  holes; tracing a picture finds the inner outlines (`picture.outlineWithHoles`, pref
+  `profileTraceHoles`).
+- d) **Profile chosen by a parameter**: `node.choice = { param, cases: [{ value, profile }] }`
+  with `node.profile` as the default, written as nested `? :` in `polygon(…)` and read back
+  (`readChoice`); `activeProfile` evaluates the parameter (texts included) for the
+  viewport and the editor. Renames, users and module needs include the cases.
+- e) **UI**: Properties rows greyed rather than hidden (Top scale Y, Slices, Offset by);
+  ± with `step` / `start` on empty fields; point lists folded by default (prefs
+  `propsPointsOpen`, `profileTableOpen`); the Profile tab side panel in groups (checks,
+  Points, Paths, Shape, Exchange, Picture ①②③); reduced round radii as amber notes with
+  *Fit the radii* (`bake` returns `reduced`). The Parameters panel is now **Customizer**:
+  Quality first and folded (pref `qualityOpen`), then Parameters, then Profiles; a bare
+  word typed as a value becomes a text, `a, b, c` a list parameter. The source panel folds
+  multi-line lists and `@gui` blocks (`foldRegions`).
+
+## 32. Import outline, Resize, drawings, height maps — v004.0
+
+- a) **Import outline** (`core/vector-import.js`): SVG (a small tag scanner, transforms,
+  every path command flattened to a tolerance; rect, circle, ellipse, polygon, polyline,
+  path) and DXF (LWPOLYLINE / POLYLINE with bulges, LINE and ARC chained into loops,
+  CIRCLE, ELLIPSE, `$INSUNITS`). `organize` makes the largest loop the outline and the
+  loops inside it holes. Into the profile shown or a new one; corners or smooth points.
+- b) **Resize**: a container `{ size, auto[3] }` written as `resize([x, y, z], auto = …)`.
+  Viewport in two passes: measure the children, then draw them through the factors; an
+  axis at 0 with auto takes the largest given factor (as OpenSCAD).
+- c) **Extruded drawing** (`drawing`: `file, h, center`, twist / scaleTop / slices /
+  offset): `linear_extrude(…) [offset(…)] import("x.svg")`, the file linked. The viewport
+  reads it with `svgLoops(…, { page: true })`, OpenSCAD 2021's placement (measured on 8
+  header styles): a plain number is in pt, px = 25.4/96 mm; with a viewBox the page is
+  `width × height` (a viewBox alone: its size in pt), without one a user unit is 1 mm;
+  `y = (pageH − y) · k` (the page bottom is 0). Each element is filled by its fill rule
+  (`elems: [{ loops, rule }]`), then all are united (`shape2d.drawingContours`); fill
+  colours are ignored. DXF: one even-odd element.
+- d) **Height map** (`surface`: `file, size | null, depth, invert, center, px`):
+  `scale([sx / (W − 1), sy / (H − 1), depth / 100]) surface(file = …)`, read back from that
+  form (`px` from the divisors) or from `surface()` alone (1 mm per pixel, depth 100).
+  `geometry.heightMapMesh` is OpenSCAD's mesh: pixel (i, j) at x = i, y = H − 1 − j, z =
+  grey · 100 (invert: 100/255 − grey · 100, as measured), each cell four triangles meeting
+  at the average of its corners, base 1 below the lowest point. `core/png.js` decodes PNG
+  itself (all colour types and depths, filters; interlaced refused) because a canvas loses
+  the colour of transparent pixels: grey = 0.2126 R + 0.7152 G + 0.0722 B, alpha ignored
+  (measured). `shrinkGrey` keeps at most 400 points a side for the viewport (`approx`).
+- e) **Files** (`ui/imports.js`): `fileCache` by resolved path, filled by `loadFiles` on
+  the desktop (`readBase64`) or by Browse… in the browser (that session only);
+  `fileData(n)` is passed to `evaluateScene`. A new height map gets size 100 mm × the
+  picture's proportions. Tests compare volumes with OpenSCAD (`tests/files2d.test.js`).
