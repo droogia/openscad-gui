@@ -104,7 +104,7 @@ HOW I LIKE ANSWERS
 MY ENVIRONMENT (for context)
 - Windows 10/11; the GUI exe lives next to openscad.exe in C:/Portable/OpenSCAD/.
 - My include libraries are in C:/Portable/openscad/ (included by full path).
-- I print on a Bambu Lab H2S (a delta printer is why v004.1 added round beds).
+- I print on a Bambu Lab H2S.
 - I use OpenSCAD's Customizer with parameters and selector values that switch branches
   via if() or the ternary operator.
 ```
