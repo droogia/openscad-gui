@@ -16,9 +16,21 @@ stays the engine for rendering and export.
 - Live: https://droogia.github.io/openscad-gui/
 
 CURRENT STATE
-- Stable version: v003.0 (released; I use its openscad-gui.exe for real work, so it must
-  stay untouched). Test builds of the next round are vNNN.N-devN pre-releases
-  (openscad-gui-dev.exe).
+- Stable version: v004.1 (released 2026-12-22, "Latest"; I use its openscad-gui.exe for
+  real work and print parts designed with it, so it must stay untouched). Test builds of
+  the next round are vNNN.N-devN pre-releases (openscad-gui-dev.exe).
+- Project format 4 (reads 2, 3, 4). npm test: 133 tests pass. Corpus round trip: 265 of
+  268 files stable (the same 3 known ones).
+- v004.0 (IMPLEMENTATION.md §31–§32): prism twist / top scale / slices; offset on prisms,
+  revolved profiles and drawings (round, round all, sharp, chamfer: a clearance); profile
+  holes (difference() of name_holeN lists); a profile chosen by a text parameter
+  (ternary in polygon()); Import outline from SVG / DXF in the Profile tab; Resize;
+  Extruded drawing (linked SVG / DXF via linear_extrude + import); Height map (PNG via
+  surface(), own PNG decoder); the Parameters panel renamed Customizer (Quality first and
+  folded); point lists folded by default; greyed fields instead of hidden ones; folding in
+  the SCAD source panel.
+- v004.1: round printer bed for delta printers (Preferences → Printer bed: diameter and
+  height; red when any point is outside the circle). Not in the docs, by choice.
 - v003.0 added profiles (named lists of points for prisms and revolved profiles), the
   Profile tab (2D editor with curves: smooth and rounded points, Fillet, Move and scale,
   right-click menus, range / rectangle selection), Shell, and reference pictures (a file
@@ -33,7 +45,7 @@ CURRENT STATE
 
 BEFORE ANYTHING ELSE
 1. Clone the repo and read IMPLEMENTATION.md, starting with "Working on this project",
-   then the version sections (§24–§30 are the recent ones), then README.md and
+   then the version sections (§24–§32 are the recent ones), then README.md and
    tools/README.md.
 2. Run npm test (Node 22.2+; install OpenSCAD in the sandbox for the geometry tests).
 3. Tell me in a few lines what you understood, then wait for my description of the new
@@ -52,12 +64,23 @@ HOW WE WORK
     named openscad-gui-dev.exe, so the stable release stays "Latest" and both exes can
     sit next to each other.
   - The final version of the round drops the dash.
+  - CI (.github/workflows) builds and makes the GitHub release from APP_VERSION on every
+    push to main: don't push tags yourself. A session cannot edit releases on GitHub:
+    when I want release notes, give me the text to paste.
+- With each dev build, give me a short list of things to test.
 - Compatibility: you may break the project format, .scadgui.json and preferences until
   the next final release; I try test builds on copies of my projects.
 - With every change, update the tests. During development, update README.md (keep the
   Live link and the current formatting style), the GUI cheatsheet (web/cheatsheet.html,
   web/js/ui/shortcuts.js — it must still print on two A4 landscape pages) and a new
-  section in IMPLEMENTATION.md only when I ask.
+  section in IMPLEMENTATION.md only when I ask (usually at the final release).
+- OpenSCAD compatibility is the main goal: every new field must be plain OpenSCAD that
+  the reader (core/scadimport.js) reads back. When the viewport must imitate OpenSCAD,
+  measure OpenSCAD 2021 (installed in the sandbox) instead of guessing, and put the
+  measured values in a test (tests/files2d.test.js, tests/extrude.test.js are examples).
+- UI choices I made: point lists folded by default; greyed-out fields rather than fields
+  that appear and disappear; profiles are zero-based, offsets / clearances go on objects.
+- Before git add, restore tools/browser/__pycache__ (git checkout) so it isn't committed.
 - Before a release, run the checks in tools/:
   - corpus comparison with OpenSCAD and round trips, for the file reader and the code
     generator;
@@ -65,6 +88,13 @@ HOW WE WORK
 - UI: I work on two 28" 4K monitors at 150 % scaling: no small text, captions and grey
   text must stay readable.
 - Commit messages end with the attribution lines the session gives you.
+
+OPEN AND CLOSED IDEAS
+- Postponed (big changes): a 2D mode; 3MF export with separate parts; profiles in
+  parameter sets and profiles from include files.
+- Dropped, don't propose again: library profiles (I copy points instead), projection,
+  polyhedron, multmatrix, roof.
+- Colours stay at slicer level, not per object.
 
 HOW I LIKE ANSWERS
 - Lists as a), b), c), with sub-items b.1), b.2), so I can refer to them.
@@ -74,7 +104,7 @@ HOW I LIKE ANSWERS
 MY ENVIRONMENT (for context)
 - Windows 10/11; the GUI exe lives next to openscad.exe in C:/Portable/OpenSCAD/.
 - My include libraries are in C:/Portable/openscad/ (included by full path).
-- I print on a Bambu Lab H2S.
+- I print on a Bambu Lab H2S (a delta printer is why v004.1 added round beds).
 - I use OpenSCAD's Customizer with parameters and selector values that switch branches
   via if() or the ternary operator.
 ```
