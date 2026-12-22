@@ -116,7 +116,7 @@ export function menus() {
       { cmd: 'fit', icon: '⤢', label: 'Fit all', key: 'F' },
       { cmd: 'toggleProj', label: 'Orthographic', check: () => app.viewport.isOrtho },
       { cmd: 'toggleGrid', label: 'Grid', check: () => app.viewport.grid.visible },
-      { cmd: 'toggleBed', label: 'Printer bed', detail: `${app.prefs.bed.x} × ${app.prefs.bed.y} × ${app.prefs.bed.z} mm`, check: () => app.prefs.bed.show },
+      { cmd: 'toggleBed', label: 'Printer bed', detail: app.prefs.bed.round ? `⌀ ${app.prefs.bed.d ?? 200} × ${app.prefs.bed.z} mm` : `${app.prefs.bed.x} × ${app.prefs.bed.y} × ${app.prefs.bed.z} mm`, check: () => app.prefs.bed.show },
       { cmd: 'toggleCsg', label: 'Real booleans', detail: 'differences as OpenSCAD makes them', check: () => app.prefs.csgPreview },
       { cmd: 'toggleOverhang', label: 'Overhangs', detail: `steeper than ${app.prefs.overhangAngle ?? 45}° (Preferences)`, check: () => !!app.prefs.overhangShow },
       { cmd: 'toggleTreeTypes', label: 'Object types in the tree', detail: 'the type first, the name in grey', check: () => app.prefs.treeTypes !== false },

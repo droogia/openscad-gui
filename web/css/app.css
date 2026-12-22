@@ -30,6 +30,7 @@ button {
 }
 button:hover:not(:disabled) { border-color: var(--acid-dim); color: #fff; }
 button:disabled { opacity: .4; cursor: default; }
+input:disabled, select:disabled { opacity: .4; }
 button.on { border-color: var(--acid); color: var(--acid); }
 button.primary { border-color: var(--acid); color: var(--acid); }
 

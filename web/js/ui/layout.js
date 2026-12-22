@@ -127,6 +127,12 @@ export async function preferences() {
     const autoCheck = cb(p.autoCheck), autoWrite = cb(p.autoWrite), bin = cb(p.binaryStl), param = cb(p.parametricSnap);
     const bed = p.bed || DEFAULT_PREFS.bed;
     const bx = num(bed.x, 1), by = num(bed.y, 1), bz = num(bed.z, 1), bshow = cb(bed.show), csg = cb(p.csgPreview);
+    const bd = num(bed.d ?? 200, 1);
+    const bshape = h('select', {}, h('option', { value: 'box', text: 'Rectangular: X × Y, height Z' }), h('option', { value: 'round', text: 'Round (delta): diameter, height Z' }));
+    bshape.value = bed.round ? 'round' : 'box';
+    const greyBed = () => { const r = bshape.value === 'round'; bx.disabled = r; by.disabled = r; bd.disabled = !r; };
+    bshape.addEventListener('change', greyBed);
+    greyBed();
     const ovA = num(p.overhangAngle ?? 45, 1), ovShow = cb(!!p.overhangShow);
     const sheet = h('input', { type: 'text', value: p.cheatsheetUrl || DEFAULT_PREFS.cheatsheetUrl, spellcheck: 'false' });
     const sheetRow = h('div', { class: 'wide' }, sheet, h('button', { type: 'button', title: 'Back to the default address', onclick: () => { sheet.value = DEFAULT_PREFS.cheatsheetUrl; } }, 'Default'));
@@ -142,8 +148,10 @@ export async function preferences() {
       h('label', { text: 'Face snap tolerance (°)' }), tol,
       h('label', { text: 'Parametric snapping' }), h('label', {}, param, ' Face / axis snap, Align and Drop to bed write expressions (base_height / 2 + 5) when they can'),
       h('div', { class: 'hint', text: 'How far from parallel two faces may be for Face snap. Face snap is independent of Snap: it places faces exactly.' }),
-      h('label', { text: 'Printer bed (mm)' }), h('div', { class: 'xyz' }, bx, by, bz),
-      h('label', { text: '' }), h('label', {}, bshow, ' show it (X × Y, height Z; centred on the origin, red when the model does not fit)'),
+      h('label', { text: 'Printer bed' }), bshape,
+      h('label', { text: 'Bed X, Y, Z (mm)' }), h('div', { class: 'xyz' }, bx, by, bz),
+      h('label', { text: 'Bed diameter (mm)' }), bd,
+      h('label', { text: '' }), h('label', {}, bshow, ' show it (centred on the origin, red when the model does not fit)'),
       h('label', { text: 'Real booleans' }), h('label', {}, csg, ' show differences and intersections as OpenSCAD makes them'),
       h('label', { text: 'Overhangs (°)' }), h('div', { class: 'wide' }, ovA, h('label', {}, ovShow, ' show them (View → Overhangs)')),
       h('div', { class: 'hint', text: 'Faces that look down more steeply than this angle from the vertical are tinted orange: they would need supports (slicers usually use 45°–55°).' }),
@@ -162,7 +170,8 @@ export async function preferences() {
       gridSize: Math.max(Number(grid.value) || 5, 0.1),
       snapTolerance: Math.min(Math.max(Number(tol.value) || 3, 0.01), 45),
       autoCheck: autoCheck.checked, autoWrite: autoWrite.checked, binaryStl: bin.checked, parametricSnap: param.checked,
-      bed: { show: bshow.checked, x: Math.max(Number(bx.value) || 340, 1), y: Math.max(Number(by.value) || 320, 1), z: Math.max(Number(bz.value) || 340, 1) },
+      bed: { show: bshow.checked, x: Math.max(Number(bx.value) || 340, 1), y: Math.max(Number(by.value) || 320, 1), z: Math.max(Number(bz.value) || 340, 1),
+        round: bshape.value === 'round', d: Math.max(Number(bd.value) || 200, 1) },
       csgPreview: csg.checked,
       overhangAngle: Math.min(Math.max(Number(ovA.value) || 45, 1), 89), overhangShow: ovShow.checked,
       cheatsheetUrl: /^https?:\/\//.test(sheet.value.trim()) ? sheet.value.trim() : DEFAULT_PREFS.cheatsheetUrl,

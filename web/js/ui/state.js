@@ -2,7 +2,7 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v004.0';
+export const APP_VERSION = 'v004.1';
 export const DEFAULT_PREFS = {
   ghostOpacity: 0.28,  // the red ghosts of subtracted parts
   overhangShow: false, // View → Overhangs
@@ -25,7 +25,7 @@ export const DEFAULT_PREFS = {
   csgPreview: true,       // real booleans in the viewport (Manifold)
   recent: [],             // recently opened / saved projects (desktop), newest first
   reopenLast: true,       // open the last project at start-up (desktop)
-  bed: { show: true, x: 340, y: 320, z: 340 }, // printer build volume, centred on the origin
+  bed: { show: true, x: 340, y: 320, z: 340, round: false, d: 200 }, // printer build volume, centred on the origin (round: a delta printer, diameter d, height z)
   libraries: [],   // full paths of the include files (OpenSCAD libraries)
   profileSnap: 0.5,       // Profile tab: dragged points land on multiples of this (0: no snap)
   profileNumbers: true,   // Profile tab: point numbers

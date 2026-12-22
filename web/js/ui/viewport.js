@@ -1086,6 +1086,7 @@ export class Viewport {
     if (this.bed) { this.scene.remove(this.bed); this.bed.traverse((x) => { if (x.geometry) x.geometry.dispose(); if (x.material) x.material.dispose(); }); this.bed = null; }
     if (!bed || !bed.show) { this.render(); return; }
     const [x, y, z] = [bed.x / 2, bed.y / 2, bed.z];
+    const round = !!bed.round, rr = (bed.d || 200) / 2;
     const g = new THREE.Group();
     const line = (pts, mat) => {
       const geom = new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(...p)));
@@ -1095,10 +1096,25 @@ export class Viewport {
     };
     this.bedMat = new THREE.LineBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.9 });
     const top = new THREE.LineDashedMaterial({ color: 0xffb347, dashSize: 6, gapSize: 6, transparent: true, opacity: 0.35 });
-    g.add(line([[-x, -y, 0], [x, -y, 0], [x, -y, 0], [x, y, 0], [x, y, 0], [-x, y, 0], [-x, y, 0], [-x, -y, 0]], this.bedMat));
-    g.add(line([[-x, -y, 0], [-x, -y, z], [x, -y, 0], [x, -y, z], [x, y, 0], [x, y, z], [-x, y, 0], [-x, y, z],
-      [-x, -y, z], [x, -y, z], [x, -y, z], [x, y, z], [x, y, z], [-x, y, z], [-x, y, z], [-x, -y, z]], top));
+    if (round) {
+      // a delta printer: a circle on the bed, the same at the top, and four uprights
+      const n = 96, circle = (zz) => {
+        const pts = [];
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * 2 * Math.PI, b = ((i + 1) / n) * 2 * Math.PI;
+          pts.push([rr * Math.cos(a), rr * Math.sin(a), zz], [rr * Math.cos(b), rr * Math.sin(b), zz]);
+        }
+        return pts;
+      };
+      g.add(line(circle(0), this.bedMat));
+      g.add(line([...circle(z), [rr, 0, 0], [rr, 0, z], [-rr, 0, 0], [-rr, 0, z], [0, rr, 0], [0, rr, z], [0, -rr, 0], [0, -rr, z]], top));
+    } else {
+      g.add(line([[-x, -y, 0], [x, -y, 0], [x, -y, 0], [x, y, 0], [x, y, 0], [-x, y, 0], [-x, y, 0], [-x, -y, 0]], this.bedMat));
+      g.add(line([[-x, -y, 0], [-x, -y, z], [x, -y, 0], [x, -y, z], [x, y, 0], [x, y, z], [-x, y, 0], [-x, y, z],
+        [-x, -y, z], [x, -y, z], [x, -y, z], [x, y, z], [x, y, z], [-x, y, z], [-x, y, z], [-x, -y, z]], top));
+    }
     g.userData.size = [bed.x, bed.y, bed.z];
+    g.userData.radius = round ? rr : null;
     this.bed = g;
     this.scene.add(g);
     this.checkBed();
@@ -1110,6 +1126,26 @@ export class Viewport {
     if (!this.bed) return;
     const [sx, sy, sz] = this.bed.userData.size;
     const b = this.bounds();
+    const r = this.bed.userData.radius;
+    if (r != null) {
+      // round bed: every point within the radius (the bounding box would be too strict)
+      let far = 0;
+      const v = new THREE.Vector3();
+      if (!b.isEmpty() && (Math.max(b.max.x, -b.min.x) ** 2 + Math.max(b.max.y, -b.min.y) ** 2 > r * r)) {
+        this.models.traverse((o) => {
+          if (!o.isMesh || far > r * r) return;
+          const P = o.geometry.attributes.position;
+          for (let i = 0; i < P.count; i++) {
+            v.fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld);
+            far = Math.max(far, v.x * v.x + v.y * v.y);
+          }
+        });
+      }
+      const fits = b.isEmpty() || (far <= r * r + 1e-6 && b.min.z >= -1e-6 && b.max.z <= sz + 1e-6);
+      this.bedMat.color.set(fits ? 0xffb347 : 0xff4040);
+      this.bedFits = fits;
+      return;
+    }
     const fits = b.isEmpty() || (b.min.x >= -sx / 2 - 1e-6 && b.max.x <= sx / 2 + 1e-6 && b.min.y >= -sy / 2 - 1e-6 && b.max.y <= sy / 2 + 1e-6 && b.min.z >= -1e-6 && b.max.z <= sz + 1e-6);
     this.bedMat.color.set(fits ? 0xffb347 : 0xff4040);
     this.bedFits = fits;
