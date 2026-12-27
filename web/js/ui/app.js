@@ -3,7 +3,7 @@
 import * as M from '../core/model.js';
 import * as G from '../core/geometry.js';
 import { generate } from '../core/codegen.js';
-import { computeCsg } from '../core/csg.js';
+import { computeCsg, CsgCache } from '../core/csg.js';
 import * as B from './backend.js';
 import { h, info, ask } from './dom.js';
 import { Viewport } from './viewport.js';
@@ -30,6 +30,7 @@ import { changed, finishAxisSnap, finishFaceSnap, finishLayFlat, showMeasure } f
 
 let manifold = null;          // the WASM module, once loaded
 const csgReported = new Set();
+const csgCache = new CsgCache(); // booleans are computed again only when something in them changes
 
 async function loadManifold() {
   try {
@@ -48,7 +49,7 @@ function computeBooleans() {
   app.scene.csg = null;
   if (!manifold || !app.prefs.csgPreview) return;
   try {
-    app.scene.csg = computeCsg(app.scene, manifold);
+    app.scene.csg = computeCsg(app.scene, manifold, csgCache);
   } catch (e) {
     app.scene.csg = null;
     return;

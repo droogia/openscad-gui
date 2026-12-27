@@ -42,6 +42,7 @@ export function loadProject(project, file, manual = null) {
     file = { ...file, setsFile: nextSets.text != null };
     // the reference pictures of the profile editor (from the .scadgui.json)
     app.pictureData = nextImages || {};
+    if (app.clearLibCache) app.clearLibCache(); // the files it includes may have changed
     app.folds = new Set(nextFolds || []);
   } else {
     // the same project again (manual edits applied): its sets stay

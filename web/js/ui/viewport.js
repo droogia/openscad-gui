@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { OrbitControls } from '../../vendor/three/controls/OrbitControls.js';
 import { TransformControls } from '../../vendor/three/controls/TransformControls.js';
 import * as G from '../core/geometry.js';
+import { meshKey } from '../core/meshkey.js';
 import { ViewCube } from './viewcube.js';
 
 const STYLE = {
@@ -79,6 +80,7 @@ const VIEWS = {
 
 const m4 = (a) => new THREE.Matrix4().fromArray(a);
 const DEG = Math.PI / 180;
+const NO_EDGES = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([], 3));
 
 export class Viewport {
   constructor(el, { onPick, onGizmoEnd, onFaceSnap, onAxisSnap, onMeasure, onBoxSelect }) {
@@ -89,6 +91,7 @@ export class Viewport {
     this.onFaceSnap = onFaceSnap;
     this.onAxisSnap = onAxisSnap;
     this.onBoxSelect = onBoxSelect || (() => {});
+    this.shapes = new Map(); // mesh key → { flat, edges, used }: geometry shared by equal meshes and kept between updates
     this.holders = new Map(); // node id → displayed group (primitives)
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.localClippingEnabled = true;
@@ -228,10 +231,11 @@ export class Viewport {
 
   update(evaluated, selection, gizmo = null) {
     this.holders.clear();
-    for (const o of [...this.models.children]) {
-      this.models.remove(o);
-      o.traverse((x) => { if (x.geometry) x.geometry.dispose(); if (x.material) x.material.dispose(); });
-    }
+    // the old objects are freed after the new ones are drawn: a shader program whose last
+    // material goes away would have to be compiled again
+    const old = [...this.models.children];
+    this.models.clear();
+    for (const s of this.shapes.values()) s.used = false;
     const selected = new Set();
     // a selected container highlights everything inside it
     for (const [id, info] of evaluated.nodes) {
@@ -254,7 +258,7 @@ export class Viewport {
       if (res.error || !res.mesh || !shown(root)) continue;
       for (const m of res.members) if (m.role !== 'subtract') covered.add(m);
       const sel = selected.has(root.node.id) || (root.chain || []).some((c) => selected.has(c));
-      this.models.add(this.resultHolder(root, res.mesh, sel));
+      this.models.add(this.resultHolder(root, res.mesh, sel, res.frame));
     }
     // every instance (loops repeat their children); holders keeps the first one of each
     // object, the template that gizmos preview
@@ -269,12 +273,8 @@ export class Viewport {
       const hidden = covered.has(info) && !highlight;
       const style = info.placeholder ? STYLE.placeholder : highlight ? (covered.has(info) || (info.role && info.role !== 'solid') ? STYLE.highlightGhost : STYLE.highlight) : hidden ? STYLE.solid : STYLE[info.role] || STYLE.solid;
       const sel = selected.has(id) || (info.chain || []).some((c) => selected.has(c));
-      const geom = new THREE.BufferGeometry();
-      geom.setAttribute('position', new THREE.Float32BufferAttribute(info.mesh.positions, 3));
-      geom.setIndex(info.mesh.indices);
-      const flat = geom.toNonIndexed();
-      flat.computeVertexNormals();
-      geom.dispose();
+      const shape = this.shapeOf(info.mesh);
+      let flat = shape.flat;
       const transparent = style.opacity < 1;
       const tint = style === STYLE.solid && !hidden ? colorOf(info) : null;
       const mat = new THREE.MeshStandardMaterial({
@@ -286,15 +286,16 @@ export class Viewport {
       });
       if (hidden || background) { mat.colorWrite = false; mat.depthWrite = false; } // drawn by the boolean result / only its edges
       else if (this.overhang && this.overhang.on && !transparent) {
-        overhangColors(flat, info.world, mat.color.getHex(), this.overhang.angle);
+        flat = this.overhangShape(shape, info.world, mat.color.getHex());
         mat.vertexColors = true;
         mat.color.set(0xffffff);
       }
       const mesh = new THREE.Mesh(flat, mat);
       mesh.userData.id = id;
       mesh.renderOrder = transparent ? 2 : 0;
+      const outlined = !hidden || sel; // a selected part inside a boolean shows its outline
       const edges = new THREE.LineSegments(
-        new THREE.EdgesGeometry(flat, 25),
+        outlined ? this.edgesOf(shape) : NO_EDGES,
         new THREE.LineBasicMaterial({ color: sel ? SELECTED_EDGE : style.edge, transparent: transparent && !sel, opacity: sel ? 1 : style === STYLE.subtract ? Math.min(0.8, 0.2 + style.opacity) : 0.8, clippingPlanes: this.clipPlanes() }),
       );
       if (style === STYLE.subtract) { mesh.userData.ghost = 'face'; if (!sel) edges.userData.ghost = 'edge'; }
@@ -315,7 +316,7 @@ export class Viewport {
       holder.matrixAutoUpdate = false;
       holder.matrix.fromArray(info.world);
       holder.add(mesh);
-      if (!hidden || sel) holder.add(edges); // a selected part inside a boolean shows its outline
+      if (outlined) holder.add(edges);
       if (info.node.type === 'text') holder.add(textLabel(info));
       holder.userData.world = info.world;
       holder.userData.mesh = info.mesh;
@@ -328,33 +329,65 @@ export class Viewport {
     this.setGizmoTarget(this.snapState || this.measureState ? null : gizmo);
     this.checkBed();
     this.render();
+    const shared = new Set();
+    for (const s of this.shapes.values()) { shared.add(s.flat); if (s.edges) shared.add(s.edges); }
+    for (const o of old) o.traverse((x) => { if (x.geometry && x.geometry !== NO_EDGES && !shared.has(x.geometry)) x.geometry.dispose(); if (x.material) x.material.dispose(); });
+    for (const [k, s] of this.shapes) if (!s.used) { s.flat.dispose(); if (s.edges) s.edges.dispose(); this.shapes.delete(k); }
   }
 
-  /** The solid result of a boolean (world coordinates); not pickable itself. */
-  resultHolder(root, m, sel) {
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.Float32BufferAttribute(m.positions, 3));
-    geom.setIndex(m.indices);
-    const flat = geom.toNonIndexed();
-    flat.computeVertexNormals();
-    geom.dispose();
+  /** The triangles of a mesh ready to draw, shared by every equal mesh. */
+  shapeOf(m) {
+    const key = meshKey(m);
+    let s = this.shapes.get(key);
+    if (!s) {
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute('position', new THREE.Float32BufferAttribute(m.positions, 3));
+      geom.setIndex(m.indices);
+      const flat = geom.toNonIndexed();
+      flat.computeVertexNormals();
+      geom.dispose();
+      s = { flat, edges: null, used: true };
+      this.shapes.set(key, s);
+    }
+    s.used = true;
+    return s;
+  }
+
+  edgesOf(shape) {
+    if (!shape.edges) shape.edges = new THREE.EdgesGeometry(shape.flat, 25);
+    return shape.edges;
+  }
+
+  /** The overhang colours depend on how the part is turned: a geometry of its own. */
+  overhangShape(shape, world, color) {
+    const flat = shape.flat.clone();
+    overhangColors(flat, world, color, this.overhang.angle);
+    return flat;
+  }
+
+  /** The solid result of a boolean, placed by `frame`; not pickable itself. */
+  resultHolder(root, m, sel, frame) {
+    const shape = this.shapeOf(m);
+    let flat = shape.flat;
     const mat = new THREE.MeshStandardMaterial({
       color: colorOf(root) || STYLE.solid.color, roughness: 0.75, metalness: 0.05, flatShading: true, side: THREE.DoubleSide,
       emissive: sel ? 0x2f8a1c : 0x000000, emissiveIntensity: sel ? 0.55 : 1,
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, clippingPlanes: this.clipPlanes(),
     });
     if (this.overhang && this.overhang.on) {
-      overhangColors(flat, G.identity(), mat.color.getHex(), this.overhang.angle);
+      flat = this.overhangShape(shape, frame, mat.color.getHex());
       mat.vertexColors = true;
       mat.color.set(0xffffff);
     }
     const mesh = new THREE.Mesh(flat, mat);
     mesh.raycast = () => {}; // clicks reach the parts inside
-    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(flat, 25),
+    const edges = new THREE.LineSegments(this.edgesOf(shape),
       new THREE.LineBasicMaterial({ color: sel ? SELECTED_EDGE : STYLE.solid.edge, clippingPlanes: this.clipPlanes() }));
     edges.raycast = () => {};
     const holder = new THREE.Group();
     holder.add(mesh, edges);
+    holder.matrixAutoUpdate = false;
+    holder.matrix.fromArray(frame);
     holder.userData.result = root.node.id;
     return holder;
   }

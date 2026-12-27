@@ -66,7 +66,7 @@ app.scanLibraries = async function scanLibraries(report = false) {
   }));
   app.syncLocalLib(false);
   app.updateExternal();
-  libCache.clear();
+  app.clearLibCache();
   syncLibNodes();
   for (const l of app.libs) for (const m of l.scan ? l.scan.modules : []) for (const e of m.gui.errors) app.message('warning', `${l.name}, ${m.name}(): ${e}`);
   if (report) {
@@ -240,7 +240,10 @@ app.librariesDialog = async function librariesDialog() {
 
 export const libCache = new Map(); // text hash → 'pending' | { mesh } | { error } | { is2D }
 export const libQueue = [];
-export let libBusy = false, libRefreshTimer = null;
+export let libBusy = 0, libRefreshTimer = null;
+let libRound = 0; // a result asked for before the last clearLibCache is dropped
+/** OpenSCAD runs at the same time: half the processors, at most 4. */
+const LIB_JOBS = Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 2) / 2)));
 
 // The background renders are written to the temporary folder: paths relative to the
 // project's .scad file (the opened file's own includes, import("x.stl") in kept code) are
@@ -258,7 +261,6 @@ app.resolveIncludes = async function resolveIncludes() {
     if (/^([A-Za-z]:[\\/]|[\\/])/.test(inc.path) || app.includeAbs.has(inc.path)) continue;
     try { if (await B.exists(dir + inc.path)) app.includeAbs.set(inc.path, (dir + inc.path).replace(/\\/g, '/')); } catch { /* keep it relative */ }
   }
-  libCache.clear();
 };
 
 /** include <x.scad>, import("x.stl"), surface(file = "x.png") in kept code: relative paths made absolute. */
@@ -337,31 +339,42 @@ export function libMesh(n, scope) {
   return c.mesh || { error: c.error };
 }
 
+/** Forget the drawn shapes (the files they come from were read again). */
+app.clearLibCache = function clearLibCache() {
+  libCache.clear();
+  libQueue.length = 0;
+  libRound++;
+};
+
 export async function pumpLibQueue() {
-  if (libBusy || !libQueue.length) return;
-  libBusy = true;
+  if (libBusy >= LIB_JOBS || !libQueue.length) return;
+  libBusy++;
+  const round = libRound;
   renderLibStatus();
   const { key, text } = libQueue.shift();
+  pumpLibQueue(); // others at the same time
+  let result;
   try {
-    const scad = await tempPath(`openscad-gui-lib-${key}.scad`);
-    const stl = await tempPath(`openscad-gui-lib-${key}.stl`);
+    const scad = await tempPath(`openscad-gui-lib-${key}-${round}.scad`);
+    const stl = await tempPath(`openscad-gui-lib-${key}-${round}.stl`);
     await B.writeText(scad, text);
-    const out = await B.runOpenscad(app.openscad.exe, ['-o', stl, '--export-format', 'binstl', scad], `lib${key}`);
+    const out = await B.runOpenscad(app.openscad.exe, ['-o', stl, '--export-format', 'binstl', scad], `lib${key}-${round}`);
     const msg = `${out.stderr}\n${out.stdout}`;
-    if (/not a 3D object|top level object is a 2D/i.test(msg)) libCache.set(key, { is2D: true });
-    else if (/top level object is empty/i.test(msg)) libCache.set(key, { empty: true });
+    if (/not a 3D object|top level object is a 2D/i.test(msg)) result = { is2D: true };
+    else if (/top level object is empty/i.test(msg)) result = { empty: true };
     else if (out.code !== 0) {
       const err = (msg.split('\n').find((l) => /ERROR/.test(l)) || `OpenSCAD exit code ${out.code}`).replace(/^ERROR:\s*/, '');
-      libCache.set(key, { error: err });
+      result = { error: err };
     } else {
       const b64 = await B.readBase64(stl);
       const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
-      try { libCache.set(key, { mesh: G.parseSTL(bytes) }); } catch (e) { libCache.set(key, { error: `empty result (${e.message})` }); }
+      try { result = { mesh: G.parseSTL(bytes) }; } catch (e) { result = { error: `empty result (${e.message})` }; }
     }
   } catch (e) {
-    libCache.set(key, { error: String(e.message || e) });
+    result = { error: String(e.message || e) };
   }
-  libBusy = false;
+  if (round === libRound) libCache.set(key, result);
+  libBusy--;
   renderLibStatus();
   clearTimeout(libRefreshTimer);
   libRefreshTimer = setTimeout(() => app.refresh(), 60);
@@ -370,7 +383,7 @@ export async function pumpLibQueue() {
 
 export function renderLibStatus() {
   const el = $('st-lib');
-  if (el) el.textContent = libBusy || libQueue.length ? `Drawing library shapes… (${libQueue.length + (libBusy ? 1 : 0)})` : '';
+  if (el) el.textContent = libBusy || libQueue.length ? `Drawing library shapes… (${libQueue.length + libBusy})` : '';
 }
 
 app.libStatus = function libStatus(n) {
