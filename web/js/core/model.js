@@ -1589,23 +1589,44 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
   return { nodes: out, instances, errors, evaluated };
 }
 
+/** The box of a computed boolean (scene.csg), or null when there is none; to 1e-4 mm: 32-bit floats. */
+function resultBounds(scene, inst, box) {
+  const r = scene.csg && scene.csg.get(inst);
+  if (!r || !r.mesh || !r.mesh.indices.length) return null;
+  const b = G.meshBounds(r.mesh, r.frame);
+  for (const k of [0, 1, 2]) {
+    b.min[k] = Math.round(b.min[k] * 1e4) / 1e4 + 0; b.max[k] = Math.round(b.max[k] * 1e4) / 1e4 + 0;
+    if (box) { box.min[k] = Math.min(box.min[k], b.min[k]); box.max[k] = Math.max(box.max[k], b.max[k]); }
+  }
+  return b;
+}
+
+/** The box of the shapes among `instances`; a computed boolean counts as it is, cut (v004.2). */
+function instancesBounds(scene, instances) {
+  const box = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
+  const inside = new Set(); // drawn by a result already counted
+  for (const inf of instances) if (resultBounds(scene, inf, box)) for (const m of scene.csg.get(inf).members) inside.add(m);
+  for (const inf of instances) if (inf.mesh && !inside.has(inf)) G.meshBounds(inf.mesh, inf.world, box);
+  return G.emptyBounds(box) ? null : box;
+}
+
 /**
  * World bounding box of a node: a primitive's mesh; for a group or union all the
- * children; for a difference its base; for an intersection the overlap of the children.
+ * children (the hidden ones only when all are); for a difference or an intersection the
+ * computed result (scene.csg) — without it the base, or the overlap of the children.
  */
 export function worldBounds(scene, node) {
   const info = scene.nodes.get(node.id);
   if (!info) return null;
   if (info.mesh) return G.meshBounds(info.mesh, info.world);
+  const cut = resultBounds(scene, info);
+  if (cut) return cut;
   if (node.type === 'instance') {
-    const box = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
-    for (const inf of scene.instances) {
-      if (inf.mesh && inf.chain && inf.chain.includes(node.id) && inf.role !== 'part' && (inf.role === info.role || inf.role !== 'subtract')) G.meshBounds(inf.mesh, inf.world, box);
-    }
-    return G.emptyBounds(box) ? null : box;
+    return instancesBounds(scene, scene.instances.filter((inf) => inf.chain && inf.chain.includes(node.id) && inf.role !== 'part' && (inf.role === info.role || inf.role !== 'subtract')));
   }
   if (node.type === 'module') return null;
-  const kids = (node.children || []).map((c) => worldBounds(scene, c)).filter(Boolean);
+  const shown = (node.children || []).filter((c) => c.visible);
+  const kids = (shown.length ? shown : node.children || []).map((c) => worldBounds(scene, c)).filter(Boolean);
   if (!kids.length) return null;
   if (node.type === 'difference') {
     const base = node.children.find((c) => isOperand(c) && !(scene.nodes.get(c.id) || {}).inactive);
@@ -1614,12 +1635,8 @@ export function worldBounds(scene, node) {
   if (node.type === 'for' || node.type === 'mirror' || node.type === 'scale' || node.type === 'resize') {
     // every copy (iterations, mirror images) of every shape inside
     const ids = new Set([...walk(node.children)].map(({ node: x }) => x.id));
-    const box = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
     const own = scene.nodes.get(node.id).role; // a loop of holes is itself subtracted
-    for (const inf of scene.instances) {
-      if (inf.mesh && ids.has(inf.node.id) && inf.role !== 'part' && (inf.role === own || inf.role !== 'subtract')) G.meshBounds(inf.mesh, inf.world, box);
-    }
-    return G.emptyBounds(box) ? null : box;
+    return instancesBounds(scene, scene.instances.filter((inf) => ids.has(inf.node.id) && inf.role !== 'part' && (inf.role === own || inf.role !== 'subtract')));
   }
   const box = { min: [...kids[0].min], max: [...kids[0].max] };
   for (const b of kids.slice(1)) {

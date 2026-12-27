@@ -2,7 +2,7 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v004.2-dev3';
+export const APP_VERSION = 'v004.2-dev4';
 export const DEFAULT_PREFS = {
   ghostColor: '#ff4040',  // the transparent parts a difference subtracts
   ghostOff: false,        // hidden for now (G), keeping the slider's value
@@ -10,6 +10,7 @@ export const DEFAULT_PREFS = {
   overhangShow: false, // View → Overhangs
   treeTypes: true,     // View → Object types in the tree (type first, the name / comment after it in grey)
   cheatsheetUrl: 'https://openscad.org/cheatsheet/snapshot.html?version=2026.03.01',
+  overhangColor: '#ff8c1a',
   overhangAngle: 45,   // from the vertical
   openscadPath: '',
   translateStep: 1,

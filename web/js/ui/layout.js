@@ -5,7 +5,7 @@ import { num } from '../core/expr.js';
 import * as B from './backend.js';
 import { formDialog, h, info } from './dom.js';
 import { detectOpenscad } from './openscad.js';
-import { setGhostColor, setGhostOpacity } from './viewport.js';
+import { setGhostColor, setGhostOpacity, setOverhangColor } from './viewport.js';
 import { $, DEFAULT_PREFS, app } from './state.js';
 
 // ---------------------------------------------------------------- preferences
@@ -29,12 +29,18 @@ export function applyPrefs() {
   }
   const ghostNow = () => (p.ghostOff ? 0 : p.ghostOpacity);
   setGhostColor(p.ghostColor);
+  setOverhangColor(p.overhangColor);
   setGhostOpacity(ghostNow());
   const ghost = document.getElementById('ghost-op');
   if (ghost && !ghost.dataset.bound) {
     ghost.dataset.bound = '1';
-    ghost.addEventListener('input', () => { app.prefs.ghostOpacity = +ghost.value; app.prefs.ghostOff = false; ghost.classList.remove('off'); setGhostOpacity(ghost.value); app.viewport.refreshGhosts(); });
+    ghost.addEventListener('input', () => { app.prefs.ghostOpacity = +ghost.value; app.prefs.ghostOff = false; document.getElementById('ghost-on').checked = true; ghost.classList.remove('off'); setGhostOpacity(ghost.value); app.viewport.refreshGhosts(); });
     ghost.addEventListener('change', () => B.savePrefs(app.prefs).catch(() => {}));
+  }
+  const ghostOn = document.getElementById('ghost-on');
+  if (ghostOn) {
+    ghostOn.checked = !p.ghostOff;
+    ghostOn.onchange = () => { app.run('toggleGhosts'); ghostOn.blur(); };
   }
   if (ghost) { ghost.value = p.ghostOpacity; ghost.classList.toggle('off', !!p.ghostOff); }
   syncToolButtons();
@@ -138,6 +144,8 @@ export async function preferences() {
     const ovA = num(p.overhangAngle ?? 45, 1), ovShow = cb(!!p.overhangShow);
     const gcol = h('input', { type: 'color', value: p.ghostColor || DEFAULT_PREFS.ghostColor });
     const gcolRow = h('div', { class: 'wide' }, gcol, h('button', { type: 'button', title: 'Back to the default red', onclick: () => { gcol.value = DEFAULT_PREFS.ghostColor; } }, 'Default'));
+    const ocol = h('input', { type: 'color', value: p.overhangColor || DEFAULT_PREFS.overhangColor });
+    const ocolRow = h('div', { class: 'wide' }, ocol, h('button', { type: 'button', title: 'Back to the default orange', onclick: () => { ocol.value = DEFAULT_PREFS.overhangColor; } }, 'Default'));
     const wrap = cb(p.paramWrap !== false), dividers = cb(p.paramDividers !== false);
     const lorder = h('select', {}, h('option', { value: 'zyx', text: 'z, y, x — k, j, i' }), h('option', { value: 'xyz', text: 'x, y, z — i, j, k' }));
     lorder.value = p.loopOrder === 'xyz' ? 'xyz' : 'zyx';
@@ -161,7 +169,8 @@ export async function preferences() {
       h('label', { text: '' }), h('label', {}, bshow, ' show it (centred on the origin, red when the model does not fit)'),
       h('label', { text: 'Real booleans' }), h('label', {}, csg, ' show differences and intersections as OpenSCAD makes them'),
       h('label', { text: 'Overhangs (°)' }), h('div', { class: 'wide' }, ovA, h('label', {}, ovShow, ' show them (View → Overhangs)')),
-      h('div', { class: 'hint', text: 'Faces that look down more steeply than this angle from the vertical are tinted orange: they would need supports (slicers usually use 45°–55°).' }),
+      h('div', { class: 'hint', text: 'Faces that look down more steeply than this angle from the vertical are tinted: they would need supports (slicers usually use 45°–55°).' }),
+      h('label', { text: 'Overhang colour' }), ocolRow,
       h('label', { text: 'Transparent solids' }), gcolRow,
       h('div', { class: 'hint', text: 'The colour of the parts a difference subtracts. How transparent they are: the slider above the viewport (G hides and shows them).' }),
       h('label', { text: 'Folded parameters' }), h('label', {}, wrap, ' show all the names of a folded group, on several lines'),
@@ -186,7 +195,7 @@ export async function preferences() {
       bed: { show: bshow.checked, x: Math.max(Number(bx.value) || 340, 1), y: Math.max(Number(by.value) || 320, 1), z: Math.max(Number(bz.value) || 340, 1),
         round: bshape.value === 'round', d: Math.max(Number(bd.value) || 200, 1) },
       csgPreview: csg.checked,
-      ghostColor: gcol.value, paramWrap: wrap.checked, paramDividers: dividers.checked, loopOrder: lorder.value,
+      ghostColor: gcol.value, overhangColor: ocol.value, paramWrap: wrap.checked, paramDividers: dividers.checked, loopOrder: lorder.value,
       overhangAngle: Math.min(Math.max(Number(ovA.value) || 45, 1), 89), overhangShow: ovShow.checked,
       cheatsheetUrl: /^https?:\/\//.test(sheet.value.trim()) ? sheet.value.trim() : DEFAULT_PREFS.cheatsheetUrl,
     });

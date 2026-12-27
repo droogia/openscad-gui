@@ -31,10 +31,20 @@ export function setGhostColor(hex) {
   STYLE.subtract.edge = [16, 8, 0].reduce((s, k) => { const v = (c >> k) & 255; return s | (Math.round(v + (255 - v) * 0.1675) << k); }, 0);
 }
 
+/** A computed boolean has 32-bit coordinates: this much below the bed is on the bed. */
+const BED_EPS = 1e-3;
+
+/** Part of the model as drawn: not a ghost, nor a part shown by the result of its boolean. */
+const isSolid = (o) => o.userData.ghost !== 'face' && o.material.colorWrite !== false;
+
 /** The edges fade with the faces and disappear with them. */
 const ghostEdge = (o) => Math.min(0.8, o < 0.1 ? o * 3 : 0.2 + o);
 
-const OVERHANG = 0xff8c1a;
+let OVERHANG = 0xff8c1a;
+/** The colour of the overhangs ('#rrggbb'). */
+export function setOverhangColor(hex) {
+  OVERHANG = /^#[0-9a-f]{6}$/i.test(hex || '') ? parseInt(hex.slice(1), 16) : 0xff8c1a;
+}
 
 /**
  * Overhangs: a colour per vertex (the geometry is not indexed: three per triangle), the
@@ -422,10 +432,11 @@ export class Viewport {
     return [(v.x + 1) / 2 * r.width, (1 - v.y) / 2 * r.height, v.z];
   }
 
-  bounds() {
+  /** The box of what is drawn; `solid`: of the model alone, without ghosts and parts inside a boolean. */
+  bounds(solid = false) {
     const box = new THREE.Box3();
     this.models.updateMatrixWorld(true);
-    this.models.traverse((o) => { if (o.isMesh) box.expandByObject(o); });
+    this.models.traverse((o) => { if (o.isMesh && (!solid || isSolid(o))) box.expandByObject(o); });
     return box;
   }
 
@@ -1169,7 +1180,7 @@ export class Viewport {
   checkBed() {
     if (!this.bed) return;
     const [sx, sy, sz] = this.bed.userData.size;
-    const b = this.bounds();
+    const b = this.bounds(true);
     const r = this.bed.userData.radius;
     if (r != null) {
       // round bed: every point within the radius (the bounding box would be too strict)
@@ -1177,7 +1188,7 @@ export class Viewport {
       const v = new THREE.Vector3();
       if (!b.isEmpty() && (Math.max(b.max.x, -b.min.x) ** 2 + Math.max(b.max.y, -b.min.y) ** 2 > r * r)) {
         this.models.traverse((o) => {
-          if (!o.isMesh || far > r * r) return;
+          if (!o.isMesh || !isSolid(o) || far > r * r) return;
           const P = o.geometry.attributes.position;
           for (let i = 0; i < P.count; i++) {
             v.fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld);
@@ -1185,12 +1196,12 @@ export class Viewport {
           }
         });
       }
-      const fits = b.isEmpty() || (far <= r * r + 1e-6 && b.min.z >= -1e-6 && b.max.z <= sz + 1e-6);
+      const fits = b.isEmpty() || (far <= r * r + BED_EPS && b.min.z >= -BED_EPS && b.max.z <= sz + BED_EPS);
       this.bedMat.color.set(fits ? 0xffb347 : 0xff4040);
       this.bedFits = fits;
       return;
     }
-    const fits = b.isEmpty() || (b.min.x >= -sx / 2 - 1e-6 && b.max.x <= sx / 2 + 1e-6 && b.min.y >= -sy / 2 - 1e-6 && b.max.y <= sy / 2 + 1e-6 && b.min.z >= -1e-6 && b.max.z <= sz + 1e-6);
+    const fits = b.isEmpty() || (b.min.x >= -sx / 2 - BED_EPS && b.max.x <= sx / 2 + BED_EPS && b.min.y >= -sy / 2 - BED_EPS && b.max.y <= sy / 2 + BED_EPS && b.min.z >= -BED_EPS && b.max.z <= sz + BED_EPS);
     this.bedMat.color.set(fits ? 0xffb347 : 0xff4040);
     this.bedFits = fits;
   }
