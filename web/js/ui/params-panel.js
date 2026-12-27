@@ -2,12 +2,14 @@
 
 import { h, formDialog, promptText, ask } from './dom.js';
 import { print, parse, references, num } from '../core/expr.js';
-import { validateName, external } from '../core/params.js';
+import { validateName, external, namePrefix, prefixGroups } from '../core/params.js';
 
 const safeParse = (t) => { try { return parse(t); } catch { return null; } };
 import * as M from '../core/model.js';
 import { editInTab } from './profile-editor.js';
 import { setPref } from './layout.js';
+import { insertButton, markInsert } from './param-insert.js';
+import { scheduleFoldsWrite } from './files.js';
 import { customizerComment, parseListItems, profileLines } from '../core/codegen.js';
 import { formatNumber } from '../core/expr.js';
 
@@ -114,27 +116,42 @@ export function renderParams(el, app) {
   }
   el.append(qtable);
 
-  el.append(h('div', { class: 'sect-title params-sect', text: 'Parameters' }));
+  const folders = []; // the foldable groups of this table: (fold) => …
   const table = h('table', { class: 'ptable' },
-    h('thead', {}, h('tr', {}, ['Name', 'Value or expression', '=', 'Type', 'Used', '', ''].map((t) => h('th', { text: t })))));
+    h('thead', {}, h('tr', {}, ['', 'Name', 'Value or expression', '=', 'Type', 'Used', '', ''].map((t) => h('th', { text: t })))));
   const body = h('tbody');
   table.append(body);
 
   const users = project.params.filter((q) => q.kind !== 'offset');
   const offsets = project.params.filter((q) => q.kind === 'offset');
-  if (!users.length) body.append(h('tr', {}, h('td', { colspan: 7, class: 'empty-hint', text: 'No parameters yet. Add one below, or press P next to any value.' })));
+  if (!users.length) body.append(h('tr', {}, h('td', { colspan: 8, class: 'empty-hint', text: 'No parameters yet. Add one below, or press P next to any value.' })));
   // the Customizer groups as headings (when there is more than one)
   const groups = new Set(users.map((q) => q.group || 'Parameters'));
-  let cur = null;
-  users.forEach((q) => {
-    const g = q.group || 'Parameters';
-    if (groups.size > 1 && g !== cur) { body.append(h('tr', { class: 'sect' }, h('td', { colspan: 7, text: g }))); cur = g; }
-    body.append(...paramRow(app, q, ev));
-  });
-  if (offsets.length) {
-    body.append(h('tr', { class: 'sect' }, h('td', { colspan: 7, text: 'Offsets (created by moves; rename one to make it a normal parameter)' })));
-    offsets.forEach((q) => body.append(...paramRow(app, q, ev)));
+  // (v004.2) inside each, the parameters whose names begin alike, foldable
+  const byPrefix = app.prefs.paramPrefixes;
+  for (let a = 0, b; a < users.length; a = b) {
+    const g = users[a].group || 'Parameters';
+    for (b = a + 1; b < users.length && (users[b].group || 'Parameters') === g;) b++;
+    if (groups.size > 1) body.append(h('tr', { class: 'sect' }, h('td', { colspan: 8, text: g })));
+    const part = users.slice(a, b);
+    for (const x of byPrefix ? prefixGroups(part) : [{ prefix: null, params: part }]) {
+      if (x.prefix) folders.push(foldGroup(app, body, foldKey(g, x.prefix), x.prefix, x.params, ev, (q) => q.name.slice(x.prefix.length).replace(/^_+(?=.)/, '') || q.name));
+      else x.params.forEach((q) => body.append(...paramRow(app, q, ev)));
+    }
   }
+  if (offsets.length) {
+    folders.push(foldGroup(app, body, 'offsets', 'Offsets', offsets, ev, (q) => q.name, 'created by moves; rename one to make it a normal parameter'));
+  }
+  const all = (fold) => { for (const f of folders) f(fold); scheduleFoldsWrite(); };
+  const ctl = (label, title, onclick, off, on) => {
+    const b = h('button', { class: `fold-ctl${on ? ' on' : ''}`, title, disabled: off ? true : null, onclick }, label);
+    b.addEventListener('mousedown', (e) => e.preventDefault()); // a formula being typed stays open
+    return b;
+  };
+  el.append(h('div', { class: 'sect-title params-sect' }, h('span', { text: 'Parameters' }), h('span', { class: 'fold-ctls' },
+    ctl('Fold all', 'Fold every group of parameters', () => all(true), !folders.length),
+    ctl('Unfold all', 'Show every parameter', () => all(false), !folders.length),
+    h('button', { class: `fold-ctl${byPrefix ? ' on' : ''}`, title: 'Gather the parameters whose names begin alike (boxWidth, box_depth, box2: box). Display only: the .scad does not change', onclick: () => { setPref('paramPrefixes', !byPrefix); app.refresh(); } }, 'By name'))));
 
   el.append(table);
 
@@ -145,6 +162,8 @@ export function renderParams(el, app) {
     const nm = name.value.trim(), vt = quoteText(app, value.value) || '0';
     const err = validateName(nm, M.varList(project));
     if (err) { name.classList.add('bad'); app.message('error', `Parameter name: ${err}`); return; }
+    // the new parameter must be seen: its group is shown
+    if (namePrefix(nm)) app.folds.delete(foldKey('Parameters', namePrefix(nm)));
     // v004.0: commas at the top level make a list — the first value is the default, the list
     // the Customizer's drop-down (star, moon, heart / 10, 20, 30 / star:Star shape, …)
     if (topCommas(value.value)) {
@@ -161,6 +180,35 @@ export function renderParams(el, app) {
   for (const i of [name, value]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
   el.append(h('div', { class: 'padd' }, name, value, h('button', { onclick: add }, '+ Add')));
   el.append(profilesSection(app));
+  markInsert(app);
+}
+
+const foldKey = (group, prefix) => `${group}/${prefix}`;
+
+/**
+ * A heading with its parameters (v004.2). Folding hides the rows in place, without drawing
+ * the panel again, so a formula being typed stays open. Returns (fold) => fold or unfold.
+ */
+function foldGroup(app, body, key, title, params, ev, short, hint = '') {
+  const bad = params.some((q) => ev.errors.has(q.name));
+  const sum = params.map((q) => `${short(q)} ${ev.errors.has(q.name) ? 'error' : fmt(ev.values.get(q.name))}`).join(' · ');
+  const mark = h('span', { class: 'pfx-mark' });
+  const more = h('span', { class: 'pfx-sum' });
+  const head = h('tr', { class: `pfx${bad ? ' bad' : ''}` }, h('td', { colspan: 8 }, mark, h('b', { text: title }), ` (${params.length}) `, more));
+  const rows = params.flatMap((q) => paramRow(app, q, ev));
+  const show = () => {
+    const folded = app.folds.has(key);
+    mark.textContent = folded ? '▸ ' : '▾ ';
+    more.textContent = folded ? sum : hint;
+    head.title = folded ? `Show these parameters\n${params.map((q) => q.name).join(', ')}` : 'Fold these parameters';
+    for (const r of rows) { r.hidden = folded; r.classList.add('in-pfx'); }
+  };
+  const set = (fold) => { if (fold) app.folds.add(key); else app.folds.delete(key); show(); };
+  head.addEventListener('mousedown', (e) => e.preventDefault()); // keeps the field being edited
+  head.addEventListener('click', () => { set(!app.folds.has(key)); scheduleFoldsWrite(); });
+  show();
+  body.append(head, ...rows);
+  return set;
 }
 
 /**
@@ -304,7 +352,7 @@ function paramRow(app, q, ev) {
     try { app.commit(`Rename ${q.name}`, () => M.renameParam(project, q.name, v)); }
     catch (e) { name.value = q.name; app.message('error', `Rename: ${e.message}`); }
   });
-  const expr = h('input', { type: 'text', value: print(shown), list: 'param-names', class: inSet ? 'setval' : null,
+  const expr = h('input', { type: 'text', 'data-param': q.name, value: print(shown), list: 'param-names', class: inSet ? 'setval' : null,
     title: inSet ? `In the set “${set.name}”; the file's default: ${print(q.expr)}` : null });
   expr.addEventListener('change', () => changeValue(app, q, expr.value.trim()));
   const bad = ev.errors.has(q.name);
@@ -326,7 +374,7 @@ function paramRow(app, q, ev) {
     onclick: () => customizerDialog(app, q),
   }, '⋯');
   const rows = [h('tr', { class: u.count ? '' : 'unused', title: q.desc || null },
-    h('td', {}, name), h('td', {}, expr), value, h('td', { class: 'ty', text: bad ? '' : kindOf(v) }), h('td', {}, usedBtn), h('td', {}, more), h('td', {}, del))];
+    h('td', { class: 'ins-cell' }, insertButton(app, q.name)), h('td', {}, name), h('td', {}, expr), value, h('td', { class: 'ty', text: bad ? '' : kindOf(v) }), h('td', {}, usedBtn), h('td', {}, more), h('td', {}, del))];
   // a slider for parameters with a Customizer range and a plain number
   if (q.custom && q.custom.type === 'range' && shown.t === 'num') {
     const c = q.custom;
@@ -334,7 +382,7 @@ function paramRow(app, q, ev) {
     const show = h('span', { class: 'pslider-v', text: formatNumber(shown.v) });
     slider.addEventListener('input', () => { show.textContent = formatNumber(Number(slider.value)); });
     slider.addEventListener('change', () => setValueExprDirect(app, q, num(Number(slider.value))));
-    rows.push(h('tr', { class: 'srow' }, h('td', { class: 'ty', text: customizerComment(q) }), h('td', { colspan: 2 }, slider), h('td', { colspan: 4 }, show)));
+    rows.push(h('tr', { class: 'srow' }, h('td'), h('td', { class: 'ty', text: customizerComment(q) }), h('td', { colspan: 2 }, slider), h('td', { colspan: 4 }, show)));
   }
   // a drop-down list (numbers or texts), as the Customizer shows it
   if (q.custom && q.custom.type === 'list' && (shown.t === 'num' || shown.t === 'str')) {
@@ -346,13 +394,13 @@ function paramRow(app, q, ev) {
       const it = q.custom.items[Number(sel.value)];
       if (it) setValueExprDirect(app, q, typeof it.value === 'number' ? num(it.value) : { t: 'str', v: it.value });
     });
-    rows.push(h('tr', { class: 'srow' }, h('td', { class: 'ty', text: 'list' }), h('td', { colspan: 2 }, sel), h('td', { colspan: 4 })));
+    rows.push(h('tr', { class: 'srow' }, h('td'), h('td', { class: 'ty', text: 'list' }), h('td', { colspan: 2 }, sel), h('td', { colspan: 4 })));
   }
   // true / false: a check box, as the Customizer shows it
   if (shown.t === 'bool') {
     const cb = h('input', { type: 'checkbox', checked: shown.v });
     cb.addEventListener('change', () => setValueExprDirect(app, q, { t: 'bool', v: cb.checked }));
-    rows.push(h('tr', { class: 'srow' }, h('td', { class: 'ty', text: 'check box' }), h('td', { colspan: 2 }, h('label', {}, cb, ` ${q.name}`)), h('td', { colspan: 4 })));
+    rows.push(h('tr', { class: 'srow' }, h('td'), h('td', { class: 'ty', text: 'check box' }), h('td', { colspan: 2 }, h('label', {}, cb, ` ${q.name}`)), h('td', { colspan: 4 })));
   }
   return rows;
 }

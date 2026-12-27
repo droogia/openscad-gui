@@ -28,6 +28,7 @@ export async function confirmDiscard() {
 // OpenSCAD's parameter-set file (name.json next to name.scad), read with the project:
 // { text } or null, used by the next loadProject.
 let nextSets = null;
+let nextFolds = null;  // the folded parameter groups of the project being opened
 let nextImages = null; // the reference pictures of the project being opened
 
 export function loadProject(project, file, manual = null) {
@@ -41,6 +42,7 @@ export function loadProject(project, file, manual = null) {
     file = { ...file, setsFile: nextSets.text != null };
     // the reference pictures of the profile editor (from the .scadgui.json)
     app.pictureData = nextImages || {};
+    app.folds = new Set(nextFolds || []);
   } else {
     // the same project again (manual edits applied): its sets stay
     project.sets = project.sets || [];
@@ -49,6 +51,7 @@ export function loadProject(project, file, manual = null) {
   if (!project.sets.some((x) => x.name === project.activeSet)) project.activeSet = null;
   nextSets = null;
   nextImages = null;
+  nextFolds = null;
   app.project = project;
   app.history.clear();
   app.selection = [];
@@ -235,6 +238,7 @@ export async function openBrowser() {
 
 export async function finishOpen(d, scadText, file) {
   nextImages = d.pictureData || {};
+  nextFolds = d.folds;
   if (scadText != null && hashText(scadText) !== d.scadHash) {
     // edited outside the GUI: the edited code wins, read back into an object tree
     let r;
@@ -444,13 +448,31 @@ function sidecarExtra() {
     const id = r && (r.src ? r.src.data : r.id);
     if (id && app.pictureData[id]) out[id] = app.pictureData[id];
   }
-  return Object.keys(out).length ? { pictureData: out } : {};
+  return { ...(app.folds.size ? { folds: [...app.folds].sort() } : {}), ...(Object.keys(out).length ? { pictureData: out } : {}) };
 }
 
 function projectForFile() {
   const { sets, ...rest } = app.project;
   void sets;
   return rest;
+}
+
+/**
+ * The folded parameter groups changed: only the .scadgui.json is written again (the .scad
+ * is the same: OpenSCAD must not reload it), and only when it belongs to the .scad on disk.
+ * Otherwise they go with the next save.
+ */
+let foldsTimer = null;
+export function scheduleFoldsWrite() {
+  clearTimeout(foldsTimer);
+  if (!B.isDesktop || !app.prefs.autoWrite) return;
+  const file = app.file;
+  foldsTimer = setTimeout(async () => {
+    if (app.file !== file || file.dirty || file.original != null || app.manual || writing || !file.jsonPath || file.disk?.scad == null) return;
+    if (hashText(file.disk.scad) !== hashText(app.gen.text)) return;
+    try { await B.writeText(file.jsonPath, serialize(projectForFile(), app.gen.text, `${file.name}.scad`, sidecarExtra())); }
+    catch (e) { app.message('error', `Saving the folded groups: ${e.message || e}`); }
+  }, 600);
 }
 
 export let autoWriteTimer = null;

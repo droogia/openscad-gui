@@ -411,6 +411,7 @@ test('loops: generated code, folding, pair lists, instances and scope', () => {
   const loop = M.wrap(p, [h.id], 'for');
   loop.name = 'Holes';
   assert.equal(loop.variable, 'i');
+  loop.start = num(0);
   loop.end = parse('hole_count - 1');
   loop.translate[0] = parse('i * hole_pitch');
   let { text } = generate(p);

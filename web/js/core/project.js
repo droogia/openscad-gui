@@ -50,7 +50,9 @@ export function deserialize(json) {
       project.pictures[key] = { ...rest, id };
     }
   }
-  return { project, scad: d.scad, scadHash: d.scadHash, pictureData };
+  // the folded groups of the Customizer panel (v004.2): how the project is shown, not part of it
+  const folds = Array.isArray(d.folds) ? d.folds.filter((x) => typeof x === 'string') : [];
+  return { project, scad: d.scad, scadHash: d.scadHash, pictureData, folds };
 }
 
 /** Base name without .scad / .scadgui.json. */

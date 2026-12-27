@@ -2,7 +2,7 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v004.1';
+export const APP_VERSION = 'v004.2-dev1';
 export const DEFAULT_PREFS = {
   ghostOpacity: 0.28,  // the red ghosts of subtracted parts
   overhangShow: false, // View → Overhangs
@@ -38,6 +38,7 @@ export const DEFAULT_PREFS = {
   profileShellWall: 2,    // Profile tab: the last wall thickness of Shell (mm)
   profileTraceTol: 0.2,
   profileTraceSmooth: true, // Profile tab: Profile from picture makes smooth points (else corners)   // Profile tab: Profile from picture keeps every traced point within this (mm)
+  paramPrefixes: true,    // Customizer: parameters gathered by the beginning of their names
   layout: {},  // panel sizes in px: left, right (columns), tree, msg, params (heights)
 };
 export const $ = (id) => document.getElementById(id);
@@ -57,6 +58,7 @@ export const app = {
   gen: null,
   ev: null,
   keepSourceScroll: false,
+  folds: new Set(),          // Customizer: the folded groups of parameters (saved in the .scadgui.json)
   pictureData: {},           // profile editor: the pixels of the reference pictures by id (project.pictures holds the rest; saved in the .scadgui.json)
 };
 window.openscadGui = app; // handy for debugging from the WebView console

@@ -90,6 +90,42 @@ function externalValue(name) {
   throw new ExprError(`unknown parameter '${name}'`);
 }
 
+/** `name` and every parameter whose value uses it, directly or through others. */
+export function dependents(params, name) {
+  const out = new Set([name]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const q of params) {
+      if (!out.has(q.name) && [...references(q.expr)].some((r) => out.has(r))) { out.add(q.name); grew = true; }
+    }
+  }
+  return out;
+}
+
+/**
+ * The beginning of a name that groups it with others (v004.2): its lowercase letters up to
+ * the first capital, digit or `_` — boxWidth, box_depth, box2 and box → box. Null for a
+ * name that starts with anything else (M3).
+ */
+export const namePrefix = (name) => /^[a-z]+/.exec(name)?.[0] ?? null;
+
+/**
+ * Parameters gathered by prefix, for display: [{ prefix, params }] in the order of the
+ * first one of each; prefix null for a parameter alone with its prefix, or without one.
+ */
+export function prefixGroups(params) {
+  const count = new Map();
+  for (const q of params) { const x = namePrefix(q.name); if (x) count.set(x, (count.get(x) || 0) + 1); }
+  const out = [], at = new Map();
+  for (const q of params) {
+    const x = namePrefix(q.name);
+    if (!x || count.get(x) < 2) { out.push({ prefix: null, params: [q] }); continue; }
+    if (!at.has(x)) { at.set(x, { prefix: x, params: [] }); out.push(at.get(x)); }
+    at.get(x).params.push(q);
+  }
+  return out;
+}
+
 /** Parse text for a parameter value, checking that it only refers to known names. */
 export function parseChecked(text, params) {
   const e = parse(text);

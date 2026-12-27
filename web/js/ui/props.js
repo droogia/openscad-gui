@@ -752,7 +752,7 @@ function libSection(box, app, n) {
     }
     if (spec.help && !['xyz', 'vector'].includes(spec.type)) box.append(h('div', { class: 'note arghelp', text: spec.help }));
   }
-  const extra = h('input', { type: 'text', placeholder: 'name = value', spellcheck: 'false', title: 'An argument not listed above' });
+  const extra = h('input', { type: 'text', 'data-insert': '1', placeholder: 'name = value', spellcheck: 'false', title: 'An argument not listed above' });
   extra.addEventListener('change', () => {
     const m = /^\s*([A-Za-z_$][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$/.exec(extra.value);
     if (!m) { app.message('error', 'Write the argument as name = value'); return; }
@@ -803,7 +803,7 @@ export async function editCode(app, n) {
 
 // any OpenSCAD text
 function rawRow(app, n, label, k, dflt, title, setArg) {
-  const inp = h('input', { type: 'text', value: n.args[k] ?? '', placeholder: dflt, spellcheck: 'false', title: title || 'Any OpenSCAD value: numbers, parameters, vectors [x, y, z], "strings", true/false. Empty = the default.' });
+  const inp = h('input', { type: 'text', 'data-insert': '1', value: n.args[k] ?? '', placeholder: dflt, spellcheck: 'false', title: title || 'Any OpenSCAD value: numbers, parameters, vectors [x, y, z], "strings", true/false. Empty = the default.' });
   inp.addEventListener('change', () => { const v = inp.value.trim(); if (v !== (n.args[k] ?? '')) setArg(k, v || null); });
   return row(label, inp);
 }

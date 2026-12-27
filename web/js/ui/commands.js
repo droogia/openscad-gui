@@ -1,6 +1,7 @@
 // Menus, commands and keyboard shortcuts.
 
 import * as M from '../core/model.js';
+import { bindInsert } from './param-insert.js';
 import { renderProfileEditor, applySplit } from './profile-editor.js';
 import { showBranch } from '../core/branch.js';
 import { print } from '../core/expr.js';
@@ -87,6 +88,8 @@ export function menus() {
       { cmd: 'unwrap', label: 'Ungroup' },
       '-',
       { cmd: 'wrapFor', icon: '∀', label: 'Loop' },
+      { cmd: 'wrapFor2', icon: '∀', label: 'Loop ×2', detail: 'nested: i, j', hint: 'Two nested loops around the selection. The inner one is selected: its position can use both variables' },
+      { cmd: 'wrapFor3', icon: '∀', label: 'Loop ×3', detail: 'nested: i, j, k', hint: 'Three nested loops around the selection. The innermost is selected: its position can use the three variables' },
       { cmd: 'pattern', icon: '⁙', label: 'Pattern…', detail: 'row, grid, circle, pair' },
       { cmd: 'wrapMirror', icon: '⇋', label: 'Mirror' },
       { cmd: 'wrapScale', icon: '⤢', label: 'Scale' },
@@ -197,6 +200,15 @@ export function showTab(name, autoRender = true) {
 
 // ---------------------------------------------------------------- commands and keys
 
+async function loop(depth) {
+  if (!(await wrapSelection('for', depth))) return;
+  const node = M.find(app.project, app.primary).node;
+  const vars = [...M.pathTo(app.project, node.id)].slice(-depth).map((n) => n.variable);
+  app.message('info', depth === 1
+    ? `Loop created: use its variable in the loop's translation or rotation (e.g. X = ${vars[0]} * 20), or try Pattern….`
+    : `${depth} nested loops created (${vars.join(', ')}): the innermost is selected, use the variables in its translation (${vars.map((v, k) => `${'XYZ'[k]} = ${v} * 20`).join(', ')}).`);
+}
+
 export const COMMANDS = {
   new: newProject, open, save: () => save(false), saveAs: () => save(true),
   undo, redo,
@@ -212,7 +224,7 @@ export const COMMANDS = {
   wrapIntersection: () => wrapSelection('intersection'), wrapGroup: () => wrapSelection('group'),
   wrapHull: () => wrapSelection('hull'), wrapMinkowski: () => wrapSelection('minkowski'),
   wrapMirror: () => wrapSelection('mirror'), wrapScale: () => wrapSelection('scale'), wrapResize: () => wrapSelection('resize'),
-  wrapFor: () => { wrapSelection('for'); app.message('info', 'Loop created: use its variable in the loop\'s translation or rotation (e.g. X = i * 20), or try Pattern….'); },
+  wrapFor: () => loop(1), wrapFor2: () => loop(2), wrapFor3: () => loop(3),
   pattern: () => patternDialog(),
   unwrap: unwrapSelection, duplicate: () => duplicateSelection(false), linkedCopy: () => duplicateSelection(true), delete: deleteSelection,
   moveUp: () => moveSelection(-1), moveDown: () => moveSelection(1),
@@ -385,6 +397,7 @@ app.run = function run(cmd, item) {
 };
 
 export function bindUi() {
+  bindInsert(app);
   $('mb-openscad').addEventListener('click', () => (B.isDesktop ? app.run('launch') : app.desktopDialog('Open in OpenSCAD')));
   $('mb-scadsheet').addEventListener('click', () => app.run('scadCheatsheet'));
   $('mb-guisheet').addEventListener('click', () => app.run('guiCheatsheet'));

@@ -77,6 +77,7 @@ export async function patternDialog() {
     const times = (a, b) => ({ t: 'bin', op: '*', a, b });
     const loopOver = (wrapIds, countExpr) => {
       const L = M.wrap(p, wrapIds, 'for');
+      L.start = num(0);
       L.end = minus1(countExpr);
       return L;
     };

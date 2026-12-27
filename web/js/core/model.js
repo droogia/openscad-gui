@@ -97,7 +97,7 @@ export function makeNode(p, type) {
       // a loop: `variable` takes the values of the range [start : step : end], or of the
       // pair [-value, value]; translate/rotate are applied in every iteration (they may
       // use the variable); the children are the template
-      Object.assign(n, { variable: 'i', mode: 'range', start: num(0), end: num(3), step: num(1), value: num(10), children: [] });
+      Object.assign(n, { variable: 'i', mode: 'range', start: num(-1), end: num(1), step: num(1), value: num(10), children: [] });
       break;
     // a linked copy of a project shape (module: the shape's id)
     case 'instance': n.module = null; break;
@@ -1066,6 +1066,19 @@ export function wrap(p, ids, type) {
   list.splice(at, 0, c);
   if (type === 'for') c.variable = loopVarName(p, c);
   return c;
+}
+
+/**
+ * Wrap sibling nodes into `depth` nested loops (v004.2). The variables are named from the
+ * outside in (i, j, k). Returns the loops, outermost first.
+ */
+export function wrapLoops(p, ids, depth = 1) {
+  const loops = [wrap(p, ids, 'for')];
+  while (loops.length < depth) loops.unshift(wrap(p, [loops[0].id], 'for'));
+  const names = loops.map((L) => L.name).reverse(); // numbered from the outside too
+  loops.forEach((L, k) => { L.name = names[k]; L.variable = null; });
+  for (const L of loops) L.variable = loopVarName(p, L);
+  return loops;
 }
 
 /**

@@ -91,7 +91,8 @@ export function noShapes(ids, what) {
   return !bad.length;
 }
 
-export async function wrapSelection(type) {
+/** `depth`: how many nested loops (type 'for'). True when done. */
+export async function wrapSelection(type, depth = 1) {
   let ids = M.topmost(app.project, app.selection);
   if (!ids.length) return app.message('warning', 'Select the objects to combine first.');
   if (!noShapes(ids, M.TYPE_LABEL[type])) return;
@@ -109,7 +110,10 @@ export async function wrapSelection(type) {
     if (what === 'op') ids = [op.id];
   }
   let c;
-  if (app.commit(M.TYPE_LABEL[type], (p) => { c = M.wrap(p, ids, type); })) app.select([c.id]);
+  // nested loops: the innermost is selected, its position can use all the variables
+  const ok = app.commit(depth > 1 ? `${depth} nested loops` : M.TYPE_LABEL[type], (p) => { c = type === 'for' ? M.wrapLoops(p, ids, depth).at(-1) : M.wrap(p, ids, type); });
+  if (ok) app.select([c.id]);
+  return !!ok;
 }
 
 export function unwrapSelection() {

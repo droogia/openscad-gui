@@ -225,7 +225,7 @@ export function cmdState() {
     addCube: !locked, addCylinder: !locked, addSphere: !locked,
     addTorus: !locked, addPrism: !locked, addRegular: !locked, addRevolve: !locked, addText: !locked, addImport: !locked, addDrawing: !locked, addSurface: !locked,
     wrapUnion: !locked && sel > 0, wrapDifference: !locked && sel > 1, wrapIntersection: !locked && sel > 1, wrapGroup: !locked && sel > 0,
-    wrapFor: !locked && sel > 0, pattern: !locked && sel > 0,
+    wrapFor: !locked && sel > 0, wrapFor2: !locked && sel > 0, wrapFor3: !locked && sel > 0, pattern: !locked && sel > 0,
     wrapHull: !locked && sel > 0, wrapMinkowski: !locked && sel > 1, wrapMirror: !locked && sel > 0, wrapScale: !locked && sel > 0,
     unwrap: !locked && !!(f && f.node.children),
     duplicate: !locked && sel > 0, linkedCopy: !locked && sel > 0, delete: !locked && sel > 0,
