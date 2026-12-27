@@ -6,6 +6,7 @@ import { print, num, parse, truthy } from '../core/expr.js';
 import * as M from '../core/model.js';
 import { editInTab } from './profile-editor.js';
 import { setPref } from './layout.js';
+import { loopButtons } from './param-insert.js';
 
 const fmt = (v) => (Math.abs(v) < 1e-9 ? '0' : String(+v.toFixed(4)));
 
@@ -41,6 +42,8 @@ export function renderProps(el, app) {
   const f = M.find(project, selection[0]);
   if (!f) return;
   const n = f.node;
+  const loops = n.type === 'module' ? null : loopButtons(app, n);
+  if (loops) el.append(loops);
   const box = h('div', { class: 'props' });
   el.append(box);
 
@@ -426,7 +429,7 @@ function arrowTitle(kind, axis, sign, step) {
  */
 function exprRow(app, n, label, key, get, set, opts = {}) {
   const cur = get();
-  const input = h('input', { type: 'text', value: cur ? print(cur) : '', list: 'param-names', placeholder: opts.placeholder || '', title: opts.title || null, disabled: opts.readOnly ? true : null });
+  const input = h('input', { type: 'text', 'data-key': key, value: cur ? print(cur) : '', list: 'param-names', placeholder: opts.placeholder || '', title: opts.title || null, disabled: opts.readOnly ? true : null });
   const val = h('span', { class: 'val' });
   let curValue = null;
   if (cur) {

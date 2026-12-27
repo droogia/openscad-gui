@@ -62,7 +62,7 @@ export async function writeTemp(name, project = null, useSet = true) {
   // the temporary file lives elsewhere: imported files get absolute paths
   // the selected parameter set's values become the defaults of the temporary file
   const text = app.manual && !project ? app.manual.text : generate(useSet ? M.withSet(project || app.project) : (project || app.project), {
-    title: `${app.file.name}.scad`, version: APP_VERSION, importPath: (f) => importAbs(f) || f, includes: libIncludes(),
+    title: `${app.file.name}.scad`, version: APP_VERSION, importPath: (f) => importAbs(f) || f, includes: libIncludes(), sections: app.prefs.paramDividers !== false,
   }).text;
   await B.writeText(path, absoluteFiles(text));
   return path;

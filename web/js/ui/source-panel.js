@@ -1,6 +1,7 @@
 // SCAD source view (spec §9.4): highlighted generated code, or a manual editor.
 
 import { h } from './dom.js';
+import { showParam } from './params-panel.js';
 
 const KEYWORDS = new Set(['module', 'function', 'if', 'else', 'for', 'let', 'each', 'true', 'false', 'undef', 'include', 'use']);
 const MODULES = new Set(['cube', 'cylinder', 'sphere', 'translate', 'rotate', 'union', 'difference', 'intersection',
@@ -8,21 +9,89 @@ const MODULES = new Set(['cube', 'cylinder', 'sphere', 'translate', 'rotate', 'u
 
 function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 
-export function highlight(line) {
-  let out = '';
-  const re = /(\/\/.*$)|("(?:[^"\\]|\\.)*")|(\$?[A-Za-z_][A-Za-z0-9_]*)|(\d+\.?\d*(?:[eE][+-]?\d+)?)|([^A-Za-z0-9_$"/]+|\/)/g;
+const TOKENS = /(\/\/.*$)|(\/\*.*?(?:\*\/|$))|("(?:[^"\\]|\\.)*")|(\$?[A-Za-z_][A-Za-z0-9_]*)|(\d+\.?\d*(?:[eE][+-]?\d+)?)|([^A-Za-z0-9_$"/]+|[/"])/g;
+
+/**
+ * One line as HTML. `inside`: it starts inside a comment opened on a line above.
+ * Returns { html, inside } (inside: the comment goes on in the next line).
+ */
+export function highlightLine(line, inside = false) {
+  let out = '', from = 0;
+  const comment = (t) => { out += `<span class="tok-c">${esc(t)}</span>`; };
+  if (inside) {
+    const e = line.indexOf('*/');
+    if (e < 0) { if (line) comment(line); return { html: out, inside: true }; }
+    comment(line.slice(0, e + 2));
+    from = e + 2;
+    inside = false;
+  }
+  TOKENS.lastIndex = from;
   let m;
-  while ((m = re.exec(line))) {
-    if (m[1]) out += `<span class="tok-c">${esc(m[1])}</span>`;
-    else if (m[2]) out += `<span class="tok-s">${esc(m[2])}</span>`;
-    else if (m[3]) {
-      const w = m[3];
+  while ((m = TOKENS.exec(line))) {
+    if (m[1]) comment(m[1]);
+    else if (m[2]) { comment(m[2]); inside = m[2].length < 4 || !m[2].endsWith('*/'); }
+    else if (m[3]) out += `<span class="tok-s">${esc(m[3])}</span>`;
+    else if (m[4]) {
+      const w = m[4];
       const cls = KEYWORDS.has(w) ? 'tok-k' : MODULES.has(w) ? 'tok-m' : w.startsWith('$') ? 'tok-k' : 'tok-v';
       out += `<span class="${cls}">${esc(w)}</span>`;
-    } else if (m[4]) out += `<span class="tok-n">${esc(m[4])}</span>`;
+    } else if (m[5]) out += `<span class="tok-n">${esc(m[5])}</span>`;
     else out += esc(m[0]);
   }
-  return out;
+  return { html: out, inside };
+}
+
+export const highlight = (line) => highlightLine(line).html;
+
+/**
+ * The editor of the source edited by hand (v004.2): a text area with transparent letters
+ * over the same text in colours, and the line numbers beside them. Only the lines that
+ * changed are coloured again.
+ */
+function manualEditor(app) {
+  const ta = h('textarea', { class: 'manual', spellcheck: 'false', wrap: 'off' });
+  const code = h('pre', { class: 'manual-code', 'aria-hidden': 'true' });
+  const nums = h('pre', { class: 'manual-nums', 'aria-hidden': 'true' });
+  const wrap = h('div', { class: 'manual-wrap' }, code, ta, h('div', { class: 'manual-gutter' }, nums));
+  let keys = [], count = 0;
+  const paint = () => {
+    const next = [];
+    let inside = false;
+    const html = ta.value.split('\n').map((l) => {
+      next.push(`${inside ? 1 : 0}${l}`);
+      const r = highlightLine(l, inside);
+      inside = r.inside;
+      return r.html;
+    });
+    let a = 0, b = 0;
+    while (a < keys.length && a < next.length && keys[a] === next[a]) a++;
+    while (b < keys.length - a && b < next.length - a && keys[keys.length - 1 - b] === next[next.length - 1 - b]) b++;
+    for (let k = keys.length - a - b; k > 0; k--) code.children[a].remove();
+    const t = document.createElement('template');
+    t.innerHTML = html.slice(a, next.length - b).map((x) => `<div>${x || ' '}</div>`).join('');
+    code.insertBefore(t.content, code.children[a] || null);
+    keys = next;
+    if (next.length !== count) {
+      count = next.length;
+      nums.textContent = next.map((_, i) => i + 1).join('\n');
+      wrap.style.setProperty('--digits', String(Math.max(3, String(count).length)));
+    }
+    scroll();
+  };
+  const scroll = () => {
+    code.style.transform = `translate(${-ta.scrollLeft}px, ${-ta.scrollTop}px)`;
+    nums.style.transform = `translateY(${-ta.scrollTop}px)`;
+  };
+  ta.addEventListener('scroll', scroll);
+  ta.addEventListener('input', () => { app.manual.text = ta.value; paint(); app.sourceEdited(); });
+  ta.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') return;
+    e.preventDefault();
+    if (!document.execCommand('insertText', false, '    ')) { ta.setRangeText('    ', ta.selectionStart, ta.selectionEnd, 'end'); ta.dispatchEvent(new Event('input')); }
+  });
+  wrap.setText = (t) => { ta.value = t; paint(); };
+  wrap.setText(app.manual.text);
+  return wrap;
 }
 
 /**
@@ -67,15 +136,9 @@ export function renderSource(el, app) {
     mode.textContent = 'MANUAL';
     mode.className = 'badge manual';
     btn.textContent = 'Discard manual edits';
-    if (!el.querySelector('textarea.manual')) {
-      const ta = h('textarea', { class: 'manual', spellcheck: 'false' });
-      ta.value = app.manual.text;
-      ta.addEventListener('input', () => { app.manual.text = ta.value; app.sourceEdited(); });
-      ta.addEventListener('keydown', (e) => {
-        if (e.key === 'Tab') { e.preventDefault(); ta.setRangeText('    ', ta.selectionStart, ta.selectionEnd, 'end'); ta.dispatchEvent(new Event('input')); }
-      });
-      el.replaceChildren(ta);
-    }
+    const now = el.querySelector('.manual-wrap');
+    if (!now) el.replaceChildren(manualEditor(app));
+    else if (now.querySelector('textarea').value !== app.manual.text) now.setText(app.manual.text);
     return;
   }
   mode.textContent = 'GUI-managed';
@@ -90,7 +153,8 @@ export function renderSource(el, app) {
   const regions = foldRegions(lines);
   if (!app.sourceOpen) app.sourceOpen = new Set(); // the regions unfolded (folded by default)
   let firstHl = null;
-  const html = [];
+  const html = [], coloured = [];
+  for (let i = 0, inside = false; i < lines.length; i++) { const r = highlightLine(lines[i], inside); coloured.push(r.html); inside = r.inside; }
   for (let i = 0; i < lines.length; i++) {
     const ln = i + 1;
     const id = lineToNode[ln];
@@ -99,7 +163,7 @@ export function renderSource(el, app) {
     const r = regions.get(i);
     const open = r && app.sourceOpen.has(r.key);
     const fold = r ? `<span class="fold" data-fold="${esc(r.key)}" title="${open ? 'Fold' : 'Unfold'} ${r.what}">${open ? '⊟' : '⊞'}</span>` : '<span class="fold"></span>';
-    const body = r && !open ? `${highlight(r.head)} <span class="folded-note">${esc(r.note)}</span>` : highlight(lines[i]) || ' ';
+    const body = r && !open ? `${highlight(r.head)} <span class="folded-note">${esc(r.note)}</span>` : coloured[i] || ' ';
     html.push(`<span class="ln${hl ? ' hl' : ''}${errLines.has(ln) ? ' errline' : ''}" data-line="${ln}">${fold}${body}</span>`);
     if (r && !open) i = r.end; // the folded lines are not shown (their numbers are skipped)
   }
@@ -115,7 +179,10 @@ export function renderSource(el, app) {
     }
     const ln = Number(e.target.closest('.ln')?.dataset.line);
     const id = lineToNode[ln];
-    if (id != null) app.select([id], { fromSource: true });
+    if (id != null) { app.select([id], { fromSource: true }); return; }
+    // the line of a parameter: its row in the Customizer
+    const q = /^([A-Za-z_]\w*)\s*=/.exec(lines[ln - 1] || '');
+    if (q) showParam(app, q[1]);
   });
   const scroll = el.querySelector('pre')?.scrollTop || 0;
   el.replaceChildren(pre);

@@ -5,7 +5,7 @@ import { num } from '../core/expr.js';
 import * as B from './backend.js';
 import { formDialog, h, info } from './dom.js';
 import { detectOpenscad } from './openscad.js';
-import { setGhostOpacity } from './viewport.js';
+import { setGhostColor, setGhostOpacity } from './viewport.js';
 import { $, DEFAULT_PREFS, app } from './state.js';
 
 // ---------------------------------------------------------------- preferences
@@ -27,14 +27,16 @@ export function applyPrefs() {
     app.viewport.overhang = ov;
     if (was && (was.on !== ov.on || was.angle !== ov.angle) && app.refresh) app.refresh();
   }
-  setGhostOpacity(p.ghostOpacity);
+  const ghostNow = () => (p.ghostOff ? 0 : p.ghostOpacity);
+  setGhostColor(p.ghostColor);
+  setGhostOpacity(ghostNow());
   const ghost = document.getElementById('ghost-op');
   if (ghost && !ghost.dataset.bound) {
     ghost.dataset.bound = '1';
-    ghost.addEventListener('input', () => { app.prefs.ghostOpacity = +ghost.value; setGhostOpacity(ghost.value); app.viewport.refreshGhosts(); });
+    ghost.addEventListener('input', () => { app.prefs.ghostOpacity = +ghost.value; app.prefs.ghostOff = false; ghost.classList.remove('off'); setGhostOpacity(ghost.value); app.viewport.refreshGhosts(); });
     ghost.addEventListener('change', () => B.savePrefs(app.prefs).catch(() => {}));
   }
-  if (ghost) ghost.value = p.ghostOpacity;
+  if (ghost) { ghost.value = p.ghostOpacity; ghost.classList.toggle('off', !!p.ghostOff); }
   syncToolButtons();
   const bedKey = JSON.stringify(p.bed);
   if (app.viewport && app.viewport.bedKey !== bedKey) { app.viewport.bedKey = bedKey; app.viewport.setBed(p.bed); }
@@ -134,6 +136,11 @@ export async function preferences() {
     bshape.addEventListener('change', greyBed);
     greyBed();
     const ovA = num(p.overhangAngle ?? 45, 1), ovShow = cb(!!p.overhangShow);
+    const gcol = h('input', { type: 'color', value: p.ghostColor || DEFAULT_PREFS.ghostColor });
+    const gcolRow = h('div', { class: 'wide' }, gcol, h('button', { type: 'button', title: 'Back to the default red', onclick: () => { gcol.value = DEFAULT_PREFS.ghostColor; } }, 'Default'));
+    const wrap = cb(p.paramWrap !== false), dividers = cb(p.paramDividers !== false);
+    const lorder = h('select', {}, h('option', { value: 'zyx', text: 'z, y, x — k, j, i' }), h('option', { value: 'xyz', text: 'x, y, z — i, j, k' }));
+    lorder.value = p.loopOrder === 'xyz' ? 'xyz' : 'zyx';
     const sheet = h('input', { type: 'text', value: p.cheatsheetUrl || DEFAULT_PREFS.cheatsheetUrl, spellcheck: 'false' });
     const sheetRow = h('div', { class: 'wide' }, sheet, h('button', { type: 'button', title: 'Back to the default address', onclick: () => { sheet.value = DEFAULT_PREFS.cheatsheetUrl; } }, 'Default'));
     form.append(
@@ -155,6 +162,12 @@ export async function preferences() {
       h('label', { text: 'Real booleans' }), h('label', {}, csg, ' show differences and intersections as OpenSCAD makes them'),
       h('label', { text: 'Overhangs (°)' }), h('div', { class: 'wide' }, ovA, h('label', {}, ovShow, ' show them (View → Overhangs)')),
       h('div', { class: 'hint', text: 'Faces that look down more steeply than this angle from the vertical are tinted orange: they would need supports (slicers usually use 45°–55°).' }),
+      h('label', { text: 'Transparent solids' }), gcolRow,
+      h('div', { class: 'hint', text: 'The colour of the parts a difference subtracts. How transparent they are: the slider above the viewport (G hides and shows them).' }),
+      h('label', { text: 'Folded parameters' }), h('label', {}, wrap, ' show all the names of a folded group, on several lines'),
+      h('label', { text: 'Parameters in the .scad' }), h('label', {}, dividers, ' gather them by the beginning of their names, with a divider line above each group'),
+      h('label', { text: 'Nested loops' }), lorder,
+      h('div', { class: 'hint', text: 'The order of the variables of Combine → Loop ×2 and ×3, the outermost loop first.' }),
       h('label', { text: 'UI text size (px)' }), ui,
       h('label', { text: 'Check with OpenSCAD' }), h('label', {}, autoCheck, ' after every change'),
       h('label', { text: 'Automatic save' }), h('label', {}, autoWrite, ' write the project files after every change (once saved)'),
@@ -173,6 +186,7 @@ export async function preferences() {
       bed: { show: bshow.checked, x: Math.max(Number(bx.value) || 340, 1), y: Math.max(Number(by.value) || 320, 1), z: Math.max(Number(bz.value) || 340, 1),
         round: bshape.value === 'round', d: Math.max(Number(bd.value) || 200, 1) },
       csgPreview: csg.checked,
+      ghostColor: gcol.value, paramWrap: wrap.checked, paramDividers: dividers.checked, loopOrder: lorder.value,
       overhangAngle: Math.min(Math.max(Number(ovA.value) || 45, 1), 89), overhangShow: ovShow.checked,
       cheatsheetUrl: /^https?:\/\//.test(sheet.value.trim()) ? sheet.value.trim() : DEFAULT_PREFS.cheatsheetUrl,
     });
@@ -225,7 +239,7 @@ export function cmdState() {
     addCube: !locked, addCylinder: !locked, addSphere: !locked,
     addTorus: !locked, addPrism: !locked, addRegular: !locked, addRevolve: !locked, addText: !locked, addImport: !locked, addDrawing: !locked, addSurface: !locked,
     wrapUnion: !locked && sel > 0, wrapDifference: !locked && sel > 1, wrapIntersection: !locked && sel > 1, wrapGroup: !locked && sel > 0,
-    wrapFor: !locked && sel > 0, wrapFor2: !locked && sel > 0, wrapFor3: !locked && sel > 0, pattern: !locked && sel > 0,
+    wrapFor: !locked && sel > 0, wrapFor2: !locked && sel > 0, wrapFor3: !locked && sel > 0, wrapFor2xyz: !locked && sel > 0, wrapFor3xyz: !locked && sel > 0, pattern: !locked && sel > 0,
     wrapHull: !locked && sel > 0, wrapMinkowski: !locked && sel > 1, wrapMirror: !locked && sel > 0, wrapScale: !locked && sel > 0,
     unwrap: !locked && !!(f && f.node.children),
     duplicate: !locked && sel > 0, linkedCopy: !locked && sel > 0, delete: !locked && sel > 0,

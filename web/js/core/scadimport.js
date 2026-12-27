@@ -15,6 +15,7 @@
 //     project shapes (linked copies);
 //   - include / use lines of files that are not configured include files → kept.
 
+import { isSectionDivider } from './params.js';
 import { parseScad, commentLines } from './scadparse.js';
 import { parse, print, references, num, isNum, ExprError } from './expr.js';
 import { external } from './params.js';
@@ -212,7 +213,7 @@ export function importScad(text, { libModules = new Map(), libPaths = [] } = {})
   // the comments at the top and at the end of the file (not the GUI's own header)
   // (Customizer group markers such as /* [Sizes] */ are not kept: the GUI writes its own)
   const keep = (list) => list.flatMap(commentLines).map((l) => l.trimEnd())
-    .filter((l) => !GUI_HEADER.test(l.trim()) && !/^\s*\[[^\]]*\]\s*$/.test(l) && !(l.trim() && decorative(l)));
+    .filter((l) => !GUI_HEADER.test(l.trim()) && !isSectionDivider(l) && !/^\s*\[[^\]]*\]\s*$/.test(l) && !(l.trim() && decorative(l)));
   const trimBlank = (l) => { while (l.length && !l[0].trim()) l.shift(); while (l.length && !l[l.length - 1].trim()) l.pop(); return l; };
   // the comments above the includes at the top of the file belong to the header too
   const topIncludes = [];
@@ -335,7 +336,7 @@ const codeLike = (l) => /^(include|use)\s*</.test(l) || /[;{}]\s*$/.test(l);
 const decorative = (l) => /^[\s*\/\-=#~_+.]*$/.test(l);
 /** The text lines of comments, without separators, Customizer group markers and the GUI's header. */
 const textLines = (list) => (list || []).filter((c) => !/^\/\*\s*\[[^\]]*\]\s*\*\/$/.test(c.text.trim())).flatMap(commentLines)
-  .map((l) => l.trim()).filter((l) => l && !decorative(l) && !GUI_HEADER.test(l));
+  .map((l) => l.trim()).filter((l) => l && !decorative(l) && !isSectionDivider(l) && !GUI_HEADER.test(l));
 
 function nameFromComments(n, st) {
   // a comment at the end of the statement's line names it; the comments above are its note

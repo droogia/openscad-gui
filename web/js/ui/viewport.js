@@ -19,10 +19,20 @@ const STYLE = {
 };
 const SELECTED_EDGE = 0x39ff14;
 
-/** How opaque the red ghosts (the parts a difference subtracts) are: 0.05 – 0.9. */
+/** How opaque the ghosts (the parts a difference subtracts) are: 0 (not shown) – 0.9. */
 export function setGhostOpacity(v) {
-  STYLE.subtract.opacity = Math.min(0.9, Math.max(0.05, +v || 0.28));
+  STYLE.subtract.opacity = Number.isFinite(+v) ? Math.min(0.9, Math.max(0, +v)) : 0.28;
 }
+
+/** Their colour ('#rrggbb'); the edges are a little lighter. */
+export function setGhostColor(hex) {
+  const c = /^#[0-9a-f]{6}$/i.test(hex || '') ? parseInt(hex.slice(1), 16) : 0xff4040;
+  STYLE.subtract.color = c;
+  STYLE.subtract.edge = [16, 8, 0].reduce((s, k) => { const v = (c >> k) & 255; return s | (Math.round(v + (255 - v) * 0.1675) << k); }, 0);
+}
+
+/** The edges fade with the faces and disappear with them. */
+const ghostEdge = (o) => Math.min(0.8, o < 0.1 ? o * 3 : 0.2 + o);
 
 const OVERHANG = 0xff8c1a;
 
@@ -224,7 +234,7 @@ export class Viewport {
     const o = STYLE.subtract.opacity;
     this.models.traverse((x) => {
       if (x.userData.ghost === 'face') x.material.opacity = o;
-      if (x.userData.ghost === 'edge') x.material.opacity = Math.min(0.8, 0.2 + o);
+      if (x.userData.ghost === 'edge') x.material.opacity = ghostEdge(o);
     });
     this.render(); // the view is drawn on demand: show it now, not at the next interaction
   }
@@ -296,7 +306,7 @@ export class Viewport {
       const outlined = !hidden || sel; // a selected part inside a boolean shows its outline
       const edges = new THREE.LineSegments(
         outlined ? this.edgesOf(shape) : NO_EDGES,
-        new THREE.LineBasicMaterial({ color: sel ? SELECTED_EDGE : style.edge, transparent: transparent && !sel, opacity: sel ? 1 : style === STYLE.subtract ? Math.min(0.8, 0.2 + style.opacity) : 0.8, clippingPlanes: this.clipPlanes() }),
+        new THREE.LineBasicMaterial({ color: sel ? SELECTED_EDGE : style.edge, transparent: transparent && !sel, opacity: sel ? 1 : style === STYLE.subtract ? ghostEdge(style.opacity) : 0.8, clippingPlanes: this.clipPlanes() }),
       );
       if (style === STYLE.subtract) { mesh.userData.ghost = 'face'; if (!sel) edges.userData.ghost = 'edge'; }
       if (background && !sel) {
@@ -397,7 +407,8 @@ export class Viewport {
     const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
     const meshes = [];
-    this.models.traverse((o) => { if (o.isMesh) meshes.push(o); });
+    // (ghosts at transparency 0 are not there to click)
+    this.models.traverse((o) => { if (o.isMesh && !(o.userData.ghost === 'face' && o.material.opacity === 0)) meshes.push(o); });
     const hits = this.raycaster.intersectObjects(meshes, false);
     // prefer solid objects over translucent ghosts in front of them
     const hit = hits.find((h) => !h.object.material.transparent) || hits[0];

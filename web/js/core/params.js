@@ -110,6 +110,73 @@ export function dependents(params, name) {
 export const namePrefix = (name) => /^[a-z]+/.exec(name)?.[0] ?? null;
 
 /**
+ * The parameters in sections (v004.2): per Customizer group, first the ones alone, then
+ * the ones gathered by prefix, in the order of the first of each. [{ group, prefix, params }].
+ */
+export function paramSections(params) {
+  const out = [];
+  for (let a = 0, b; a < params.length; a = b) {
+    const group = params[a].group || 'Parameters';
+    for (b = a + 1; b < params.length && (params[b].group || 'Parameters') === group;) b++;
+    const sets = prefixGroups(params.slice(a, b));
+    const alone = sets.filter((x) => !x.prefix).flatMap((x) => x.params);
+    if (alone.length) out.push({ group, prefix: null, params: alone });
+    for (const x of sets) if (x.prefix) out.push({ group, prefix: x.prefix, params: x.params });
+  }
+  return out;
+}
+
+/**
+ * The same sections in an order OpenSCAD can read: a parameter that uses one of a later
+ * section goes after it, in a further section of its own group. Null when nothing is
+ * gathered by prefix.
+ */
+export function sectionOrder(params) {
+  let out = orderOnce(params);
+  // the file is read back in the order written: repeat until that order gives itself again
+  for (let k = 0; out && k < 20; k++) {
+    const next = orderOnce(out.flatMap((s) => s.params));
+    const same = next.length === out.length && next.every((s, i) => s.prefix === out[i].prefix && s.params.length === out[i].params.length && s.params.every((q, j) => q === out[i].params[j]));
+    if (same) break;
+    out = next;
+  }
+  return out;
+}
+
+function orderOnce(params) {
+  const sections = paramSections(params);
+  if (!sections.some((s) => s.prefix)) return null;
+  const names = new Set(params.map((q) => q.name)), done = new Set(), out = [];
+  const left = sections.map((s) => [...s.params]);
+  const uses = new Map(params.map((q) => [q, [...references(q.expr)].filter((n) => names.has(n))]));
+  const ready = (q) => uses.get(q).every((n) => done.has(n));
+  const write = (k) => {
+    const got = [];
+    for (let i; (i = left[k].findIndex(ready)) >= 0;) {
+      const [q] = left[k].splice(i, 1);
+      done.add(q.name);
+      got.push(q);
+    }
+    if (got.length) out.push({ ...sections[k], params: got });
+    return got.length > 0;
+  };
+  sections.forEach((_, k) => {
+    write(k);
+    // the ones that waited: of earlier sections, or of this one for those
+    for (let again = true; again;) {
+      again = false;
+      for (let j = 0; j <= k; j++) if (left[j].length && write(j)) { again = true; break; }
+    }
+  });
+  sections.forEach((s, k) => { if (left[k].length) out.push({ ...s, params: left[k] }); }); // circular ones
+  return out;
+}
+
+/** The divider above a section in the .scad: the name of its prefix, or a plain line. */
+export const sectionDivider = (prefix) => `//${prefix ? `${'-'.repeat(13)} ${prefix} ${'-'.repeat(13)}` : '-'.repeat(28)}`;
+export const isSectionDivider = (text) => /^(\/\/)?\s*-{13} [a-z]+ -{13}$/.test(text.trim());
+
+/**
  * Parameters gathered by prefix, for display: [{ prefix, params }] in the order of the
  * first one of each; prefix null for a parameter alone with its prefix, or without one.
  */

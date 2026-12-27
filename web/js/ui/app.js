@@ -72,7 +72,7 @@ app.refresh = function refresh() {
   loadImports();
   loadFiles();
   app.ev = M.evaluator(p, app.scene.evaluated);
-  app.gen = generate(p, { title: `${app.file.name}.scad`, version: APP_VERSION, includes: libIncludes() });
+  app.gen = generate(p, { title: `${app.file.name}.scad`, version: APP_VERSION, includes: libIncludes(), sections: app.prefs.paramDividers !== false });
   app.selection = app.selection.filter((id) => M.find(p, id));
   if (!app.selection.includes(app.primary)) app.primary = app.selection[app.selection.length - 1] ?? null;
 

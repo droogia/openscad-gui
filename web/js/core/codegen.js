@@ -8,7 +8,7 @@
 // changes. The generator also returns a source map: line number (1-based) → node id.
 
 import { print, isNum, num, references, formatNumber, bin } from './expr.js';
-import { dependencyOrder } from './params.js';
+import { dependencyOrder, sectionOrder, sectionDivider } from './params.js';
 import { bake, guiLines, parseKind, DEFAULT_RES } from './curves.js';
 import { pictureLine } from './picref.js';
 import { choiceExpr } from './model.js';
@@ -48,7 +48,7 @@ const vec = (v) => `[${v.map(print).join(', ')}]`;
 /**
  * @returns {{ text: string, lineToNode: (number|null)[] }}  lineToNode[line] = node id
  */
-export function generate(p, { title = 'untitled', version = '', importPath = (f) => f, includes = [] } = {}) {
+export function generate(p, { title = 'untitled', version = '', importPath = (f) => f, includes = [], sections = false } = {}) {
   CTX.importPath = importPath;
   CTX.modules = new Map((p.modules || []).map((m) => [m.id, m.name]));
   CTX.holes = new Map((p.profiles || []).map((pr) => [pr.name, (pr.holes || []).length]));
@@ -115,7 +115,18 @@ export function generate(p, { title = 'untitled', version = '', importPath = (f)
   // offsets are plain numbers: they go first when a parameter uses one
   const offsetsFirst = users.some((q) => offsets.some((o) => references(q.expr).has(o.name)));
   if (offsetsFirst && offsets.length) block('Offsets', offsets);
-  if (users.length) block(null, users);
+  // (v004.2) gathered by the beginning of their names, with a divider above each set. It is
+  // a // comment and an empty line: a /*---*/ would end the Customizer group in OpenSCAD
+  // 2021, and a // right above a parameter would be its description
+  const gathered = sections ? sectionOrder(p.params.filter((q) => q.kind !== 'offset')) : null;
+  if (gathered) {
+    let cur = null;
+    gathered.forEach((s, i) => {
+      if (s.group !== cur) { out(''); out(`/* [${s.group}] */`); cur = s.group; lastGroup = cur; if (s.prefix) { out(''); out(sectionDivider(s.prefix)); out(''); } }
+      else if (i) { out(''); out(sectionDivider(s.prefix)); out(''); }
+      for (const q of s.params) assignment(q.name, q.expr, q);
+    });
+  } else if (users.length) block(null, users);
   if (!offsetsFirst && offsets.length) block('Offsets', offsets);
   if (!p.qualityFirst) quality();
 

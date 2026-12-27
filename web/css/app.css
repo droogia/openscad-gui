@@ -242,10 +242,17 @@ body.resizing, body.resizing * { user-select: none !important; }
 .tok-n { color: #e6c07b; }
 .tok-v { color: #d2a8ff; }
 .tok-s { color: #a5d6a7; }
+.manual-wrap { --gutter: calc(var(--digits, 3) * 1ch + 1.6em); position: relative; flex: 1; min-width: 0; overflow: hidden; background: #0f1311; font: .9em/1.45 var(--mono); tab-size: 4; }
+.manual-wrap > * , .manual-wrap pre { font: inherit; tab-size: inherit; }
 textarea.manual {
-  flex: 1; resize: none; border: none; border-radius: 0; padding: 6px 10px;
-  font: .9em/1.45 var(--mono); background: #0f1311; tab-size: 4; white-space: pre;
+  position: absolute; inset: 0; width: 100%; height: 100%; resize: none; border: none; border-radius: 0;
+  padding: 6px 10px 6px calc(var(--gutter) + 10px); margin: 0; background: transparent; color: transparent;
+  caret-color: var(--acid); white-space: pre; overflow: auto; letter-spacing: 0;
 }
+textarea.manual::selection { background: rgba(121, 192, 255, .35); color: transparent; }
+.manual-code { position: absolute; top: 0; left: 0; margin: 0; padding: 6px 10px 6px calc(var(--gutter) + 10px); white-space: pre; pointer-events: none; letter-spacing: 0; }
+.manual-gutter { position: absolute; top: 0; left: 0; bottom: 0; width: var(--gutter); overflow: hidden; background: #0f1311; border-right: 1px solid #26322a; pointer-events: none; }
+.manual-nums { margin: 0; padding: 6px .6em 6px 0; text-align: right; color: #7d9184; }
 .badge { font-size: .8em; padding: 0 6px; border-radius: 3px; border: 1px solid var(--acid-dim); color: var(--acid); margin-left: 6px; }
 .badge.manual { border-color: var(--amber); color: var(--amber); }
 
@@ -572,7 +579,8 @@ tr.sect-toggle .q-sum { text-transform: none; letter-spacing: 0; color: var(--di
 .ptable .ins { width: 1.6em; height: 1.6em; padding: 0; line-height: 1; color: var(--acid); border-color: var(--acid-dim); display: block; }
 .ptable .ins.off { opacity: .3; cursor: default; }
 /* parameters gathered by the beginning of their names */
-tr.pfx td { cursor: pointer; padding-top: 5px; max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+tr.pfx td { cursor: pointer; padding-top: 5px; max-width: 0; }
+.oneline tr.pfx td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 tr.pfx b { color: var(--acid); font-family: var(--mono); font-weight: normal; }
 tr.pfx:hover td { background: #17301a; }
 tr.pfx .pfx-mark { color: var(--acid); }
@@ -587,3 +595,19 @@ tr.in-pfx td:first-child { padding-left: 1.1em; }
 #params-panel.locked { pointer-events: auto; opacity: 1; }
 #params-panel.locked :is(input, select, button:not(.ins, .fold-ctl)) { pointer-events: none; opacity: .45; }
 .padd input { min-width: 0; width: 100%; }
+tr.pfx .pfx-ren { padding: 0 6px; margin: 0 2px 0 4px; color: var(--dim); border-color: transparent; background: none; }
+tr.pfx .pfx-ren:hover { color: var(--acid); border-color: var(--acid-dim); }
+/* a parameter found from the source */
+@keyframes lit { from { background: #2c6a24; } to { background: transparent; } }
+tr.lit td { animation: lit 1.8s ease-out; }
+/* the loop variables, for the value being edited */
+.loopvars { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px; padding: 4px 0; background: var(--panel, #161a18); color: var(--dim); }
+.loopvars .ins { min-width: 1.9em; padding: 1px 8px; font-family: var(--mono); color: var(--acid); border-color: var(--acid-dim); }
+.loopvars .ins.off { opacity: .3; cursor: default; }
+#ghost-op.off { filter: grayscale(1); opacity: .25; }
+input[type=color] { width: 4em; height: 1.9em; padding: 2px; background: none; border: 1px solid var(--acid-dim); border-radius: 3px; cursor: pointer; }
+/* a long form (Preferences) scrolls inside the dialog: its buttons stay in view */
+.modal:has(> .form) { display: flex; flex-direction: column; max-height: calc(100vh - 2em); }
+.modal > .form { min-height: 0; overflow: auto; padding-right: 4px; }
+.modal > :not(.form) { flex: none; }
+.modal .form .wide input[type=color] { flex: none; width: 5em; }

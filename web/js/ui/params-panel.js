@@ -2,7 +2,7 @@
 
 import { h, formDialog, promptText, ask } from './dom.js';
 import { print, parse, references, num } from '../core/expr.js';
-import { validateName, external, namePrefix, prefixGroups } from '../core/params.js';
+import { validateName, external, namePrefix, paramSections } from '../core/params.js';
 
 const safeParse = (t) => { try { return parse(t); } catch { return null; } };
 import * as M from '../core/model.js';
@@ -117,7 +117,7 @@ export function renderParams(el, app) {
   el.append(qtable);
 
   const folders = []; // the foldable groups of this table: (fold) => …
-  const table = h('table', { class: 'ptable' },
+  const table = h('table', { class: `ptable${app.prefs.paramWrap === false ? ' oneline' : ''}` },
     h('thead', {}, h('tr', {}, ['', 'Name', 'Value or expression', '=', 'Type', 'Used', '', ''].map((t) => h('th', { text: t })))));
   const body = h('tbody');
   table.append(body);
@@ -127,17 +127,18 @@ export function renderParams(el, app) {
   if (!users.length) body.append(h('tr', {}, h('td', { colspan: 8, class: 'empty-hint', text: 'No parameters yet. Add one below, or press P next to any value.' })));
   // the Customizer groups as headings (when there is more than one)
   const groups = new Set(users.map((q) => q.group || 'Parameters'));
-  // (v004.2) inside each, the parameters whose names begin alike, foldable
+  // (v004.2) inside each, the parameters whose names begin alike, foldable; the others first
   const byPrefix = app.prefs.paramPrefixes;
-  for (let a = 0, b; a < users.length; a = b) {
-    const g = users[a].group || 'Parameters';
-    for (b = a + 1; b < users.length && (users[b].group || 'Parameters') === g;) b++;
-    if (groups.size > 1) body.append(h('tr', { class: 'sect' }, h('td', { colspan: 8, text: g })));
-    const part = users.slice(a, b);
-    for (const x of byPrefix ? prefixGroups(part) : [{ prefix: null, params: part }]) {
-      if (x.prefix) folders.push(foldGroup(app, body, foldKey(g, x.prefix), x.prefix, x.params, ev, (q) => q.name.slice(x.prefix.length).replace(/^_+(?=.)/, '') || q.name));
-      else x.params.forEach((q) => body.append(...paramRow(app, q, ev)));
-    }
+  app.paramFolder = new Map(); // parameter → (fold) => … of its group
+  const sections = byPrefix ? paramSections(users) : users.map((q) => ({ group: q.group || 'Parameters', prefix: null, params: [q] }));
+  let cur = null;
+  for (const x of sections) {
+    if (groups.size > 1 && x.group !== cur) body.append(h('tr', { class: 'sect' }, h('td', { colspan: 8, text: x.group })));
+    cur = x.group;
+    if (!x.prefix) { x.params.forEach((q) => body.append(...paramRow(app, q, ev))); continue; }
+    const set = foldGroup(app, body, foldKey(x.group, x.prefix), x.prefix, x.params, ev, (q) => q.name.slice(x.prefix.length).replace(/^_+(?=.)/, '') || q.name, '', () => renameGroup(app, x));
+    folders.push(set);
+    for (const q of x.params) app.paramFolder.set(q.name, set);
   }
   if (offsets.length) {
     folders.push(foldGroup(app, body, 'offsets', 'Offsets', offsets, ev, (q) => q.name, 'created by moves; rename one to make it a normal parameter'));
@@ -151,7 +152,7 @@ export function renderParams(el, app) {
   el.append(h('div', { class: 'sect-title params-sect' }, h('span', { text: 'Parameters' }), h('span', { class: 'fold-ctls' },
     ctl('Fold all', 'Fold every group of parameters', () => all(true), !folders.length),
     ctl('Unfold all', 'Show every parameter', () => all(false), !folders.length),
-    h('button', { class: `fold-ctl${byPrefix ? ' on' : ''}`, title: 'Gather the parameters whose names begin alike (boxWidth, box_depth, box2: box). Display only: the .scad does not change', onclick: () => { setPref('paramPrefixes', !byPrefix); app.refresh(); } }, 'By name'))));
+    h('button', { class: `fold-ctl${byPrefix ? ' on' : ''}`, title: 'Gather the parameters whose names begin alike (boxWidth, box_depth, box2: box). Display only', onclick: () => { setPref('paramPrefixes', !byPrefix); app.refresh(); } }, 'By name'))));
 
   el.append(table);
 
@@ -189,12 +190,13 @@ const foldKey = (group, prefix) => `${group}/${prefix}`;
  * A heading with its parameters (v004.2). Folding hides the rows in place, without drawing
  * the panel again, so a formula being typed stays open. Returns (fold) => fold or unfold.
  */
-function foldGroup(app, body, key, title, params, ev, short, hint = '') {
+function foldGroup(app, body, key, title, params, ev, short, hint = '', onRename = null) {
   const bad = params.some((q) => ev.errors.has(q.name));
-  const sum = params.map((q) => `${short(q)} ${ev.errors.has(q.name) ? 'error' : fmt(ev.values.get(q.name))}`).join(' · ');
+  const sum = params.map((q) => `${short(q)}\u00a0${ev.errors.has(q.name) ? 'error' : fmt(ev.values.get(q.name))}`).join(' · ');
   const mark = h('span', { class: 'pfx-mark' });
   const more = h('span', { class: 'pfx-sum' });
-  const head = h('tr', { class: `pfx${bad ? ' bad' : ''}` }, h('td', { colspan: 8 }, mark, h('b', { text: title }), ` (${params.length}) `, more));
+  const head = h('tr', { class: `pfx${bad ? ' bad' : ''}` }, h('td', { colspan: 8 }, mark, h('b', { text: title }), ` (${params.length}) `,
+    onRename ? h('button', { class: 'pfx-ren', title: `Rename the group: another beginning for the names of its ${params.length} parameters`, onclick: (e) => { e.stopPropagation(); onRename(); } }, '✎') : null, more));
   const rows = params.flatMap((q) => paramRow(app, q, ev));
   const show = () => {
     const folded = app.folds.has(key);
@@ -209,6 +211,28 @@ function foldGroup(app, body, key, title, params, ev, short, hint = '') {
   show();
   body.append(head, ...rows);
   return set;
+}
+
+/** Another beginning for the names of a whole group, everywhere they are used. */
+async function renameGroup(app, { group, prefix, params }) {
+  const names = params.map((q) => q.name);
+  const to = await promptText('Rename the group', `New beginning for ${names.slice(0, 6).join(', ')}${names.length > 6 ? ', …' : ''}:`, prefix);
+  if (!to || to.trim() === prefix) return;
+  const v = to.trim(), was = foldKey(group, prefix), folded = app.folds.has(was);
+  const key = namePrefix(v) ? foldKey(group, namePrefix(v)) : null;
+  if (folded && key) app.folds.add(key);
+  if (app.commit(`Rename ${prefix}… to ${v}…`, (p) => M.renamePrefix(p, names, prefix, v))) { if (key !== was) app.folds.delete(was); } else if (key && key !== was) app.folds.delete(key);
+}
+
+/** Show the row of a parameter: its group unfolded, scrolled into view, lit for a moment. */
+export function showParam(app, name) {
+  const fold = app.paramFolder?.get(name);
+  if (fold && app.folds.size) { fold(false); scheduleFoldsWrite(); }
+  const tr = document.querySelector(`#params input[data-param="${name}"]`)?.closest('tr');
+  if (!tr) return false;
+  tr.scrollIntoView({ block: 'center' });
+  tr.classList.remove('lit'); void tr.offsetWidth; tr.classList.add('lit');
+  return true;
 }
 
 /**

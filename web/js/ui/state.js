@@ -2,8 +2,10 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v004.2-dev2';
+export const APP_VERSION = 'v004.2-dev3';
 export const DEFAULT_PREFS = {
+  ghostColor: '#ff4040',  // the transparent parts a difference subtracts
+  ghostOff: false,        // hidden for now (G), keeping the slider's value
   ghostOpacity: 0.28,  // the red ghosts of subtracted parts
   overhangShow: false, // View → Overhangs
   treeTypes: true,     // View → Object types in the tree (type first, the name / comment after it in grey)
@@ -39,6 +41,9 @@ export const DEFAULT_PREFS = {
   profileTraceTol: 0.2,
   profileTraceSmooth: true, // Profile tab: Profile from picture makes smooth points (else corners)   // Profile tab: Profile from picture keeps every traced point within this (mm)
   paramPrefixes: true,    // Customizer: parameters gathered by the beginning of their names
+  paramWrap: true,        // Customizer: a folded group shows all its names, on several lines
+  paramDividers: true,    // .scad: the parameters gathered by the beginning of their names, with dividers
+  loopOrder: 'zyx',       // nested loops: the outermost first — z, y, x (k, j, i) or x, y, z (i, j, k)
   layout: {},  // panel sizes in px: left, right (columns), tree, msg, params (heights)
 };
 export const $ = (id) => document.getElementById(id);

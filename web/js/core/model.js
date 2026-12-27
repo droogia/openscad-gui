@@ -491,7 +491,10 @@ export function renameParam(p, from, to) {
     if (q.name === from) { q.name = to; q.kind = 'user'; }
   }
   for (const k of ['fn', 'fa', 'fs']) if (p[k]) p[k] = rename(p[k], from, to);
-  for (const pr of p.profiles || []) for (const pt of pr.points) { pt[0] = rename(pt[0], from, to); pt[1] = rename(pt[1], from, to); }
+  for (const pr of p.profiles || []) for (const list of [pr.points, ...(pr.holes || []).map((x) => x.points)]) for (const pt of list) { pt[0] = rename(pt[0], from, to); pt[1] = rename(pt[1], from, to); }
+  // the opened file's own definitions, and its modules (unless the name is one of their arguments in use)
+  if (p.defs) p.defs = renameRaw(p.defs, from, to);
+  if (p.localLib && ![...walk(trees(p))].some(({ node }) => node.type === 'libcall' && from in node.args)) p.localLib = renameRaw(p.localLib, from, to);
   // the parameter sets name it too
   for (const set of p.sets || []) {
     if (from in set.values) { set.values[to] = set.values[from]; delete set.values[from]; }
@@ -501,7 +504,22 @@ export function renameParam(p, from, to) {
     if (node.type === 'libcall') for (const k of Object.keys(node.args)) node.args[k] = renameRaw(node.args[k], from, to);
     if (node.type === 'code') node.code = renameRaw(node.code, from, to);
     if (node.color) node.color = renameRaw(node.color, from, to);
+    if (node.choice && node.choice.param === from) node.choice.param = to;
   }
+}
+
+/** Rename every parameter of `names` that begins with `from`: boxWidth, box_depth → caseWidth, case_depth. */
+export function renamePrefix(p, names, from, to) {
+  if (from === to) return;
+  const all = new Set(varList(p).map((q) => q.name).filter((n) => !names.includes(n)));
+  const pairs = names.map((n) => [n, to + n.slice(from.length)]);
+  for (const [, n] of pairs) {
+    const err = validateName(n, []) || (all.has(n) ? `'${n}' already exists` : loopVars(p).includes(n) ? `'${n}' is a loop variable` : null);
+    if (err) throw new ExprError(err);
+  }
+  // through names nobody has: a new name may be the old name of another one
+  pairs.forEach(([n], k) => renameParam(p, n, `tmp_${k}_rename_prefix`));
+  pairs.forEach(([, n], k) => renameParam(p, `tmp_${k}_rename_prefix`, n));
 }
 
 export function deleteParam(p, name) {
@@ -1068,16 +1086,25 @@ export function wrap(p, ids, type) {
   return c;
 }
 
+/** The variables of nested loops, from the outermost: k, j, i ('zyx') or i, j, k ('xyz'). */
+export function loopNames(depth, letters = 'ijk', order = 'zyx') {
+  const v = [...letters].slice(0, depth);
+  return order === 'xyz' ? v : v.reverse();
+}
+
 /**
- * Wrap sibling nodes into `depth` nested loops (v004.2). The variables are named from the
- * outside in (i, j, k). Returns the loops, outermost first.
+ * Wrap sibling nodes into `depth` nested loops (v004.2), with the variables of `loopNames`
+ * (a name already taken: the next free one). Returns the loops, outermost first.
  */
-export function wrapLoops(p, ids, depth = 1) {
+export function wrapLoops(p, ids, depth = 1, letters = 'ijk', order = 'zyx') {
   const loops = [wrap(p, ids, 'for')];
   while (loops.length < depth) loops.unshift(wrap(p, [loops[0].id], 'for'));
   const names = loops.map((L) => L.name).reverse(); // numbered from the outside too
   loops.forEach((L, k) => { L.name = names[k]; L.variable = null; });
-  for (const L of loops) L.variable = loopVarName(p, L);
+  const taken = new Set([...varList(p).map((q) => q.name), ...nestedLoopVars(p, loops[0]), ...nestedLoopVars(p, loops[loops.length - 1])]);
+  const want = loopNames(depth, letters, order);
+  loops.forEach((L, k) => { if (!taken.has(want[k])) L.variable = want[k]; });
+  for (const L of loops) if (!L.variable) L.variable = loopVarName(p, L);
   return loops;
 }
 

@@ -88,8 +88,10 @@ export function menus() {
       { cmd: 'unwrap', label: 'Ungroup' },
       '-',
       { cmd: 'wrapFor', icon: '∀', label: 'Loop' },
-      { cmd: 'wrapFor2', icon: '∀', label: 'Loop ×2', detail: 'nested: i, j', hint: 'Two nested loops around the selection. The inner one is selected: its position can use both variables' },
-      { cmd: 'wrapFor3', icon: '∀', label: 'Loop ×3', detail: 'nested: i, j, k', hint: 'Three nested loops around the selection. The innermost is selected: its position can use the three variables' },
+      ...[[2, 'ijk'], [2, 'xyz'], [3, 'ijk'], [3, 'xyz']].map(([depth, letters]) => ({
+        cmd: `wrapFor${depth}${letters === 'xyz' ? 'xyz' : ''}`, icon: '∀', label: `Loop ×${depth}`, detail: `nested: ${M.loopNames(depth, letters, p.loopOrder).join(', ')}`,
+        hint: `${depth} nested loops around the selection, the outermost first (Preferences → Nested loops). The innermost is selected: its position can use all the variables`,
+      })),
       { cmd: 'pattern', icon: '⁙', label: 'Pattern…', detail: 'row, grid, circle, pair' },
       { cmd: 'wrapMirror', icon: '⇋', label: 'Mirror' },
       { cmd: 'wrapScale', icon: '⤢', label: 'Scale' },
@@ -121,6 +123,7 @@ export function menus() {
       { cmd: 'toggleGrid', label: 'Grid', check: () => app.viewport.grid.visible },
       { cmd: 'toggleBed', label: 'Printer bed', detail: app.prefs.bed.round ? `⌀ ${app.prefs.bed.d ?? 200} × ${app.prefs.bed.z} mm` : `${app.prefs.bed.x} × ${app.prefs.bed.y} × ${app.prefs.bed.z} mm`, check: () => app.prefs.bed.show },
       { cmd: 'toggleCsg', label: 'Real booleans', detail: 'differences as OpenSCAD makes them', check: () => app.prefs.csgPreview },
+      { cmd: 'toggleGhosts', label: 'Transparent solids', key: 'G', detail: 'what the differences subtract', check: () => !p.ghostOff },
       { cmd: 'toggleOverhang', label: 'Overhangs', detail: `steeper than ${app.prefs.overhangAngle ?? 45}° (Preferences)`, check: () => !!app.prefs.overhangShow },
       { cmd: 'toggleTreeTypes', label: 'Object types in the tree', detail: 'the type first, the name in grey', check: () => app.prefs.treeTypes !== false },
       { cmd: 'copyImage', icon: '📷', label: 'Copy the view as an image', key: 'Ctrl+Shift+C', hint: 'The viewport as a PNG picture, ready to paste' },
@@ -200,13 +203,14 @@ export function showTab(name, autoRender = true) {
 
 // ---------------------------------------------------------------- commands and keys
 
-async function loop(depth) {
-  if (!(await wrapSelection('for', depth))) return;
+async function loop(depth, letters) {
+  if (!(await wrapSelection('for', depth, letters))) return;
   const node = M.find(app.project, app.primary).node;
   const vars = [...M.pathTo(app.project, node.id)].slice(-depth).map((n) => n.variable);
+  const xyz = app.prefs.loopOrder === 'xyz' ? vars : [...vars].reverse(); // the one for X first
   app.message('info', depth === 1
     ? `Loop created: use its variable in the loop's translation or rotation (e.g. X = ${vars[0]} * 20), or try Pattern….`
-    : `${depth} nested loops created (${vars.join(', ')}): the innermost is selected, use the variables in its translation (${vars.map((v, k) => `${'XYZ'[k]} = ${v} * 20`).join(', ')}).`);
+    : `${depth} nested loops created (${vars.join(', ')}): the innermost is selected, use the variables in its translation (${xyz.map((v, k) => `${'XYZ'[k]} = ${v} * 20`).join(', ')}).`);
 }
 
 export const COMMANDS = {
@@ -224,7 +228,8 @@ export const COMMANDS = {
   wrapIntersection: () => wrapSelection('intersection'), wrapGroup: () => wrapSelection('group'),
   wrapHull: () => wrapSelection('hull'), wrapMinkowski: () => wrapSelection('minkowski'),
   wrapMirror: () => wrapSelection('mirror'), wrapScale: () => wrapSelection('scale'), wrapResize: () => wrapSelection('resize'),
-  wrapFor: () => loop(1), wrapFor2: () => loop(2), wrapFor3: () => loop(3),
+  wrapFor: () => loop(1), wrapFor2: () => loop(2), wrapFor3: () => loop(3), wrapFor2xyz: () => loop(2, 'xyz'), wrapFor3xyz: () => loop(3, 'xyz'),
+  toggleGhosts: () => { setPref('ghostOff', !app.prefs.ghostOff); app.viewport.refreshGhosts(); },
   pattern: () => patternDialog(),
   unwrap: unwrapSelection, duplicate: () => duplicateSelection(false), linkedCopy: () => duplicateSelection(true), delete: deleteSelection,
   moveUp: () => moveSelection(-1), moveDown: () => moveSelection(1),
@@ -456,6 +461,7 @@ export function bindUi() {
     if (!ctrl && k === 'b') return run('dropToBed');
     if (!ctrl && k === 'l') return run('layFlat');
     if (!ctrl && k === 'h') return run('isolate');
+    if (!ctrl && k === 'g') return run('toggleGhosts');
     const nudge = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [1, 1], ArrowDown: [1, -1], PageUp: [2, 1], PageDown: [2, -1] }[e.key];
     if (nudge && !ctrl && app.selection.length && !e.target.closest?.('#tree')) { e.preventDefault(); keyNudge(nudge[0], nudge[1], e.shiftKey); return; }
     if (!ctrl && k === 'm') { measure(); return; }
