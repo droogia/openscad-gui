@@ -23,7 +23,8 @@ import { applyPrefs, bindGutters, renderMessages, updateButtons, updateTitle } f
 import { libIncludes, libMesh } from './libraries.js';
 import { detectOpenscad, scheduleCheck } from './openscad.js';
 import { $, APP_VERSION, DEFAULT_PREFS, app } from './state.js';
-import { changed, finishAxisSnap, finishFaceSnap, finishLayFlat, showMeasure } from './tools.js';
+import { measuresAfterChange, setupMeasures } from './measure.js';
+import { changed, finishAxisSnap, finishFaceSnap, finishLayFlat } from './tools.js';
 
 
 // ---------------------------------------------------------------- real booleans (Manifold)
@@ -85,6 +86,7 @@ app.refresh = function refresh() {
   if ($('deps-page').classList.contains('active')) renderDeps($('deps-page'), app);
   if ($('profile-page').classList.contains('active')) renderProfileEditor();
   app.viewport.update(app.scene, app.selection, gizmoTarget());
+  measuresAfterChange();
   for (const id of ['left', 'params-panel']) $(id).classList.toggle('locked', !!app.manual);
   updateButtons();
   updateTitle();
@@ -222,9 +224,9 @@ export async function start() {
     },
     onFaceSnap: (a, b, mode) => (mode === 'flat' ? finishLayFlat(a) : finishFaceSnap(a, b)),
     onAxisSnap: (a, b) => finishAxisSnap(a, b),
-    onMeasure: (a, b) => showMeasure(a, b),
     onBoxSelect: (rect) => boxSelect(rect),
   });
+  setupMeasures();
   bindUi();
   bindGutters();
   app.menubar = new MenuBar($('menus'), menus, { run: (cmd, item) => app.run(cmd, item), enabled: (cmd) => app.enabled(cmd), desktop: B.isDesktop, desktopOnly: (what) => desktopDialog(what) });

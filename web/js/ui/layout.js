@@ -257,7 +257,7 @@ export function cmdState() {
     launch: scad, render: scad, check: scad, export: scad,
     layFlat: !locked && sel === 1, exportSelection: scad && sel > 0 && !locked, isolate: sel > 0 || !!(app.viewport && app.viewport.isolate),
     renameSelected: !locked && sel === 1, undoTo: !locked, redoTo: !locked,
-    faceSnap: !locked && sel === 1, axisSnap: !locked && sel === 1, dropToBed: !locked && sel > 0, saveLibShape: !locked && sel === 1, originCentre: !locked && sel === 1, originPoint: !locked && sel === 1, makeFit: !locked && sel > 0, openRecent: true, toggleReopen: true, desktopInfo: true, copy: sel > 0 && !locked, cut: sel > 0 && !locked, paste: !locked, measure: true,
+    faceSnap: !locked && sel === 1, axisSnap: !locked && sel === 1, dropToBed: !locked && sel > 0, clearMeasures: !!(app.measures && app.measures.length), saveLibShape: !locked && sel === 1, originCentre: !locked && sel === 1, originPoint: !locked && sel === 1, makeFit: !locked && sel > 0, openRecent: true, toggleReopen: true, desktopInfo: true, copy: sel > 0 && !locked, cut: sel > 0 && !locked, paste: !locked, measure: true,
   };
 }
 

@@ -34,6 +34,19 @@ export function setGhostColor(hex) {
 /** A computed boolean has 32-bit coordinates: this much below the bed is on the bed. */
 const BED_EPS = 1e-3;
 
+/** A small mark on the screen: a thin circle with an X. */
+export function crossMark(g, [x, y, w], color, r = 5) {
+  if (w <= 0) return;
+  const k = r * 0.62;
+  g.beginPath();
+  g.arc(x, y, r, 0, Math.PI * 2);
+  g.moveTo(x - k, y - k); g.lineTo(x + k, y + k);
+  g.moveTo(x - k, y + k); g.lineTo(x + k, y - k);
+  // a dark rim keeps it readable on the pale solids
+  g.lineWidth = 3.4; g.strokeStyle = 'rgba(10, 14, 12, .75)'; g.stroke();
+  g.lineWidth = 1.4; g.strokeStyle = color; g.stroke();
+}
+
 /** Part of the model as drawn: not a ghost, nor a part shown by the result of its boolean. */
 const isSolid = (o) => o.userData.ghost !== 'face' && o.material.colorWrite !== false;
 
@@ -103,8 +116,7 @@ const DEG = Math.PI / 180;
 const NO_EDGES = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([], 3));
 
 export class Viewport {
-  constructor(el, { onPick, onGizmoEnd, onFaceSnap, onAxisSnap, onMeasure, onBoxSelect }) {
-    this.onMeasure = onMeasure;
+  constructor(el, { onPick, onGizmoEnd, onFaceSnap, onAxisSnap, onBoxSelect }) {
     this.el = el;
     this.onPick = onPick;
     this.onGizmoEnd = onGizmoEnd;
@@ -152,10 +164,10 @@ export class Viewport {
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', (e) => { down = this.overGizmo() ? null : { x: e.clientX, y: e.clientY }; });
     dom.addEventListener('pointerup', (e) => {
-      if (!down || e.button !== 0) return;
+      if (!down || !(e.button === 0 || (e.button === 2 && this.measureState))) return;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       down = null;
-      if (moved < 4) { if (this.measureState) this.measureClick(); else if (this.snapState) this.faceSnapClick(e); else this.pick(e); }
+      if (moved < 4) { if (this.measureState) this.measureClick(e); else if (this.snapState) this.faceSnapClick(e); else this.pick(e); }
     });
 
     // Shift + drag: box selection (left to right: objects inside; right to left: objects touched)
@@ -201,7 +213,7 @@ export class Viewport {
     this.viewcube = new ViewCube(el, this);
 
     // double-click: go one level into the selected group
-    dom.addEventListener('dblclick', (e) => { if (!this.snapState && !this.overGizmo()) this.pick(e, true); });
+    dom.addEventListener('dblclick', (e) => { if (!this.snapState && !this.measureState && !this.overGizmo()) this.pick(e, true); });
 
     new ResizeObserver(() => this.resize()).observe(el);
     this.resize();
@@ -230,6 +242,7 @@ export class Viewport {
   render() {
     this.renderer.render(this.scene, this.camera);
     if (this.viewcube) this.viewcube.render();
+    this.paintOverlay();
   }
 
   /** The view as a PNG data: URL (drawn now: the canvas keeps no image between frames). */
@@ -340,6 +353,7 @@ export class Viewport {
       if (info.node.type === 'text') holder.add(textLabel(info));
       holder.userData.world = info.world;
       holder.userData.mesh = info.mesh;
+      if (!info.placeholder && !background) holder.userData.part = { mesh: info.mesh, world: info.world };
       holder.userData.id = id;
       holder.userData.chain = info.chain || [];
       holder.userData.node = info.node;
@@ -409,6 +423,7 @@ export class Viewport {
     holder.matrixAutoUpdate = false;
     holder.matrix.fromArray(frame);
     holder.userData.result = root.node.id;
+    holder.userData.part = { mesh: m, world: frame };
     return holder;
   }
 
@@ -802,47 +817,113 @@ export class Viewport {
     return p ? p.sub(d.start) : null;
   }
 
-  // ---------------------------------------------------------------- measuring
+  // ---------------------------------------------------------------- measuring, picking a point
   //
-  // Click two points: a corner of an object when the pointer is near one (12 px),
-  // otherwise the point on the surface. The faces under the two clicks are kept too, for
-  // the gap or the angle between them.
+  // The measure tool itself is ui/measure.js, which sets `this.measure` to { hover(),
+  // click(right), stop(), paint(g) }. Here: its canvas over the view (marks of a constant
+  // size on the screen), and what is under the pointer on the solids as they are drawn.
+  // startPointPick (Origin at a point) picks one point of the objects, corners snapping.
 
   setupMeasure() {
-    this.measureState = null;
-    this.measureGroup = new THREE.Group();
-    this.measureGroup.renderOrder = 20;
-    this.scene.add(this.measureGroup);
-    this.renderer.domElement.addEventListener('pointermove', () => { if (this.measureState) this.measureHover(); });
+    this.measureState = null; // { pick? }
+    this.overlay = document.createElement('canvas');
+    this.overlay.className = 'view-overlay';
+    this.el.appendChild(this.overlay);
+    const dom = this.renderer.domElement;
+    let waiting = false;
+    dom.addEventListener('pointermove', (e) => {
+      if (!this.measureState || e.buttons || waiting) return; // not while the view is turned
+      waiting = true;
+      requestAnimationFrame(() => { waiting = false; if (this.measureState) this.measureHover(); });
+    });
+    dom.addEventListener('pointerleave', () => { if (this.measureState) { this.hoverPoint = null; if (this.measure) this.measure.leave(); this.paintOverlay(); } });
   }
 
   startMeasure() {
     this.stopFaceSnap();
-    this.measureState = { a: null };
+    this.measureState = {};
     this.setGizmoTarget(null);
     this.renderer.domElement.style.cursor = 'crosshair';
-    this.showReadout('Measure: click the first point (corners snap; Esc to stop)');
     this.render();
   }
 
   stopMeasure() {
     if (!this.measureState) return;
     this.measureState = null;
-    this.clearMeasure();
+    this.hoverPoint = null;
+    if (this.measure) this.measure.stop();
     this.renderer.domElement.style.cursor = '';
     this.readout.style.display = 'none';
     this.render();
   }
 
-  clearMeasure(keep = 0) {
-    for (const o of [...this.measureGroup.children].slice(keep)) {
-      this.measureGroup.remove(o);
-      o.geometry.dispose();
-      o.material.dispose();
-    }
+  /** World → canvas pixels, for many points: (p) => [x, y, w], w ≤ 0 behind the eye. */
+  projector() {
+    this.camera.updateMatrixWorld();
+    const m = new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse).elements;
+    const W = this.el.clientWidth / 2, H = this.el.clientHeight / 2;
+    return (p) => {
+      const w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
+      const x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13];
+      return w > 1e-6 ? [(x / w + 1) * W, (1 - y / w) * H, w] : [0, 0, w];
+    };
   }
 
-  /** The point under the pointer: { point:[x,y,z], corner: bool, face, id } or null. */
+  paintOverlay() {
+    const c = this.overlay;
+    if (!c) return;
+    const k = window.devicePixelRatio || 1, w = Math.max(1, this.el.clientWidth), h = Math.max(1, this.el.clientHeight);
+    if (c.width !== Math.round(w * k) || c.height !== Math.round(h * k)) { c.width = Math.round(w * k); c.height = Math.round(h * k); }
+    const g = c.getContext('2d');
+    g.setTransform(k, 0, 0, k, 0, 0);
+    g.clearRect(0, 0, w, h);
+    const px = this.projector();
+    if (this.measure) this.measure.paint(g, px);
+    if (this.hoverPoint) crossMark(g, px(this.hoverPoint.point), this.hoverPoint.corner ? '#39ff14' : '#ffc04d');
+  }
+
+  /** The pointer in canvas pixels. */
+  pointerPx() {
+    return [(this.pointerNdc.x + 1) / 2 * this.el.clientWidth, (1 - this.pointerNdc.y) / 2 * this.el.clientHeight];
+  }
+
+  /**
+   * The solids as drawn (a cut object is its result) hit at canvas pixels x, y, nearest
+   * first: [{ part: { mesh, world }, tri, point, t }]. Not the ghosts, nor what the
+   * section view cuts away.
+   */
+  solidsAt(x, y) {
+    const ndc = new THREE.Vector2((x / this.el.clientWidth) * 2 - 1, 1 - (y / this.el.clientHeight) * 2);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = [];
+    this.models.updateMatrixWorld(true);
+    this.models.traverse((o) => {
+      if (!o.isMesh || !o.parent.userData.part || !isSolid(o)) return;
+      THREE.Mesh.prototype.raycast.call(o, this.raycaster, hits); // a result has no raycast of its own
+    });
+    return hits.filter((q) => !this.section || this.section.plane.distanceToPoint(q.point) >= -1e-6)
+      .sort((a, b) => a.distance - b.distance)
+      .map((q) => ({ part: q.object.parent.userData.part, tri: q.faceIndex, point: q.point.toArray(), t: q.distance }));
+  }
+
+  /** Can this world point be seen? (nothing solid in front of it, and not cut away) */
+  isSeen(p, px = this.projector()) {
+    if (this.section && this.section.plane.distanceToPoint(new THREE.Vector3(...p)) < -1e-6) return false;
+    const [x, y, w] = px(p);
+    if (w <= 0) return false;
+    const hit = this.solidsAt(x, y)[0];
+    if (!hit) return true;
+    const ray = this.raycaster.ray, t = new THREE.Vector3(...p).sub(ray.origin).dot(ray.direction);
+    return hit.t > t - Math.max(1e-3, this.pixelSize(p) * 3);
+  }
+
+  /** The size of a screen pixel at a world point, in mm. */
+  pixelSize(p) {
+    if (this.isOrtho) return (this.ortho.top - this.ortho.bottom) / this.ortho.zoom / this.el.clientHeight;
+    return 2 * this.camera.position.distanceTo(new THREE.Vector3(...p)) * Math.tan(THREE.MathUtils.degToRad(this.persp.fov / 2)) / this.el.clientHeight;
+  }
+
+  /** The point under the pointer: { point:[x,y,z], corner: bool } or null. */
   measurePoint() {
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
     const meshes = [];
@@ -851,40 +932,22 @@ export class Viewport {
     if (!hit) return null;
     const holder = hit.object.parent;
     const mesh = holder.userData.mesh, m = holder.userData.world;
-    const face = G.planarFace(mesh, hit.faceIndex, m);
-    // nearest corner on the screen
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    const toScreen = (pt) => {
-      const v = new THREE.Vector3(...pt).project(this.camera);
-      return [(v.x + 1) / 2 * rect.width, (1 - v.y) / 2 * rect.height];
-    };
-    const ptr = [(this.pointerNdc.x + 1) / 2 * rect.width, (1 - this.pointerNdc.y) / 2 * rect.height];
+    const px = this.projector(), ptr = this.pointerPx();
     let best = null, bestD = 12;
     const P = mesh.positions;
     for (let i = 0; i < P.length; i += 3) {
       const w = G.applyPoint(m, [P[i], P[i + 1], P[i + 2]]);
-      const sp = toScreen(w);
+      const sp = px(w);
       const d = Math.hypot(sp[0] - ptr[0], sp[1] - ptr[1]);
       if (d < bestD) { bestD = d; best = w; }
     }
-    const p = hit.point;
-    return { point: best || [p.x, p.y, p.z], corner: !!best, face, id: holder.userData.id };
-  }
-
-  marker(pt, color) {
-    const r = this.camera.position.distanceTo(new THREE.Vector3(...pt)) * 0.006 / (this.isOrtho ? this.ortho.zoom : 1);
-    const o = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), new THREE.MeshBasicMaterial({ color, depthTest: false }));
-    o.position.set(...pt);
-    o.renderOrder = 20;
-    this.measureGroup.add(o);
+    return { point: best || hit.point.toArray(), corner: !!best };
   }
 
   measureHover() {
-    const st = this.measureState;
-    this.clearMeasure(st.keep || 0); // keep the picked points and the last result
-    const q = this.measurePoint();
-    if (q) this.marker(q.point, q.corner ? 0x39ff14 : 0xffc04d);
-    this.render();
+    if (this.measureState.pick) this.hoverPoint = this.measurePoint();
+    else if (this.measure) this.measure.hover();
+    this.paintOverlay();
   }
 
   /** Pick one point (corners snap), then call `done(point)`. */
@@ -894,37 +957,14 @@ export class Viewport {
     this.showReadout(prompt);
   }
 
-  measureClick() {
-    const st = this.measureState;
+  measureClick(e) {
+    const done = this.measureState.pick;
+    if (!done) { if (this.measure) this.measure.click(e); return; }
+    if (e.button !== 0) return;
     const q = this.measurePoint();
     if (!q) return;
-    if (st.pick) {
-      const done = st.pick;
-      this.stopMeasure();
-      done(q.point);
-      return;
-    }
-    if (!st.a) {
-      this.clearMeasure();
-      st.a = q;
-      this.marker(q.point, 0xffa040);
-      st.keep = 1;
-      this.showReadout('Measure: click the second point');
-      this.render();
-      return;
-    }
-    const a = st.a, b = q;
-    this.clearMeasure(1);
-    this.marker(b.point, 0xffa040);
-    const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...a.point), new THREE.Vector3(...b.point)]);
-    const line = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xffa040, depthTest: false }));
-    line.renderOrder = 20;
-    this.measureGroup.add(line);
-    st.keep = 3;
-    st.a = null; // the next click starts a new measurement
-    this.showReadout('Measure: click a first point for a new measurement (Esc to stop)');
-    this.render();
-    this.onMeasure(a, b);
+    this.stopMeasure();
+    done(q.point);
   }
 
   // ---------------------------------------------------------------- face snapping (spec §7.2)

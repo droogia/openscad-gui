@@ -19,7 +19,8 @@ import { SHORTCUTS } from './shortcuts.js';
 import { renderTree, renameSelected } from './tree.js';
 import { patternDialog } from './patterns.js';
 import { $, APP_VERSION, DEFAULT_PREFS, app } from './state.js';
-import { faceSnap, layFlat, measure, setSection, stopFaceSnap, stopMeasure } from './tools.js';
+import { faceSnap, layFlat, setSection, stopFaceSnap } from './tools.js';
+import { clearMeasures, measure, measureEscape, stopMeasure } from './measure.js';
 
 // ---------------------------------------------------------------- menus
 
@@ -110,7 +111,8 @@ export function menus() {
       { cmd: 'originPoint', icon: '⊹', label: 'Origin at a point…', detail: 'click where it should turn' },
       { cmd: 'makeFit', icon: '⇲', label: 'Add clearance (fit)', detail: 'holes: r + fit, size + 2·fit' },
       { cmd: 'toggleCenter', label: 'Face snap: centre too', check: () => p.snapCenter },
-      { cmd: 'measure', icon: '⟷', label: 'Measure', key: 'M' },
+      { cmd: 'measure', icon: '⟷', label: 'Measure', key: 'M', detail: 'corners, edges, surfaces, holes' },
+      { cmd: 'clearMeasures', label: 'Clear the measures' },
       '-',
       { cmd: 'moveUp', icon: '▲', label: 'Move up in the tree' },
       { cmd: 'moveDown', icon: '▼', label: 'Move down in the tree' },
@@ -263,7 +265,7 @@ export const COMMANDS = {
   faceSnap: () => faceSnap(),
   axisSnap: () => faceSnap('axis'),
   toggleCenter: () => setPref('snapCenter', !app.prefs.snapCenter),
-  measure: () => measure(),
+  measure: () => measure(), clearMeasures: () => clearMeasures(),
   tabViewport: () => showTab('viewport'), tabRender: () => showTab('render'), tabDeps: () => showTab('deps'), tabProfile: () => showTab('profile'),
   sectionOff: () => setSection(null), sectionX: () => setSection(0), sectionY: () => setSection(1), sectionZ: () => setSection(2),
   sectionFlip: () => setSection(app.viewport.section?.axis ?? null, true),
@@ -453,7 +455,7 @@ export function bindUi() {
     // on the Profile tab, Ctrl+V lets the page's paste event look for a picture first (profile-editor.js)
     if (ctrl && !e.shiftKey && k === 'v') { if (activeTab() === 'profile') return; return run('paste'); }
     if (e.key === 'Delete') return run('delete');
-    if (e.key === 'Escape') { if (app.viewport.measureState) stopMeasure(); else if (app.viewport.snapState) stopFaceSnap(); else if (app.viewport.isolate) isolate(true); else app.select([]); return; }
+    if (e.key === 'Escape') { if (app.viewport.measureState) measureEscape(); else if (app.viewport.snapState) stopFaceSnap(); else if (app.viewport.isolate) isolate(true); else app.select([]); return; }
     if (!ctrl && 'xyz'.includes(k) && k.length === 1 && app.viewport.snapState?.mode === 'axis') {
       if (!app.viewport.axisSnapToOrigin('xyz'.indexOf(k))) app.message('info', 'Axis snap: first click the selected object, then press X, Y or Z.');
       return;

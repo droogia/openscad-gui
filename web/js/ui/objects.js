@@ -10,7 +10,7 @@ import { formDialog, h, ask, promptText } from './dom.js';
 import { lockedMessage } from './app.js';
 import { setPref } from './layout.js';
 import { app } from './state.js';
-import { changed, measure } from './tools.js';
+import { changed } from './tools.js';
 
 // ---------------------------------------------------------------- object commands
 

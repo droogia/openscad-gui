@@ -44,6 +44,7 @@ export function loadProject(project, file, manual = null) {
     app.pictureData = nextImages || {};
     if (app.clearLibCache) app.clearLibCache(); // the files it includes may have changed
     app.folds = new Set(nextFolds || []);
+    if (!keepView && app.forgetMeasures) app.forgetMeasures();
   } else {
     // the same project again (manual edits applied): its sets stay
     project.sets = project.sets || [];

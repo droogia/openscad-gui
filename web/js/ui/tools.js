@@ -2,8 +2,7 @@
 
 import * as M from '../core/model.js';
 import { num, print } from '../core/expr.js';
-import { validateName } from '../core/params.js';
-import { h, promptText, info } from './dom.js';
+import { h, info } from './dom.js';
 import * as G from '../core/geometry.js';
 import * as Par from '../core/parametric.js';
 import { displayOrder } from './tree.js';
@@ -12,61 +11,13 @@ import { scheduleAutoWrite } from './files.js';
 import { renderMessages } from './layout.js';
 import { scheduleCheck } from './openscad.js';
 import { $, app } from './state.js';
+import { stopMeasure } from './measure.js';
 import { syncToolButtons } from './layout.js';
 
 // ---------------------------------------------------------------- section view
 
 export function setSection(axis, flip = false) {
   app.viewport.setSection(axis, flip);
-}
-
-// ---------------------------------------------------------------- measuring
-
-export function measure() {
-  if (app.viewport.measureState) { stopMeasure(); return; }
-  if (app.viewport.snapState) stopFaceSnap();
-  app.viewport.startMeasure();
-  syncToolButtons();
-}
-
-export function stopMeasure() {
-  app.viewport.stopMeasure();
-  syncToolButtons();
-  $('measure-panel').hidden = true;
-  app.refresh();
-}
-
-/** Results of a measurement between two picks, with buttons to keep a value as a parameter. */
-export function showMeasure(a, b) {
-  const f = (v) => String(+v.toFixed(4));
-  const d = [0, 1, 2].map((k) => b.point[k] - a.point[k]);
-  const dist = Math.hypot(...d);
-  const rows = [['Distance', dist, 'distance']];
-  ['X', 'Y', 'Z'].forEach((ax, k) => { if (Math.abs(d[k]) > 1e-9) rows.push([`Δ${ax}`, Math.abs(d[k]), `d${ax.toLowerCase()}`]); });
-  const dotN = a.face.normal.reduce((s, v, k) => s + v * b.face.normal[k], 0);
-  const angle = (Math.acos(Math.max(-1, Math.min(1, Math.abs(dotN)))) * 180) / Math.PI;
-  if (angle < 0.01) {
-    // parallel faces: the gap between their planes
-    const gap = Math.abs(b.face.normal.reduce((s, v, k) => s + v * (b.face.centroid[k] - a.face.centroid[k]), 0));
-    rows.push([gap > 1e-9 ? 'Gap between the faces' : 'Faces on the same plane: gap', gap, 'gap']);
-  } else {
-    rows.push(['Angle between the faces', angle, 'angle']);
-  }
-  const panel = $('measure-panel');
-  panel.replaceChildren(
-    h('div', { class: 'mp-head' }, h('span', { text: `Measure  ${a.corner ? 'corner' : 'surface'} → ${b.corner ? 'corner' : 'surface'}` }), h('button', { onclick: stopMeasure, title: 'Stop measuring (Esc)' }, '✕')),
-    ...rows.map(([label, v, key]) => h('div', { class: 'mp-row' },
-      h('span', { text: label }), h('b', { text: `${f(v)}${key === 'angle' ? '°' : ''}` }),
-      h('button', { title: 'Keep this value as a named parameter', onclick: () => saveMeasure(key, v) }, '→ P'))),
-  );
-  panel.hidden = false;
-  app.message('info', `Measure: ${rows.map(([l, v, k]) => `${l} ${f(v)}${k === 'angle' ? '°' : ''}`).join(', ')}`);
-}
-
-export async function saveMeasure(key, value) {
-  const name = await promptText('New parameter', 'Name', M.freeName(app.project, `measured_${key}`), (v) => validateName(v, M.varList(app.project)));
-  if (!name) return;
-  app.commit(`Parameter ${name}`, (p) => M.addParam(p, name, num(+value.toFixed(4))));
 }
 
 // ---------------------------------------------------------------- face snapping (spec §7.2)
