@@ -115,7 +115,7 @@ export function generate(p, { title = 'untitled', version = '', importPath = (f)
   // offsets are plain numbers: they go first when a parameter uses one
   const offsetsFirst = users.some((q) => offsets.some((o) => references(q.expr).has(o.name)));
   if (offsetsFirst && offsets.length) block('Offsets', offsets);
-  // (v004.2) gathered by the beginning of their names, with a divider above each set. It is
+  // (v004.3) gathered by the beginning of their names, with a divider above each set. It is
   // a // comment and an empty line: a /*---*/ would end the Customizer group in OpenSCAD
   // 2021, and a // right above a parameter would be its description
   const gathered = sections ? sectionOrder(p.params.filter((q) => q.kind !== 'offset')) : null;

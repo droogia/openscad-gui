@@ -103,14 +103,14 @@ export function dependents(params, name) {
 }
 
 /**
- * The beginning of a name that groups it with others (v004.2): its lowercase letters up to
+ * The beginning of a name that groups it with others (v004.3): its lowercase letters up to
  * the first capital, digit or `_` — boxWidth, box_depth, box2 and box → box. Null for a
  * name that starts with anything else (M3).
  */
 export const namePrefix = (name) => /^[a-z]+/.exec(name)?.[0] ?? null;
 
 /**
- * The parameters in sections (v004.2): per Customizer group, first the ones alone, then
+ * The parameters in sections (v004.3): per Customizer group, first the ones alone, then
  * the ones gathered by prefix, in the order of the first of each. [{ group, prefix, params }].
  */
 export function paramSections(params) {

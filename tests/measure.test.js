@@ -1,4 +1,4 @@
-// v004.2: the measure tool — what can be picked on a solid, distances and angles.
+// v004.3: the measure tool — what can be picked on a solid, distances and angles.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

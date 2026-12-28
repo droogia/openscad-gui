@@ -1,4 +1,4 @@
-// v004.2: parameters gathered by the beginning of their names, circular definitions,
+// v004.3: parameters gathered by the beginning of their names, circular definitions,
 // nested loops in one step, the default range of a loop.
 
 import { test } from 'node:test';

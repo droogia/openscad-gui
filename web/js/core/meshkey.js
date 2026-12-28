@@ -1,4 +1,4 @@
-// A key for the contents of a mesh (v004.2): equal meshes — the 66 holes of a grid, the
+// A key for the contents of a mesh (v004.3): equal meshes — the 66 holes of a grid, the
 // same object after a change elsewhere — share the work done on them.
 
 const keys = new WeakMap(); // mesh object → key

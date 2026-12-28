@@ -1,4 +1,4 @@
-// The square button left of each parameter's name (v004.2): puts the name at the cursor of
+// The square button left of each parameter's name (v004.3): puts the name at the cursor of
 // the value field being edited; with none, copies it.
 
 import { h } from './dom.js';

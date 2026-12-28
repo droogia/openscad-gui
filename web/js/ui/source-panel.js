@@ -44,7 +44,7 @@ export function highlightLine(line, inside = false) {
 export const highlight = (line) => highlightLine(line).html;
 
 /**
- * The editor of the source edited by hand (v004.2): a text area with transparent letters
+ * The editor of the source edited by hand (v004.3): a text area with transparent letters
  * over the same text in colours, and the line numbers beside them. Only the lines that
  * changed are coloured again.
  */

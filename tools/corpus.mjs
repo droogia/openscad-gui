@@ -2,7 +2,8 @@
 // render both with OpenSCAD and compare volume and bounds (2D: the SVGs; no geometry:
 // the echo output). One line per file: SAME, DIFFERENT, or why it could not compare.
 //
-//   node tools/corpus.mjs file.scad …        (RT=ms: render timeout, default 120000)
+//   node tools/corpus.mjs file.scad …        (RT=ms: render timeout, default 120000;
+//                                            SECTIONS=1: parameters gathered with dividers)
 //
 // Needs `openscad` on the PATH. Outputs go to $CORPUS_OUT (default <tmp>/corpus).
 import fs from 'fs';
@@ -12,7 +13,7 @@ import { execFileSync } from 'child_process';
 import { importScad } from '../web/js/core/scadimport.js';
 import { generate } from '../web/js/core/codegen.js';
 import { parseSTL } from '../web/js/core/geometry.js';
-const files = process.argv.slice(2);
+const files = process.argv.slice(2).map((f) => path.resolve(f));
 const out = process.env.CORPUS_OUT || path.join(os.tmpdir(), 'corpus');
 fs.mkdirSync(out, { recursive: true });
 const stats = (stl) => {
@@ -34,7 +35,7 @@ for (const f of files) {
   const name = path.basename(f, '.scad');
   let r;
   try { r = importScad(fs.readFileSync(f, 'utf8')); } catch (e) { console.log(`${name}: IMPORT ERROR ${e.message}`); continue; }
-  const gen = generate(r.project).text;
+  const gen = generate(r.project, { sections: !!process.env.SECTIONS }).text;
   const genPath = path.join(path.dirname(f), `__gen_${name}.scad`);
   let writable = true;
   try { fs.writeFileSync(genPath, gen); } catch { writable = false; }

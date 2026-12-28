@@ -29,7 +29,7 @@ export function csgRoots(scene) {
   return roots;
 }
 
-/** Results kept between refreshes (v004.2), the least recently used dropped first. */
+/** Results kept between refreshes (v004.3), the least recently used dropped first. */
 export class CsgCache {
   constructor(maxEntries = 200, maxIndices = 6e6) { this.map = new Map(); this.maxEntries = maxEntries; this.maxIndices = maxIndices; this.indices = 0; this.computed = 0; }
 

@@ -595,7 +595,7 @@ tr.sect-toggle .q-sum { text-transform: none; letter-spacing: 0; color: var(--di
 .pe-checkline.note button { margin-top: 4px; }
 .sect-title.params-sect { color: var(--acid); font-size: .82em; text-transform: uppercase; letter-spacing: 1px; margin: 8px 0 3px; }
 
-/* ---------------------------------------------------------------- v004.2: Customizer */
+/* ---------------------------------------------------------------- v004.3: Customizer */
 /* insert a parameter's name at the cursor */
 .ptable td.ins-cell { width: 1%; }
 .ptable .ins { width: 1.6em; height: 1.6em; padding: 0; line-height: 1; color: var(--acid); border-color: var(--acid-dim); display: block; }

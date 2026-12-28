@@ -49,7 +49,11 @@
     header .tools { display: none; }
     main { columns: 3; column-gap: 1.2em; padding: .6em 0 0; }
     section { background: #fff; border: 1px solid #999; padding: .4em .55em .5em; margin-bottom: .7em; }
-    h2 { color: #000; }
+    /* a long section may go on in the next column: two pages whatever the font */
+    section { break-inside: auto; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+    tr, li, p { break-inside: avoid; }
+    h2 { color: #000; break-after: avoid; }
+    main { orphans: 3; widows: 3; }
     kbd { color: #000; font-weight: 700; }
     code { color: #000; }
     .sw { border-color: #555; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -78,13 +82,13 @@
     <table>
       <tr><td><span class="sw" style="background:#b7c3c8"></span>Grey</td><td>Solid objects (or their <code>color()</code>)</td></tr>
       <tr><td><span class="sw" style="background:#39ff14"></span>Green</td><td>Selected; a face snap face that is parallel</td></tr>
-      <tr><td><span class="sw" style="background:#ff4040;opacity:.6"></span>Red ghost</td><td>Subtracted by a difference (transparency: the slider at the end of the view bar)</td></tr>
+      <tr><td><span class="sw" style="background:#ff4040;opacity:.6"></span>Red ghost</td><td>Subtracted by a difference (<kbd>G</kbd> or the check box: show / hide; slider: how visible; colour: Preferences)</td></tr>
       <tr><td><span class="sw" style="background:#3ec8ff;opacity:.6"></span>Cyan ghost</td><td>A part of an intersection</td></tr>
       <tr><td><span class="sw" style="background:#c8d0d4;opacity:.35"></span>Pale ghost</td><td>A part inside a hull or a minkowski</td></tr>
       <tr><td><span class="sw" style="background:#8a8a8a;opacity:.6"></span>Grey ghost</td><td>Placeholder: a library shape or code still being drawn by OpenSCAD (never cuts or adds)</td></tr>
       <tr><td><span class="sw" style="background:#b050ff"></span>Violet</td><td><code>#</code> highlight modifier</td></tr>
       <tr><td><span class="sw dash"></span>Dashed</td><td><code>%</code> background modifier (left out of the model)</td></tr>
-      <tr><td><span class="sw" style="background:#ff8c1a"></span>Orange</td><td>Overhangs (View → Overhangs)</td></tr>
+      <tr><td><span class="sw" style="background:#ff8c1a"></span>Orange</td><td>Overhangs (View menu; colour: Preferences)</td></tr>
       <tr><td><span class="sw" style="background:#ffb347"></span>Orange line</td><td>Printer bed outline; red when the model does not fit</td></tr>
       <tr><td><span class="sw" style="background:#ff5050"></span>Red face</td><td>Face snap: the face is not parallel to the first one</td></tr>
       <tr><td>X Y Z</td><td><span style="color:#ff5555">red</span>, <span style="color:#55dd55">green</span>, <span style="color:#5599ff">blue</span> (axes, gizmo, centre lines)</td></tr>
@@ -96,17 +100,24 @@
     <table>
       <tr><td>Face snap <kbd>S</kbd></td><td>Two faces on one plane (against or flush); Center also centres them</td></tr>
       <tr><td>Axis snap <kbd>A</kbd></td><td>Share an axis: a peg into a hole; X / Y / Z: an origin axis</td></tr>
-      <tr><td>Lay flat <kbd>L</kbd></td><td>The clicked face rests on the bed</td></tr>
-      <tr><td>Drop to bed <kbd>B</kbd></td><td>Lowest point at Z = 0</td></tr>
       <tr><td>Align</td><td>Properties → Align: min / centre / max on X, Y, Z</td></tr>
-      <tr><td>Measure <kbd>M</kbd></td><td>Two points; corners snap</td></tr>
-      <tr><td>Isolate <kbd>H</kbd></td><td>Only the selection in the viewport</td></tr>
       <tr><td>Section</td><td>View → Cut along X / Y / Z</td></tr>
       <tr><td>Origin</td><td>Tools → Origin to the centre / at a point (where a group turns)</td></tr>
       <tr><td>Add clearance</td><td>Holes grow by a <code>fit</code> parameter (r + fit, size + 2·fit)</td></tr>
       <tr><td>Pattern…</td><td>Combine → rows, grids, circles, mirrored pairs</td></tr>
     </table>
     <p class="small">Snapping, Align and Drop to bed write expressions from the other object's parameters when they can (Preferences → Parametric snapping).</p>
+  </section>
+
+  <section>
+    <h2>Measure (M)</h2>
+    <table>
+      <tr><td>Click two things</td><td>Distance, its X / Y / Z parts, on the XY / XZ / YZ planes, and the angle; the model as cut</td></tr>
+      <tr><td>Filters</td><td>All · Corner · Edge (rims too) · Surface · Centre (of a rim, or an axis) · Point</td></tr>
+      <tr><td>Right-click</td><td>Everything under the pointer, to choose from</td></tr>
+      <tr><td>Click a value</td><td>Keeps it as a parameter</td></tr>
+      <tr><td>List</td><td>The session's measures, numbered and coloured: hide, delete, copy; <i>before the change</i>: its parts have changed since</td></tr>
+    </table>
   </section>
 
   <section>
@@ -118,6 +129,7 @@
       <tr><td><code>part == "lid" ? 3 : 10</code></td><td>Texts, <code>true false</code>, <code>== != &lt; &lt;= &gt; &gt;=</code>, <code>&amp;&amp; || !</code> and <code>? :</code></td></tr>
       <tr><td>Functions</td><td><code>sin cos tan asin acos atan atan2 sqrt abs sign floor ceil round exp ln log pow min max</code>, constant <code>PI</code> (angles in degrees)</td></tr>
       <tr><td><b>P</b></td><td>Turns the value into a named parameter</td></tr>
+      <tr><td>Square button</td><td>Left of a parameter: writes its name at the cursor (no field being edited: copies it)</td></tr>
       <tr><td>Arrows</td><td>− + ← → ↙ ↗ ↓ ↑ ↻ ↺: one step (Shift ×10, 90°); on an expression they add a named offset (<code>offset001</code>)</td></tr>
     </table>
     <p class="small">A name that does not exist yet is offered for creation. A shared offset asks whether to move all its users.</p>
@@ -144,7 +156,7 @@
       <li><b>Add</b>: cube, cylinder / cone, sphere, torus, regular prism, prism (any outline), revolved profile, text, imported STL, extruded SVG / DXF drawing (linked), PNG height map, library shape, OpenSCAD code.</li>
       <li><b>Combine</b>: union, difference (first = base), intersection, hull, minkowski, group, loop, pattern, mirror (optionally keeping the original), scale, resize.</li>
       <li><b>Properties</b>: sizes, translation, rotation (X, then Y, then Z, about the object's own origin), Note (comment lines above it), Color, Show when (a condition: <code>if</code>), Modifier (<code>#</code> / <code>%</code>), <code>$fn</code>, Visible, Locked; prisms and drawings: twist, top scale, slices, offset (round / round all / sharp / chamfer: a clearance).</li>
-      <li><b>Loops</b>: a range <code>[from : step : to]</code>, a pair <code>[-d, d]</code> or a list <code>[a, b, c]</code>.</li>
+      <li><b>Loops</b>: a range <code>[from : step : to]</code>, a pair <code>[-d, d]</code> or a list <code>[a, b, c]</code>; <b>Loop ×2 / ×3</b>: nested, <code>j, i</code> / <code>y, x</code> … (order: Preferences).</li>
       <li><b>Linked copies</b> (Ctrl+Shift+D): one shape, many placements.</li>
     </ul>
   </section>
@@ -179,11 +191,12 @@
     <table>
       <tr><td>Set</td><td>Top of the Customizer panel: <i>(file defaults)</i> or a set; its values are highlighted and used in the viewport, render and export</td></tr>
       <tr><td>Change a value</td><td>With a set selected it changes the set; the <code>.scad</code> keeps its defaults</td></tr>
-      <tr><td>+ New… · Rename… · Delete</td><td>A new set from the values shown now; rename or delete the selected one</td></tr>
+      <tr><td>+ New…</td><td>A new set from the values shown now (Rename…, Delete: the selected one)</td></tr>
       <tr><td>Text choice</td><td><code>part = "lid"; // [base, lid:The lid]</code> → a drop-down</td></tr>
       <tr><td>Show when</td><td>An object's condition: <code>part == "lid" || part == "both"</code></td></tr>
       <tr><td>Show this branch</td><td>Right-click a struck-through object (or <i>Show it</i> in Properties): the parameters its conditions need are set</td></tr>
       <tr><td>Groups</td><td>⋯ next to a parameter: its Customizer group <code>/* [Sizes] */</code></td></tr>
+      <tr><td>Folding by name</td><td><code>magnetHole</code>, <code>magnet_depth</code> → <b>magnet</b>: click to fold, ✎ renames the group; in the <code>.scad</code> under <code>//--- magnet ---</code></td></tr>
     </table>
   </section>
 
@@ -194,7 +207,7 @@
       <tr><td><code>name.scadgui.json</code></td><td>The object tree, next to it</td></tr>
       <tr><td><code>name.json</code></td><td>Parameter sets, shared with OpenSCAD's Customizer</td></tr>
       <tr><td><code>name.scad.bak</code></td><td>A hand-written file as it was, before the first rewrite</td></tr>
-      <tr><td>Edited outside</td><td>The edited <code>.scad</code> wins: the tree is read again from it — at once when the window gets the focus back (asks first if there are unsaved changes)</td></tr>
+      <tr><td>Edited outside</td><td>The edited <code>.scad</code> wins: read again when the window gets the focus back (asks first if there are unsaved changes)</td></tr>
       <tr><td>File comment</td><td>File → File comment…: the comment lines at the top and at the end</td></tr>
       <tr><td>Snapshot</td><td>Ctrl+Shift+C: the view as an image in the clipboard; View → Save the view as PNG…</td></tr>
       <tr><td>Manual edit</td><td>Edit manually in the source panel; Apply edits rebuilds the tree</td></tr>

@@ -127,7 +127,7 @@ export function renderParams(el, app) {
   if (!users.length) body.append(h('tr', {}, h('td', { colspan: 8, class: 'empty-hint', text: 'No parameters yet. Add one below, or press P next to any value.' })));
   // the Customizer groups as headings (when there is more than one)
   const groups = new Set(users.map((q) => q.group || 'Parameters'));
-  // (v004.2) inside each, the parameters whose names begin alike, foldable; the others first
+  // (v004.3) inside each, the parameters whose names begin alike, foldable; the others first
   const byPrefix = app.prefs.paramPrefixes;
   app.paramFolder = new Map(); // parameter → (fold) => … of its group
   const sections = byPrefix ? paramSections(users) : users.map((q) => ({ group: q.group || 'Parameters', prefix: null, params: [q] }));
@@ -187,7 +187,7 @@ export function renderParams(el, app) {
 const foldKey = (group, prefix) => `${group}/${prefix}`;
 
 /**
- * A heading with its parameters (v004.2). Folding hides the rows in place, without drawing
+ * A heading with its parameters (v004.3). Folding hides the rows in place, without drawing
  * the panel again, so a formula being typed stays open. Returns (fold) => fold or unfold.
  */
 function foldGroup(app, body, key, title, params, ev, short, hint = '', onRename = null) {

@@ -68,6 +68,8 @@ Notes for whoever continues the development (a person or a new Claude session).
 - [30. Editing profiles: Fillet, Move and scale, menus, selection — v003.0](#30-editing-profiles-fillet-move-and-scale-menus-selection--v0030)
 - [31. Twist, scale, offset; holes; profiles chosen by a parameter — v004.0](#31-twist-scale-offset-holes-profiles-chosen-by-a-parameter--v0040)
 - [32. Import outline, Resize, drawings, height maps — v004.0](#32-import-outline-resize-drawings-height-maps--v0040)
+- [33. Parameter groups, nested loops, speed — v004.3](#33-parameter-groups-nested-loops-speed--v0043)
+- [34. Measure — v004.3](#34-measure--v0043)
 
 ## 1. Technology
 
@@ -104,6 +106,9 @@ web/
     project.js           .scadgui.json (de)serialisation and source hash
     messages.js          parser for OpenSCAD warnings and errors
     linear.js            linear forms of expressions (parametric snapping)
+    csg.js               booleans with Manifold, kept between refreshes
+    meshkey.js           the key of a mesh, for the caches
+    measure.js           corners, edges, surfaces of a mesh; distances and angles
     parametric.js        expressions for Align / Face snap / Axis snap
     library.js           scanner of include files, @gui comments
   js/ui/                 DOM and three.js
@@ -111,7 +116,9 @@ web/
     app.js               refresh, selection, undo, source, start-up
     commands.js          menus, commands, keyboard
     objects.js           add / combine / duplicate …, arrow buttons
-    tools.js             section view, measure, face and axis snap
+    tools.js             section view, face and axis snap
+    measure.js           the Measure tool and its list
+    param-insert.js      the buttons that write a name at the cursor
     files.js             new, open, save, import
     openscad.js          OpenSCAD detection, check, render, export, launch
     libraries.js         include files, Library menu, library shapes
@@ -808,3 +815,62 @@ OpenSCAD argument or statement, read back by `scadimport`.
   the desktop (`readBase64`) or by Browse… in the browser (that session only);
   `fileData(n)` is passed to `evaluateScene`. A new height map gets size 100 mm × the
   picture's proportions. Tests compare volumes with OpenSCAD (`tests/files2d.test.js`).
+
+## 33. Parameter groups, nested loops, speed — v004.3
+
+Developed as v004.2-dev1 … dev5; there is no v004.2. Project format unchanged (4), so v004.1
+still opens the projects.
+
+- a) **Insert buttons** (`ui/param-insert.js`): `mousedown` is cancelled so that the edited
+  field keeps the focus and is not committed. Fields: value inputs (`list="param-names"`),
+  `data-insert` ones, the manual editor. A name that would make a circle (`dependents`), or
+  a loop variable outside its loop, is refused with the reason. With no field: copied.
+- b) **Groups by name** (`core/params.js`): `namePrefix` is the lowercase beginning before a
+  capital, `_` or digit; `prefixGroups` makes a group of two or more; ungrouped ones come
+  first. `renamePrefix` (`model.js`) renames them all in one step; `renameParam` also covers
+  profile holes, definitions, module copies and `choice.param`. The folds are kept in the
+  `.scadgui.json` (`folds`), without marking the project as changed.
+- c) **Groups in the source**: `generate(p, { sections: true })`. `paramSections` orders the
+  sections; a parameter that needs one of another section waits, so a section may come back
+  after it with its divider again. The order must be a fixed point (reading the file back
+  and writing it gives the same text). The divider is `//------------- name -------------`
+  followed by an empty line, and is dropped by the reader. **Not `/*--- … ---*/`**: OpenSCAD
+  2021 ends the Customizer group there (measured), and without the empty line the divider
+  becomes the description of the next parameter.
+- d) **Nested loops**: `wrapLoops(p, ids, depth, letters, order)`, names from `loopNames`,
+  skipping those in use. A new loop is `[-1 : 1 : 1]`.
+- e) **Speed**. `CsgCache` (`core/csg.js`): a boolean's key is made of its parts' `meshKey`
+  and their matrices *relative to the result's frame*, so moving a whole boolean, or
+  repeating it in a loop, computes nothing; the result carries its rigid `frame`. The
+  viewport shares geometry by mesh key. Library shapes are drawn once per different call,
+  up to 4 OpenSCAD processes at a time. On the user's model: selecting 1.3 → 0.1 s, a
+  change 1.2 → 0.07 s.
+- f) **Real sizes**: `worldBounds` uses the computed booleans (rounded to 1e-4 mm: Manifold
+  works in 32-bit floats), for Drop to bed, Align, sizes and the bed check. Before, a part
+  whose lowest piece was cut away was lifted by the uncut shape. A face within `BED_EPS` of
+  the bed is not an overhang.
+- g) **Manual editor**: a transparent `textarea` over the coloured source, block comments
+  included, with line numbers.
+- h) Preferences: `ghostColor`, `ghostOff`, `ghostOpacity` (0–0.9), `overhangColor`,
+  `paramWrap`, `paramDividers`, `loopOrder`.
+
+## 34. Measure — v004.3
+
+- a) **Topology** (`core/measure.js`, no DOM): `topology(mesh, world)` joins the triangles
+  into flat faces, then the flat faces into round walls (cylinders) and other curved
+  surfaces, and the borders into straight edges, rims and arcs (`splitCurve`, `circle3`).
+  Limits, tuned on real parts: an edge is sharp from 25°; a curve turns less than 26° per
+  segment (`$fn` ≥ 14); a round wall needs at least 4 facets of similar size, turning
+  consistently with one radius (so that spheres and rounded edges are not taken for walls).
+- b) **What is measured**: the results of the booleans (`scene.csg`), so corners made by a
+  cut exist; parts that are not cut are measured as they are.
+- c) `measureBetween(a, b)`: the shortest distance (exact on the facets), its vector, the
+  plane distances and the angle. Two axes: line to line. `facts` is what one thing says
+  alone (length, diameter, area, position).
+- d) `candidates` gives what is under the pointer, in order; near-identical ones (`sameThing`,
+  coaxial rims) are merged, and equal names get their positions.
+- e) **Tool** (`ui/measure.js`): one object for hover, click, Esc and paint; the marks are
+  drawn on a 2D canvas over the viewport (`.view-overlay`, `projector()`), so their size
+  does not depend on the zoom. A measure stores its parts' keys: when they are no longer in
+  the scene it is *before the change*. The measures are not saved with the project.
+- f) *Origin at a point…* still uses the viewport's own point pick (`startPointPick`).

@@ -16,10 +16,11 @@ stays the engine for rendering and export.
 - Live: https://droogia.github.io/openscad-gui/
 
 CURRENT STATE
-- Stable version: v004.1 (released 2026-12-22, "Latest"; I use its openscad-gui.exe for
-  real work and print parts designed with it, so it must stay untouched). Test builds of
-  the next round are vNNN.N-devN pre-releases (openscad-gui-dev.exe).
-- Project format 4 (reads 2, 3, 4). npm test: 133 tests pass. Corpus round trip: 265 of
+- Stable version: v004.3 (released 2026-12-28, "Latest"; its test builds were
+  v004.2-devN, there is no v004.2 release; I use its openscad-gui.exe for real work
+  and print parts designed with it, so it must stay untouched). Test builds of the next
+  round are vNNN.N-devN pre-releases (openscad-gui-dev.exe).
+- Project format 4 (reads 2, 3, 4). npm test: 165 tests pass. Corpus round trip: 265 of
   268 files stable (the same 3 known ones).
 - v004.0 (IMPLEMENTATION.md §31–§32): prism twist / top scale / slices; offset on prisms,
   revolved profiles and drawings (round, round all, sharp, chamfer: a clearance); profile
@@ -31,6 +32,11 @@ CURRENT STATE
   the SCAD source panel.
 - v004.1: round printer bed for delta printers (Preferences → Printer bed: diameter and
   height; red when any point is outside the circle). Not in the docs, by choice.
+- v004.3 (IMPLEMENTATION.md §33–§34): buttons that write a parameter's name at the cursor;
+  parameters folded by the beginning of their names, and gathered with // dividers in the
+  .scad; Loop ×2 / ×3; new loops from -1 to 1; faster viewport (booleans and geometry
+  kept); Drop to bed / Align / bed check on the cut shapes; coloured manual editor; colours
+  of transparent solids and overhangs; the new Measure tool. Project format unchanged.
 - v003.0 added profiles (named lists of points for prisms and revolved profiles), the
   Profile tab (2D editor with curves: smooth and rounded points, Fillet, Move and scale,
   right-click menus, range / rectangle selection), Shell, and reference pictures (a file
@@ -45,7 +51,7 @@ CURRENT STATE
 
 BEFORE ANYTHING ELSE
 1. Clone the repo and read IMPLEMENTATION.md, starting with "Working on this project",
-   then the version sections (§24–§32 are the recent ones), then README.md and
+   then the version sections (§24–§34 are the recent ones), then README.md and
    tools/README.md.
 2. Run npm test (Node 22.2+; install OpenSCAD in the sandbox for the geometry tests).
 3. Tell me in a few lines what you understood, then wait for my description of the new

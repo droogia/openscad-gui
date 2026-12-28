@@ -1,4 +1,4 @@
-// v004.2: the box of a cut object is the box of what is left (Drop to bed, Align, sizes).
+// v004.3: the box of a cut object is the box of what is left (Drop to bed, Align, sizes).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

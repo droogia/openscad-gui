@@ -1,4 +1,4 @@
-// v004.2: booleans kept between refreshes — the same solids as computed afresh, computed
+// v004.3: booleans kept between refreshes — the same solids as computed afresh, computed
 // again only when something in them changes.
 
 import { test } from 'node:test';

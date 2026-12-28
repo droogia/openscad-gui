@@ -1,4 +1,4 @@
-// Measuring (v004.2): what can be picked on a solid as drawn — corners, edges, rims and
+// Measuring (v004.3): what can be picked on a solid as drawn — corners, edges, rims and
 // their centres, surfaces, round walls and their axes — and the shortest distance and the
 // angle between two of them. Everything is in world coordinates; nothing here draws.
 //

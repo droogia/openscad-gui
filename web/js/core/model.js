@@ -1093,7 +1093,7 @@ export function loopNames(depth, letters = 'ijk', order = 'zyx') {
 }
 
 /**
- * Wrap sibling nodes into `depth` nested loops (v004.2), with the variables of `loopNames`
+ * Wrap sibling nodes into `depth` nested loops (v004.3), with the variables of `loopNames`
  * (a name already taken: the next free one). Returns the loops, outermost first.
  */
 export function wrapLoops(p, ids, depth = 1, letters = 'ijk', order = 'zyx') {
@@ -1601,7 +1601,7 @@ function resultBounds(scene, inst, box) {
   return b;
 }
 
-/** The box of the shapes among `instances`; a computed boolean counts as it is, cut (v004.2). */
+/** The box of the shapes among `instances`; a computed boolean counts as it is, cut (v004.3). */
 function instancesBounds(scene, instances) {
   const box = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
   const inside = new Set(); // drawn by a result already counted

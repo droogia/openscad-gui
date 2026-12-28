@@ -1,4 +1,4 @@
-// The measure tool (v004.2): click two things — corners, edges, rims, centres, axes,
+// The measure tool (v004.3): click two things — corners, edges, rims, centres, axes,
 // surfaces, points — and read the distance between them, its parts and the angle. The
 // measures of the session stay in a list, numbered and coloured as on the model.
 // The geometry is core/measure.js; the marks are painted on the viewport's overlay.

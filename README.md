@@ -13,7 +13,7 @@ geometry.
 | **Live** (browser mode) | https://droogia.github.io/openscad-gui/ |
 | **Cheatsheet** (keys, tools, colours, files) | https://droogia.github.io/openscad-gui/web/cheatsheet.html |
 | **Desktop application** | `openscad-gui.exe` from the [Releases](https://github.com/droogia/openscad-gui/releases) page (test builds, marked *Pre-release*: `openscad-gui-dev.exe`) |
-| **Status** | **v004.0** — see [IMPLEMENTATION.md](IMPLEMENTATION.md) for what each version added |
+| **Status** | **v004.3** — see [IMPLEMENTATION.md](IMPLEMENTATION.md) for what each version added |
 
 The browser version builds, saves and opens projects. Launching OpenSCAD, rendering,
 checking and exporting need the desktop application, because a web page cannot start
@@ -89,8 +89,8 @@ Every object is rotated about its own origin first and translated afterwards
 | **OpenSCAD render** (centre tab) | The model as OpenSCAD renders it, from the viewport camera (F5). Desktop only. |
 | **Dependencies** (centre tab) | Parameters by level, and the objects that use them. |
 | **Messages** (centre, bottom) | Errors and warnings; OpenSCAD checks the source after every change. Click a message to select its object. |
-| **Customizer** (right, top) | Quality (`$fn`, `$fa`, `$fs`; folded), parameters, parameter sets, Customizer widgets and groups, profiles. See [parameters](#parameters). |
-| **SCAD source** (right, bottom) | The generated code; click a line to select its object; ⊟ / ⊞ in the margin fold long lists and `@gui` comment blocks. **Edit manually** switches to hand editing. |
+| **Customizer** (right, top) | Quality (`$fn`, `$fa`, `$fs`; folded), parameters (they can be folded by the beginning of their names), parameter sets, Customizer widgets and groups, profiles. See [parameters](#parameters). |
+| **SCAD source** (right, bottom) | The generated code; click a line to select its object; ⊟ / ⊞ in the margin fold long lists and `@gui` comment blocks. Clicking a parameter's line shows it in the Customizer. **Edit manually** switches to hand editing, with the same colours and line numbers. |
 
 Drag the thin bars between the panels to resize them (double-click: default size). Sizes
 are remembered. Commands that need the desktop application are greyed out in the browser.
@@ -186,7 +186,7 @@ factor is written as `50 / 30` (size / file size), so it can follow a parameter.
 | Mirror | Across the X, Y or Z plane through the group's origin, optionally keeping the original |
 | Scale | Factors per axis |
 | Resize | To a size in mm per axis (`resize([x, y, z])`); 0 with *auto* follows the largest factor given, *⟲ Present size* starts from what is there |
-| Loop | A `for` loop: see [loops](#loops-and-patterns) |
+| Loop, Loop ×2, Loop ×3 | A `for` loop, or two or three nested ones: see [loops](#loops-and-patterns) |
 
 Select objects that are in the same group and choose the operation. Adding an object
 while a group or operation is selected puts it inside.
@@ -375,7 +375,7 @@ own dpi) → ⌖ Find axis → ⟂ Straighten → Axis → Z → Base → 0 → 
 | Snap | | Moves land on multiples of the translation step, turns go by the rotation step |
 | ⧉ Face snap | S | Click a face of the selected object, then a face of another: it moves so the two faces lie on one plane (green: parallel, red: not). **Center** also centres them |
 | ⊙ Axis snap | A | Click the selected object, then another: it moves across so both share an axis (a peg into a hole). Then X / Y / Z: an axis through the origin instead |
-| ⤓ Drop to bed | B | The lowest point goes to Z = 0 |
+| ⤓ Drop to bed | B | The lowest point goes to Z = 0. Drop to bed, Align and the bed check use the shape after its cuts, not the uncut parts |
 | ⊥ Lay flat | L | Click a face: it turns (the smallest turn) to rest on the bed, then drops to Z = 0 |
 | Align | | Min, centre or max along X, Y or Z, to the last object selected (one object: to the origin) |
 | Arrow keys | ← → ↑ ↓ PgUp PgDn | Move by the translation step along X, Y, Z (Shift: ×10) |
@@ -415,6 +415,31 @@ own dpi) → ⌖ Find axis → ⟂ Straighten → Axis → Z → Base → 0 → 
   parameter with that drop-down list.
   Each row shows how many objects use it (click to select them); renaming one follows
   every reference.
+- **Insert a name.** The small square button at the left of each parameter writes its name
+  where the cursor is, in any field being edited (sizes, positions, conditions, other
+  parameters). With no field being edited it copies the name. While the field belongs to an
+  object inside a loop, the loop's variables get buttons too.
+- **Folding by name.** **By name**, above the list, gathers the parameters whose names begin
+  alike: `magnetHoleDiameter` and `magnet_depth` under **magnet**, those without a group at
+  the top. Click a heading to fold it: its names stay readable, and clicking one shows that
+  parameter. **✎** on the heading renames the beginning of all its names at once, everywhere
+  they are used.
+- **Groups in the source.** The same groups are kept in the `.scad`, each under a divider
+  line. A parameter that needs one of another group is written after it, so a group may be
+  split in two; OpenSCAD's Customizer reads the file as before. Preferences → *Parameters in
+  the .scad* turns this off.
+
+  ```scad
+  //------------- magnet -------------
+
+  magnet_diameter = 10;
+  magnet_depth = 3;
+
+  //------------- wall -------------
+
+  wall_thickness = 2;
+  ```
+
 - **⋯** sets a description and a **Customizer** widget: a slider `[min : step : max]` or a
   drop-down list `[10, 20:Medium, 30]` (texts too: `[base, lid:The lid, both]`). They are
   written as the comments OpenSCAD's Customizer reads (`size = 20; // [10:0.5:25]`).
@@ -479,9 +504,14 @@ if (part == "lid" || part == "both")
 ### Loops and patterns
 
 **∀ Loop** wraps the selected objects in a `for` loop. Its values are a range
-`[from : step : to]`, a mirrored pair `[-d, d]` or a list `[a, b, c]`. The loop's
+`[from : step : to]` (at first `[-1 : 1 : 1]`: three copies around the origin), a mirrored pair `[-d, d]` or a list `[a, b, c]`. The loop's
 translation and rotation may use the variable (X = `i * 20`), and so may the objects
 inside. Every iteration is drawn; clicking a copy selects the template.
+
+**∀ Loop ×2** and **Loop ×3** make nested loops in one step, with the variables `j, i` /
+`k, j, i` or `y, x` / `z, y, x`, the outermost loop first (Preferences → *Nested loops* turns
+the order round). The innermost loop is selected: its translation can use all the variables
+(X = `x * 20`, Y = `y * 20`).
 
 **⁙ Pattern…** builds the common cases with named parameters: *linear* (count, pitch,
 axis), *grid*, *circular* (around an axis through the group's origin) and *mirrored pair*.
@@ -500,21 +530,53 @@ for (i = [0 : hole_count - 1])
   (F), perspective / orthographic, grid.
 - **Real booleans:** differences and intersections are shown as OpenSCAD makes them
   (with the Manifold library), live. The subtracted objects stay as red ghosts that can
-  still be clicked, snapped and measured; the slider at the end of the view bar sets how
-  transparent they are.
+  still be clicked and snapped to. At the end of the view bar, the check box (G) shows or
+  hides them and the slider sets how visible they are, down to nothing; their colour is in
+  Preferences.
 - **Isolate** (H): only the selection stays visible (H again or Esc: everything).
 - **Section view** (View → Cut along X / Y / Z): hides everything beyond a plane; the slider
   moves it, ⇄ shows the other side. It changes the view only.
 - **Overhangs** (View): faces steeper than 45° from the vertical (Preferences) are tinted
-  orange, where a print needs supports.
+  orange (the colour is in Preferences), where a print needs supports. Faces resting on the
+  bed are not.
 - **Printer bed** (View): its outline, centred on the origin, turns red when the model does
   not fit (size in Preferences; default 340 × 320 × 340 mm).
-- **Measure** (M): click two points (corners snap). Distance, ΔX / ΔY / ΔZ, and the gap or
-  angle between the two faces; **→ P** keeps a value as a parameter.
+- **Measure** (M): distances and angles between corners, edges, surfaces, holes and points:
+  see [measuring](#measuring).
 - **Snapshot:** **Ctrl+Shift+C** copies the view to the clipboard as an image; *View → Save
   the view as PNG…* saves it as a file.
 - **Viewport colours:** violet for `#` (highlight), a dashed outline for `%` (background), a
   grey box for a library shape or code being drawn by OpenSCAD (it never cuts or adds).
+
+### Measuring
+
+**⟷ Measure** (M) measures the model as drawn, cuts included. What would be picked lights up
+under the pointer; click two things and the measure appears on the model and in the list.
+
+| Pick | What it is |
+|---|---|
+| Corner | A corner, also one made by a cut |
+| Edge | A straight edge, or the rim of a round part (with its diameter) |
+| Surface | A flat face, or a round wall |
+| Centre | The centre of a rim, or the axis of a round wall |
+| Point | The very point clicked |
+
+- **When in doubt it asks**: a rim offers *Centre* or *Rim*, a round wall *Axis* or *Round
+  surface*. The buttons **All / Corner / Edge / Surface / Centre / Point** limit the choice;
+  **right-click** lists everything under the pointer.
+- **Each measure** gives the shortest distance, its parts along X, Y and Z, the distances on
+  the XY, XZ and YZ planes, and the angle between edges, axes or flat faces. Two holes
+  picked by their axes give their true spacing, whatever their heights.
+- **Click any value** in the list to keep it as a parameter.
+- **The list** keeps the measures of the session, each with its number and colour; the marks
+  on the model are faint except those of the one opened. Each can be hidden or deleted, and
+  *Copy the list* copies them as text. Opening another project clears them.
+- A measure whose parts have changed since is marked *before the change*; undoing the change
+  takes the mark away.
+- **Esc** goes back one step at a time: the question, the first click, the tool. The
+  measures stay (*Clear all*, or Tools → *Clear the measures*, removes them).
+- Distances to round surfaces are to the facets, as drawn and printed. Below about
+  `$fn = 14` a hole counts as separate flat sides and has no centre.
 
 ## Names and comments
 
@@ -545,7 +607,7 @@ Everything below is written to the `.scad` as ordinary `//` comments.
 - **Export…** writes STL, 3MF, OFF or AMF through OpenSCAD. **Export selection** writes only
   the selected objects, each where it is in the model (e.g. one part of a multi-part
   project).
-- **Edit manually** (SCAD source) lets you type in the source; **Edit → Apply manual edits**
+- **Edit manually** (SCAD source) lets you type in the source, coloured as you type; **Edit → Apply manual edits**
   reads it back into a tree.
 
 ## Opening OpenSCAD files written by hand
@@ -643,13 +705,14 @@ Also in Help → Keyboard shortcuts and in the 📖 GUI cheatsheet.
 | T / R | Move / rotate gizmo (again: hide it) |
 | S / A | Face snap / axis snap |
 | L / B | Lay flat on a face / drop to bed |
-| M | Measure |
+| M | Measure: corners, edges, surfaces, holes (right-click: everything under the pointer) |
+| G | Show / hide the transparent solids |
 | H | Isolate the selection (again or Esc: show all) |
 | F | Fit all |
 | F5 / F6 | Render with OpenSCAD / open in OpenSCAD |
 | Ctrl+Shift+C | Copy the view as an image |
 | Arrows, Page Up / Down | Move the selection (Shift: ×10) |
-| Esc | Stop a tool, end isolate, deselect, close a menu |
+| Esc | Stop a tool (Measure: one step back), end isolate, deselect, close a menu |
 
 | Mouse | Action |
 |---|---|
@@ -669,11 +732,14 @@ File → Preferences:
 - OpenSCAD location (found automatically in the usual places);
 - translation and rotation steps (arrow buttons and gizmo snap), grid spacing;
 - face snap tolerance, parametric snapping;
-- printer bed size and outline, real booleans, overhang angle;
+- printer bed (rectangular, or round for delta printers), its size and outline;
+- real booleans, overhang angle and colour, colour of the transparent solids;
+- folded parameters (all the names, or one line), parameters gathered in the `.scad`, order
+  of nested loops;
 - UI text size, automatic check and save, binary STL;
 - the address of the OpenSCAD cheatsheet (**Default** restores it).
 
-The red ghosts' transparency and the View menu's choices are remembered too.
+The transparent solids' slider and check box and the View menu's choices are remembered too.
 
 ## OpenSCAD
 
@@ -724,7 +790,7 @@ npm test
 The tests cover expressions, parameters, offsets, code generation, project files, the
 acceptance test of the specification, reading hand-written files (and the generated code
 back, which must come out identical), booleans as OpenSCAD makes them, parameter sets,
-conditions and *Show this branch*, profiles and their curves, shells, and the picture
+conditions and *Show this branch*, parameter groups, measuring, profiles and their curves, shells, and the picture
 tools (resolution of PNG / JPEG files, outlines, mirror axis, perspective). When `openscad` is on the PATH (or in the `OPENSCAD`
 environment variable) they also compare OpenSCAD's geometry with the viewport's.
 
