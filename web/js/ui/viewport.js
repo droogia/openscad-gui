@@ -12,6 +12,7 @@ const STYLE = {
   solid: { color: 0xb7c3c8, opacity: 1, edge: 0x27302c },
   subtract: { color: 0xff4040, opacity: 0.28, edge: 0xff6060 },
   intersect: { color: 0x3ec8ff, opacity: 0.35, edge: 0x5fd4ff },
+  template: { color: 0x7fa8ff, opacity: 0.3, edge: 0x9dbcff },   // % import: an STL to rebuild over
   placeholder: { color: 0x8a8a8a, opacity: 0.35, edge: 0xb0b0b0 },
   part: { color: 0xc8d0d4, opacity: 0.18, edge: 0x7f8a8f },   // inside a hull / minkowski
   highlight: { color: 0xb050ff, opacity: 1, edge: 0xd9a6ff },     // # modifier
@@ -48,7 +49,7 @@ export function crossMark(g, [x, y, w], color, r = 5) {
 }
 
 /** Part of the model as drawn: not a ghost, nor a part shown by the result of its boolean. */
-const isSolid = (o) => o.userData.ghost !== 'face' && o.material.colorWrite !== false;
+const isSolid = (o) => o.userData.ghost !== 'face' && o.userData.ghost !== 'template' && o.material.colorWrite !== false;
 
 /** The edges fade with the faces and disappear with them. */
 const ghostEdge = (o) => Math.min(0.8, o < 0.1 ? o * 3 : 0.2 + o);
@@ -302,9 +303,11 @@ export class Viewport {
       let modifier = null;
       for (let u = info; u; u = u.up) if (u.node.modifier) { modifier = u.node.modifier; if (modifier === '%') break; }
       const highlight = modifier === '#' && !info.placeholder;
-      const background = modifier === '%';
+      // an imported STL with %: the template of the Rebuild tool, see-through
+      const template = info.node.type === 'import' && info.node.modifier === '%' && !info.placeholder;
+      const background = modifier === '%' && !template;
       const hidden = covered.has(info) && !highlight;
-      const style = info.placeholder ? STYLE.placeholder : highlight ? (covered.has(info) || (info.role && info.role !== 'solid') ? STYLE.highlightGhost : STYLE.highlight) : hidden ? STYLE.solid : STYLE[info.role] || STYLE.solid;
+      const style = template ? STYLE.template : info.placeholder ? STYLE.placeholder : highlight ? (covered.has(info) || (info.role && info.role !== 'solid') ? STYLE.highlightGhost : STYLE.highlight) : hidden ? STYLE.solid : STYLE[info.role] || STYLE.solid;
       const sel = selected.has(id) || (info.chain || []).some((c) => selected.has(c));
       const shape = this.shapeOf(info.mesh);
       let flat = shape.flat;
@@ -317,6 +320,7 @@ export class Viewport {
         polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
         clippingPlanes: this.clipPlanes(),
       });
+      if (template) { mat.polygonOffsetFactor = 2; mat.polygonOffsetUnits = 2; } // what is rebuilt shows in front of it
       if (hidden || background) { mat.colorWrite = false; mat.depthWrite = false; } // drawn by the boolean result / only its edges
       else if (this.overhang && this.overhang.on && !transparent) {
         flat = this.overhangShape(shape, info.world, mat.color.getHex());
@@ -332,12 +336,18 @@ export class Viewport {
         new THREE.LineBasicMaterial({ color: sel ? SELECTED_EDGE : style.edge, transparent: transparent && !sel, opacity: sel ? 1 : style === STYLE.subtract ? ghostEdge(style.opacity) : 0.8, clippingPlanes: this.clipPlanes() }),
       );
       if (style === STYLE.subtract) { mesh.userData.ghost = 'face'; if (!sel) edges.userData.ghost = 'edge'; }
+      if (template) { mesh.userData.ghost = 'template'; mesh.renderOrder = 1; }
       if (background && !sel) {
         edges.material.dispose();
         edges.material = new THREE.LineDashedMaterial({ color: 0xc8d0d4, dashSize: 1.2, gapSize: 0.8, transparent: true, opacity: 0.5, clippingPlanes: this.clipPlanes() });
         edges.computeLineDistances();
       }
       const holder = new THREE.Group();
+      if (template && !sel) {
+        const lines = new THREE.LineSegments(edges.geometry, new THREE.LineBasicMaterial({ color: style.edge, transparent: true, opacity: 0.22, depthTest: false, clippingPlanes: this.clipPlanes() }));
+        lines.renderOrder = 4;
+        holder.add(lines);
+      }
       if (sel) {
         // the selected object's edges also show through whatever is in front of it
         const ghost = new THREE.LineSegments(edges.geometry, new THREE.LineBasicMaterial({
@@ -353,7 +363,7 @@ export class Viewport {
       if (info.node.type === 'text') holder.add(textLabel(info));
       holder.userData.world = info.world;
       holder.userData.mesh = info.mesh;
-      if (!info.placeholder && !background) holder.userData.part = { mesh: info.mesh, world: info.world };
+      if (!info.placeholder && !background) holder.userData.part = { mesh: info.mesh, world: info.world, template: template ? id : null };
       holder.userData.id = id;
       holder.userData.chain = info.chain || [];
       holder.userData.node = info.node;
@@ -433,7 +443,7 @@ export class Viewport {
     this.raycaster.setFromCamera(ndc, this.camera);
     const meshes = [];
     // (ghosts at transparency 0 are not there to click)
-    this.models.traverse((o) => { if (o.isMesh && !(o.userData.ghost === 'face' && o.material.opacity === 0)) meshes.push(o); });
+    this.models.traverse((o) => { if (o.isMesh && o.userData.ghost !== 'template' && !(o.userData.ghost === 'face' && o.material.opacity === 0)) meshes.push(o); });
     const hits = this.raycaster.intersectObjects(meshes, false);
     // prefer solid objects over translucent ghosts in front of them
     const hit = hits.find((h) => !h.object.material.transparent) || hits[0];
@@ -556,7 +566,7 @@ export class Viewport {
       this.section = { axis, flip: f, pos, lo: Math.min(lo, pos), hi: Math.max(hi, pos), plane: new THREE.Plane(n, f ? -pos : pos) };
     }
     this.updateSectionUi();
-    this.models.traverse((o) => { if (o.material) { o.material.clippingPlanes = this.clipPlanes(); o.material.needsUpdate = true; } });
+    for (const g of [this.models, this.marks]) if (g) g.traverse((o) => { if (o.material) { o.material.clippingPlanes = this.clipPlanes(); o.material.needsUpdate = true; } });
     this.render();
   }
 
@@ -840,6 +850,7 @@ export class Viewport {
   }
 
   startMeasure() {
+    this.stopMeasure(); // another tool of clicks
     this.stopFaceSnap();
     this.measureState = {};
     this.setGizmoTarget(null);
@@ -890,15 +901,16 @@ export class Viewport {
   /**
    * The solids as drawn (a cut object is its result) hit at canvas pixels x, y, nearest
    * first: [{ part: { mesh, world }, tri, point, t }]. Not the ghosts, nor what the
-   * section view cuts away.
+   * section view cuts away. `template`: only the template with this id.
    */
-  solidsAt(x, y) {
+  solidsAt(x, y, template = null) {
     const ndc = new THREE.Vector2((x / this.el.clientWidth) * 2 - 1, 1 - (y / this.el.clientHeight) * 2);
     this.raycaster.setFromCamera(ndc, this.camera);
     const hits = [];
     this.models.updateMatrixWorld(true);
     this.models.traverse((o) => {
-      if (!o.isMesh || !o.parent.userData.part || !isSolid(o)) return;
+      const part = o.isMesh && o.parent.userData.part;
+      if (!part || (template != null ? part.template !== template : !isSolid(o) && part.template == null)) return;
       THREE.Mesh.prototype.raycast.call(o, this.raycaster, hits); // a result has no raycast of its own
     });
     return hits.filter((q) => !this.section || this.section.plane.distanceToPoint(q.point) >= -1e-6)
@@ -915,6 +927,31 @@ export class Viewport {
     if (!hit) return true;
     const ray = this.raycaster.ray, t = new THREE.Vector3(...p).sub(ray.origin).dot(ray.direction);
     return hit.t > t - Math.max(1e-3, this.pixelSize(p) * 3);
+  }
+
+  /** How visible the templates are: 0 – 0.9. */
+  setTemplateOpacity(v) {
+    STYLE.template.opacity = v;
+    this.models.traverse((o) => { if (o.userData.ghost === 'template') o.material.opacity = v; });
+    this.render();
+  }
+
+  /** What differs from the template: { missing, extra: triangles as a flat list }, or null. */
+  setMarks(marks) {
+    if (this.marks) { this.scene.remove(this.marks); this.marks.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); this.marks = null; }
+    if (marks) {
+      this.marks = new THREE.Group();
+      for (const [list, color] of [[marks.missing, 0x2f7dff], [marks.extra, 0xff3fc8]]) {
+        if (!list.length) continue;
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute('position', new THREE.Float32BufferAttribute(list, 3));
+        const mesh = new THREE.Mesh(geom, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, clippingPlanes: this.clipPlanes() }));
+        mesh.renderOrder = 3;
+        this.marks.add(mesh);
+      }
+      this.scene.add(this.marks);
+    }
+    this.render();
   }
 
   /** The size of a screen pixel at a world point, in mm. */

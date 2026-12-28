@@ -24,6 +24,7 @@ import { libIncludes, libMesh } from './libraries.js';
 import { detectOpenscad, scheduleCheck } from './openscad.js';
 import { $, APP_VERSION, DEFAULT_PREFS, app } from './state.js';
 import { measuresAfterChange, setupMeasures } from './measure.js';
+import { rebuildAfterChange, setupRebuild } from './rebuild.js';
 import { changed, finishAxisSnap, finishFaceSnap, finishLayFlat } from './tools.js';
 
 
@@ -87,6 +88,7 @@ app.refresh = function refresh() {
   if ($('profile-page').classList.contains('active')) renderProfileEditor();
   app.viewport.update(app.scene, app.selection, gizmoTarget());
   measuresAfterChange();
+  rebuildAfterChange();
   for (const id of ['left', 'params-panel']) $(id).classList.toggle('locked', !!app.manual);
   updateButtons();
   updateTitle();
@@ -227,6 +229,7 @@ export async function start() {
     onBoxSelect: (rect) => boxSelect(rect),
   });
   setupMeasures();
+  setupRebuild();
   bindUi();
   bindGutters();
   app.menubar = new MenuBar($('menus'), menus, { run: (cmd, item) => app.run(cmd, item), enabled: (cmd) => app.enabled(cmd), desktop: B.isDesktop, desktopOnly: (what) => desktopDialog(what) });
@@ -256,7 +259,7 @@ function boxSelect({ x0, x1, y0, y1, crossing, additive }) {
   const found = [];
   for (const n of app.project.root) {
     const info = app.scene.nodes.get(n.id);
-    if (!info || !info.visible) continue;
+    if (!info || !info.visible || (n.type === 'import' && n.modifier === '%')) continue;
     // the object's own vertices on the screen (its box would stick out of a rotated or
     // round shape); subtracted parts do not count
     const ids = new Set([...M.walk([n])].map(({ node }) => node.id));

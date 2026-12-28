@@ -2,7 +2,7 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v004.3';
+export const APP_VERSION = 'v004.4-dev1';
 export const DEFAULT_PREFS = {
   ghostColor: '#ff4040',  // the transparent parts a difference subtracts
   ghostOff: false,        // hidden for now (G), keeping the slider's value
@@ -44,6 +44,10 @@ export const DEFAULT_PREFS = {
   paramPrefixes: true,    // Customizer: parameters gathered by the beginning of their names
   paramWrap: true,        // Customizer: a folded group shows all its names, on several lines
   paramDividers: true,    // .scad: the parameters gathered by the beginning of their names, with dividers
+  rebuildStep: 0.1,       // Rebuild: sizes are rounded to this (0: as measured)
+  rebuildCompare: true,   // Rebuild: colour what differs from the template
+  rebuildTol: 0.1,        // … when it is more than this (mm)
+  templateOpacity: 0.3,   // how visible an STL template is
   loopOrder: 'zyx',       // nested loops: the outermost first — z, y, x (k, j, i) or x, y, z (i, j, k)
   layout: {},  // panel sizes in px: left, right (columns), tree, msg, params (heights)
 };

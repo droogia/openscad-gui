@@ -314,7 +314,7 @@ const nearSeg = (p, a, b) => {
 };
 
 /** The point of triangle abc nearest to p (Ericson, Real-Time Collision Detection). */
-function nearTri(p, [a, b, c]) {
+export function nearTri(p, [a, b, c]) {
   const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a);
   const d1 = dot(ab, ap), d2 = dot(ac, ap);
   if (d1 <= 0 && d2 <= 0) return a;

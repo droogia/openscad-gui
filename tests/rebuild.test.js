@@ -1,0 +1,229 @@
+// v004.4: rebuilding an imported STL — recognising its surfaces (clean, turned, rough),
+// the primitives they become, setting it straight, and comparing the result with it.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { num } from '../web/js/core/expr.js';
+import * as M from '../web/js/core/model.js';
+import * as G from '../web/js/core/geometry.js';
+import { computeCsg } from '../web/js/core/csg.js';
+import { generate } from '../web/js/core/codegen.js';
+import { importScad } from '../web/js/core/scadimport.js';
+import { recognise } from '../web/js/core/recognise.js';
+import * as Rb from '../web/js/core/rebuild.js';
+import { compare, modelTris, solidsOf, worldTris } from '../web/js/core/compare.js';
+
+const close = (a, b, tol = 1e-3, what = '') => assert.ok(Math.abs(a - b) <= tol, `${what} ${a} ≠ ${b}`);
+let wasm = null;
+async function manifold() {
+  if (!wasm) { const { default: Module } = await import('../web/vendor/manifold/manifold.js'); wasm = await Module(); wasm.setup(); }
+  return wasm;
+}
+
+/** A plate 60×40×6 with its upright corners rounded (R 5), a boss Ø16 with a Ø8 hole through, a wall, a Ø4 cross hole, a blind Ø6 hole. */
+function part() {
+  const p = M.newProject();
+  p.fn = num(48);
+  const node = (type, at, set) => { const n = M.makeNode(p, type); n.translate = at.map(num); Object.assign(n, set); return n; };
+  const pts = [[25, 15, 0], [-25, 15, 90], [-25, -15, 180], [25, -15, 270]].flatMap(([x, y, a]) => Array.from({ length: 13 }, (_, k) => { const t = ((a + k * 7.5) * Math.PI) / 180; return [num(x + 5 * Math.cos(t)), num(y + 5 * Math.sin(t))]; }));
+  const u = M.makeNode(p, 'union');
+  u.children = [node('prism', [0, 0, 3], { h: num(6), points: pts }), node('cylinder', [-10, 0, 11], { r: num(8), h: num(14) }), node('cube', [17.5, 0, 10], { size: [num(5), num(20), num(12)] })];
+  const d = M.makeNode(p, 'difference');
+  const cross = node('cylinder', [17.5, 0, 11], { r: num(2), h: num(40) }); cross.rotate = [num(90), num(0), num(0)];
+  d.children = [u, node('cylinder', [-10, 0, 8], { r: num(4), h: num(30) }), cross, node('cylinder', [5, 12, 5], { r: num(3), h: num(6) })];
+  p.root = [d];
+  return p;
+}
+async function meshOf(p) { const s = M.evaluateScene(p, { wasm: await manifold() }); const [r] = computeCsg(s, wasm).values(); return { mesh: r.mesh, world: r.frame }; }
+/** As a file has it: no shared points, 32-bit numbers. */
+const asStl = ({ mesh, world }) => { const T = worldTris(mesh, world); return { positions: Float32Array.from(T.flat(2)), indices: Array.from({ length: T.length * 3 }, (_, i) => i) }; };
+const flat = (R, n, d) => R.surfaces.filter((s) => s.kind === 'flat' && s.n.every((v, k) => Math.abs(v - n[k]) < 1e-3) && Math.abs(s.d - d) < 0.02)[0];
+const holes = (R) => R.surfaces.filter((s) => s.kind === 'round' && s.full && s.hole).map((s) => +(2 * s.r).toFixed(2)).sort((a, b) => a - b);
+const lib = () => ({ file: 'rounded.scad', like: null });
+
+test('the surfaces of a part are found, as drawn and turned', async () => {
+  const m = asStl(await meshOf(part()));
+  for (const world of [G.identity(), G.multiply(G.translation([7, -3, 2]), G.rotationXYZ([20, -35, 50]))]) {
+    const R = recognise(m, world);
+    close(R.share, 1, 1e-6);
+    assert.deepEqual(holes(R), [4, 6, 8]);
+    const bosses = R.surfaces.filter((s) => s.kind === 'round' && !s.hole);
+    assert.deepEqual(bosses.map((s) => (s.full ? 'full' : Math.round(s.span))).sort(), [90, 90, 90, 90, 'full']);
+    for (const s of bosses) close(s.r, s.full ? 8 : 5, 1e-3);
+  }
+});
+
+test('a rough STL too: 0.02 mm of noise', async () => {
+  const m = asStl(await meshOf(part()));
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+  const moved = new Map();
+  for (let i = 0; i < m.positions.length; i += 3) {
+    const k = [0, 1, 2].map((j) => m.positions[i + j].toFixed(4)).join();
+    if (!moved.has(k)) moved.set(k, [rnd(), rnd(), rnd()].map((v) => v * 0.02));
+    for (let j = 0; j < 3; j++) m.positions[i + j] += moved.get(k)[j];
+  }
+  const R = recognise(m, G.rotationXYZ([0, 0, 25]));
+  const full = R.surfaces.filter((s) => s.kind === 'round' && s.full);
+  assert.equal(full.length, 4);
+  for (const s of full) close(Rb.snapValue(2 * s.r), [16, 8, 6, 4].reduce((a, b) => (Math.abs(b - 2 * s.r) < Math.abs(a - 2 * s.r) ? b : a)), 1e-9);
+});
+
+test('regular prisms, cones and spheres', async () => {
+  const p = M.newProject();
+  p.fn = num(40);
+  const hex = M.makeNode(p, 'cylinder'); Object.assign(hex, { r: num(4), h: num(5), fn: num(6), regular: true });
+  const mesh = (n) => asStl(M.evaluateScene({ ...p, root: [n] }).instances[0]);
+  const R = recognise(mesh(hex));
+  const s = R.surfaces.find((x) => x.kind === 'round');
+  assert.equal(s.sides, 6);
+  close(s.r, 4, 1e-3);
+  const pr = Rb.cylinderFrom(R, s);
+  assert.equal(pr.turn, 0);
+  close(pr.numbers.find((x) => x.label === 'Across flats').value, 6.93, 1e-9);
+  // not walls: every facet of a sphere or a cone belongs to a curved surface
+  const cone = M.makeNode(p, 'cylinder'); Object.assign(cone, { r1: num(10), r2: num(5), h: num(20), taper: true });
+  for (const n of [M.makeNode(p, 'sphere'), cone]) assert.equal(recognise(mesh(n)).surfaces.filter((x) => x.kind === 'round').length, 0);
+});
+
+test('rounding to the values meant', () => {
+  assert.equal(Rb.snapValue(7.998), 8);
+  assert.equal(Rb.snapValue(3.25), 3.25);   // 3.3 would be 0.05 off
+  close(Rb.snapValue(22.655), 22.655, 0.0051);
+  assert.equal(Rb.snapValue(8.357), 8.35);
+  assert.equal(Rb.snapValue(1.2347, 0), 1.235);
+});
+
+test('a part rebuilt click by click is the part', async () => {
+  const src = asStl(await meshOf(part())), R = recognise(src), p = M.newProject();
+  p.fn = num(48);
+  let body = null;
+  const put = (pr) => { const n = Rb.nodeFrom(p, pr, { lib }); body = Rb.place(p, n, body, pr.cut); return n; };
+  // the plate: its top gives the outline, the thickness and the rounded edges
+  const base = Rb.boxFrom(R, [flat(R, [0, 0, 1], 6)], false);
+  assert.deepEqual(base.hi.map((v, k) => v - base.lo[k]), [60, 40, 6]);
+  close(base.rounding.r, 5, 1e-3);
+  assert.equal(Rb.edgesText(base.rounding.edges), '"z"');
+  const n = put(base);
+  assert.deepEqual([n.module, n.args.size, n.args.rounding, n.args.edges], ['rcube', '[60, 40, 6]', '5', '"z"']);
+  // the wall: through the cross hole, down to the bottom of the plate
+  const wall = put(Rb.boxFrom(R, [flat(R, [0, 0, 1], 16)], false));
+  assert.deepEqual(wall.size.map((e) => e.v), [5, 20, 16]);
+  // the boss, from its top; then the holes
+  const boss = Rb.wallOf(R, flat(R, [0, 0, 1], 18));
+  put(Rb.cylinderFrom(R, boss));
+  const cut = {};
+  for (const s of R.surfaces.filter((x) => x.kind === 'round' && x.hole)) { const pr = Rb.cylinderFrom(R, s); assert.equal(pr.cut, true); cut[pr.d] = put(pr); }
+  assert.equal(cut[8].h.v, 20); // 18 through, 1 more at each end
+  assert.equal(cut[6].h.v, 5);  // 4 deep, 1 more only at its mouth
+  close(cut[6].translate[2].v, 4.5, 1e-9);
+  assert.deepEqual(cut[4].rotate.map((e) => Math.abs(e.v)), [90, 0, 0]);
+  assert.equal(p.root.length, 1);
+  assert.equal(p.root[0].type, 'difference');
+  assert.equal(p.root[0].children[0].type, 'union');
+  // (the rounded plate as OpenSCAD draws it)
+  const plate = M.evaluateScene(part()).instances.find((i) => i.node.type === 'prism').mesh;
+  const scene = M.evaluateScene(p, { wasm, libMesh: () => plate });
+  scene.csg = computeCsg(scene, wasm);
+  const r = compare(worldTris(src), modelTris(solidsOf(scene), wasm), 0.1);
+  assert.equal(r.missing.length + r.extra.length, 0);
+  close(r.share, 1, 1e-6);
+  close(r.volumes[1] / r.volumes[0], 1, 1e-3);
+  // the source can be read back, the template included
+  const t = M.makeNode(p, 'import'); t.file = 'part.stl'; t.modifier = '%'; p.root.unshift(t);
+  assert.ok(Rb.isTemplate(t));
+  const text = generate(p).text;
+  assert.match(text, /%import\("part\.stl"\);/);
+  const back = importScad(text).project;
+  assert.equal(generate(back).text, text);
+  assert.ok(Rb.isTemplate(back.root[0]));
+  assert.equal(Rb.bodyOf(back).type, 'difference');
+});
+
+test('comparing: what is missing, what is too much', async () => {
+  const box = (s, at = [0, 0, 0]) => worldTris(G.cubeMesh(s, false), G.translation(at));
+  let r = compare(box([20, 20, 10]), box([20, 20, 8]));
+  assert.ok(r.missing.length && !r.extra.length);
+  close(r.worst.d, 2, 1e-6);
+  r = compare(box([20, 20, 10]), box([20, 20, 10.05]));
+  assert.equal(r.missing.length + r.extra.length, 0); // within 0.1
+  r = compare(box([20, 20, 10]), box([23, 20, 10]));
+  assert.ok(r.extra.length && !r.missing.length);
+  close(r.worst.d, 3, 1e-6);
+  // a hole not made yet is material too much; nothing made: all of it is missing
+  const holed = asStl(await meshOf(part()));
+  r = compare(worldTris(holed), []);
+  assert.ok(r.missing.length && !r.extra.length);
+  close(r.share, 0, 1e-6);
+});
+
+test('pockets, fillets, rounded edges', async () => {
+  const p = M.newProject();
+  p.fn = num(48);
+  const a = M.makeNode(p, 'cube'), b = M.makeNode(p, 'cube');
+  Object.assign(a, { size: [40, 30, 12].map(num), center: false }); Object.assign(b, { size: [20, 10, 20].map(num), center: false, translate: [5, 10, 4].map(num) });
+  p.root = [a, b]; M.wrap(p, [a.id, b.id], 'difference');
+  let R = recognise(asStl(await meshOf(p)));
+  const floor = flat(R, [0, 0, 1], 4);
+  assert.ok(Rb.looksCut(floor));
+  assert.ok(!Rb.looksCut(flat(R, [0, 0, 1], 12)));
+  const pr = Rb.boxFrom(R, [floor], true);
+  assert.deepEqual([pr.lo, pr.hi], [[5, 10, 4], [25, 20, 13]]); // 1 above the rim, only there
+  // a second face sets its side
+  const two = Rb.boxFrom(R, [flat(R, [0, 0, 1], 12), flat(R, [0, 0, 1], 4)], false);
+  assert.equal(two.hi[2], 4);
+  // an L with a fillet inside (R 3) and a rounded edge outside (R 2), along Y
+  const arc = (x, y, r, from, to, n = 8) => Array.from({ length: n + 1 }, (_, k) => { const t = ((from + ((to - from) * k) / n) * Math.PI) / 180; return [num(x + r * Math.cos(t)), num(y + r * Math.sin(t))]; });
+  const q = M.newProject(), L = M.makeNode(q, 'prism');
+  Object.assign(L, { h: num(30), center: false, points: [[num(0), num(0)], [num(40), num(0)], [num(40), num(4)], ...arc(7, 7, 3, 270, 180), [num(4), num(25)], ...arc(2, 23, 2, 90, 180)], rotate: [num(90), num(0), num(0)], translate: [num(0), num(30), num(0)] });
+  R = recognise(asStl(M.evaluateScene({ ...q, root: [L] }).instances[0]));
+  const [fil, edge] = [true, false].map((h) => Rb.edgeFrom(R, R.surfaces.find((s) => s.kind === 'round' && s.hole === h)));
+  assert.deepEqual([fil.shape, fil.cut, fil.axisName, fil.q, fil.r, fil.l, fil.at], ['fillet', false, 'y', [1, 1], 3, 30, [4, 15, 4]]);
+  assert.deepEqual([edge.shape, edge.cut, edge.axisName, edge.q, edge.r, edge.at], ['round_edge', true, 'y', [1, -1], 2, [0, 15, 25]]);
+  // the floor goes on under the wall
+  const base = Rb.boxFrom(R, [flat(R, [0, 0, 1], 4)], false);
+  assert.deepEqual([base.lo, base.hi], [[0, 0, 0], [40, 30, 4]]);
+});
+
+test('the edges of rcube() in few words', () => {
+  const e = (t) => { const F = { left: [-1, 0, 0], right: [1, 0, 0], front: [0, -1, 0], back: [0, 1, 0], bottom: [0, 0, -1], top: [0, 0, 1] }; return t.split('-').map((x) => F[x]).reduce((a, b) => a.map((v, k) => v + b[k])); };
+  const top = ['top-front', 'top-back', 'top-left', 'top-right'].map(e), z = ['front-left', 'front-right', 'back-left', 'back-right'].map(e), bottom = top.map(([x, y, w]) => [x, y, -w]);
+  assert.equal(Rb.edgesText([...top, ...z, ...bottom]), '"all"');
+  assert.equal(Rb.edgesText(top), '"top"');
+  assert.equal(Rb.edgesText([...z, ...top]), '["z", "top"]');
+  assert.equal(Rb.edgesText([e('top-front')]), '"top-front"');
+  assert.equal(Rb.edgesText([...z, e('top-front')]), '["z", "top-front"]');
+});
+
+test('setting the template straight', async () => {
+  const m = asStl(await meshOf(part())), world = G.multiply(G.translation([7, -3, 2]), G.rotationXYZ([20, -35, 50]));
+  let R = recognise(m, world);
+  const info = { parent: G.identity(), world };
+  const go = (D) => { const v = Rb.moved({ parent: G.identity(), world: info.world }, D); info.world = G.nodeMatrix(v.t, v.r); R = recognise(m, info.world); };
+  // the largest flat face is the bottom
+  go(Rb.turnDown(R, R.surfaces.filter((s) => s.kind === 'flat').sort((a, b) => b.area - a.area)[0]));
+  close(R.box.min[2], 0, 1e-3);
+  close(R.box.max[2], 18, 1e-3);
+  const side = R.surfaces.filter((s) => s.kind === 'flat' && Math.abs(s.n[2]) < 0.01).sort((a, b) => b.area - a.area)[0];
+  go(Rb.turnAlong(Rb.directionOf(R, side)));
+  go(Rb.toOrigin(R.box, 'centre'));
+  const s = R.box.max.map((v, k) => v - R.box.min[k]).sort((a, b) => b - a);
+  [60, 40, 18].forEach((v, k) => close(s[k], v, 2e-3));
+  close(R.box.max[0], -R.box.min[0], 1e-3);
+  assert.equal(Rb.turnAlong([0, 0, 1]), null);
+});
+
+test('pieces go into the axes of the object they join', () => {
+  const p = M.newProject(), u = M.makeNode(p, 'union'), d = M.makeNode(p, 'difference');
+  u.children = [M.makeNode(p, 'cube')]; d.children = [u]; p.root = [d];
+  d.translate = [num(10), num(0), num(0)]; d.rotate = [num(0), num(0), num(90)];
+  const scene = M.evaluateScene(p), at = (n) => scene.nodes.get(n.id).world;
+  const pr = { shape: 'cylinder', cut: true, axis: [0, 0, 1], at: [10, 5, 2], d: 3, h: 6, sides: 0, turn: 0 };
+  const n = Rb.nodeFrom(p, pr);
+  Rb.intoFrame(n, pr, Rb.frameFor(d, true, at));
+  assert.deepEqual(n.translate.map((e) => e.v), [5, 0, 2]);
+  assert.equal(Rb.place(p, n, d, true), d);
+  const got = M.evaluateScene(p).nodes.get(n.id).world;
+  [10, 5, 2].forEach((v, k) => close(got[12 + k], v, 1e-3));
+});

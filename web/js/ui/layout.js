@@ -31,6 +31,7 @@ export function applyPrefs() {
   setGhostColor(p.ghostColor);
   setOverhangColor(p.overhangColor);
   setGhostOpacity(ghostNow());
+  if (app.viewport) app.viewport.setTemplateOpacity(p.templateOpacity);
   const ghost = document.getElementById('ghost-op');
   if (ghost && !ghost.dataset.bound) {
     ghost.dataset.bound = '1';
@@ -246,7 +247,7 @@ export function cmdState() {
     undo: !locked && app.history.past.length > 0,
     redo: !locked && app.history.future.length > 0,
     addCube: !locked, addCylinder: !locked, addSphere: !locked,
-    addTorus: !locked, addPrism: !locked, addRegular: !locked, addRevolve: !locked, addText: !locked, addImport: !locked, addDrawing: !locked, addSurface: !locked,
+    addTorus: !locked, addPrism: !locked, addRegular: !locked, addRevolve: !locked, addText: !locked, addImport: !locked, addTemplate: !locked, rebuild: !locked, addDrawing: !locked, addSurface: !locked,
     wrapUnion: !locked && sel > 0, wrapDifference: !locked && sel > 1, wrapIntersection: !locked && sel > 1, wrapGroup: !locked && sel > 0,
     wrapFor: !locked && sel > 0, wrapFor2: !locked && sel > 0, wrapFor3: !locked && sel > 0, wrapFor2xyz: !locked && sel > 0, wrapFor3xyz: !locked && sel > 0, pattern: !locked && sel > 0,
     wrapHull: !locked && sel > 0, wrapMinkowski: !locked && sel > 1, wrapMirror: !locked && sel > 0, wrapScale: !locked && sel > 0,
@@ -270,13 +271,14 @@ app.enabled = (cmd) => cmdState()[cmd] !== false;
  */
 export function syncToolButtons() {
   const vp = app.viewport;
-  const tool = vp ? (vp.measureState ? (vp.measureState.pick ? 'point' : 'measure') : vp.snapState ? vp.snapState.mode : null) : null;
+  const tool = vp ? (vp.measureState ? (vp.measureState.pick ? 'point' : vp.measureState.tool || 'measure') : vp.snapState ? vp.snapState.mode : null) : null;
   const gz = tool ? 'off' : app.prefs.gizmo;
   $('gz-move').classList.toggle('on', gz === 'move');
   $('gz-rotate').classList.toggle('on', gz === 'rotate');
   $('facesnap-btn').classList.toggle('on', tool === 'face');
   $('axissnap-btn').classList.toggle('on', tool === 'axis');
   $('measure-btn').classList.toggle('on', tool === 'measure');
+  $('rebuild-btn').classList.toggle('on', tool === 'rebuild');
   $('snap-btn').classList.toggle('on', app.prefs.snap);
   $('snap-btn').classList.toggle('dim', gz === 'off');
   $('snapcenter-btn').classList.toggle('on', app.prefs.snapCenter);

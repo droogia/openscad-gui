@@ -142,8 +142,11 @@ function take(x) {
   if (list) list.scrollTop = 0;
 }
 
+/** Is this tool running? (Origin at a point and Rebuild use the same clicks) */
+const running = () => { const s = app.viewport.measureState; return !!s && !s.pick && !s.tool; };
+
 export function measure() {
-  if (app.viewport.measureState && !app.viewport.measureState.pick) { stopMeasure(); return; }
+  if (running()) { stopMeasure(); return; }
   if (app.viewport.snapState) stopFaceSnap();
   app.viewport.startMeasure();
   S.open = true;
@@ -162,7 +165,7 @@ export function stopMeasure() {
 /** Esc: closes the list of choices, then forgets the first click, then ends the tool. */
 export function measureEscape() {
   if (S.closeAsk) S.closeAsk();
-  else if (S.first && !app.viewport.measureState.pick) { S.first = null; refreshPanel(); }
+  else if (S.first && running()) { S.first = null; refreshPanel(); }
   else stopMeasure();
 }
 
@@ -175,6 +178,7 @@ export function clearMeasures() {
 
 export function setupMeasures() {
   app.viewport.measure = tool;
+  app.syncMeasures = () => { S.open = running(); refreshPanel(); };
   app.forgetMeasures = () => { S.first = null; clearMeasures(); }; // another project
 }
 
@@ -316,7 +320,7 @@ function item(m) {
 }
 
 export function refreshPanel() {
-  const panel = $('measure-panel'), state = app.viewport.measureState, on = !!state && !state.pick;
+  const panel = $('measure-panel'), on = running();
   const n = app.measures.length;
   panel.hidden = !on && !n;
   const keep = panel.querySelector('.mp-list')?.scrollTop || 0;

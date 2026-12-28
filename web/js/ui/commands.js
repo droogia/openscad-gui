@@ -21,6 +21,7 @@ import { patternDialog } from './patterns.js';
 import { $, APP_VERSION, DEFAULT_PREFS, app } from './state.js';
 import { faceSnap, layFlat, setSection, stopFaceSnap } from './tools.js';
 import { clearMeasures, measure, measureEscape, stopMeasure } from './measure.js';
+import { addTemplate, rebuild, rebuildEnter, rebuildEscape, stopRebuild } from './rebuild.js';
 
 // ---------------------------------------------------------------- menus
 
@@ -73,6 +74,7 @@ export function menus() {
       { cmd: 'addText', icon: 'T', label: 'Text' },
       '-',
       { cmd: 'addImport', icon: '⇩', label: 'Import STL…' },
+      { cmd: 'addTemplate', icon: '⇩', label: 'STL template to rebuild…', detail: 'see-through, not in the model', hint: 'An STL shown see-through, to be rebuilt with primitives by clicking its faces and holes (Tools → Rebuild)' },
       { cmd: 'addDrawing', icon: '✎', label: 'Extruded drawing…', detail: 'SVG / DXF', hint: 'An SVG or DXF file extruded to a height; OpenSCAD reads the file itself (linked)' },
       { cmd: 'addSurface', icon: '▦', label: 'Height map…', detail: 'PNG', hint: 'A PNG picture as a relief: lighter is higher (OpenSCAD’s surface())' },
       { label: 'Library shape', icon: '❏', sub: () => libraryItems('modules'), hint: 'Modules of the configured include files' },
@@ -112,6 +114,7 @@ export function menus() {
       { cmd: 'makeFit', icon: '⇲', label: 'Add clearance (fit)', detail: 'holes: r + fit, size + 2·fit' },
       { cmd: 'toggleCenter', label: 'Face snap: centre too', check: () => p.snapCenter },
       { cmd: 'measure', icon: '⟷', label: 'Measure', key: 'M', detail: 'corners, edges, surfaces, holes' },
+      { cmd: 'rebuild', icon: '⟐', label: 'Rebuild an STL', key: 'U', detail: 'primitives from the faces you click' },
       { cmd: 'clearMeasures', label: 'Clear the measures' },
       '-',
       { cmd: 'moveUp', icon: '▲', label: 'Move up in the tree' },
@@ -265,6 +268,7 @@ export const COMMANDS = {
   faceSnap: () => faceSnap(),
   axisSnap: () => faceSnap('axis'),
   toggleCenter: () => setPref('snapCenter', !app.prefs.snapCenter),
+  addTemplate: () => addTemplate(), rebuild: () => rebuild(),
   measure: () => measure(), clearMeasures: () => clearMeasures(),
   tabViewport: () => showTab('viewport'), tabRender: () => showTab('render'), tabDeps: () => showTab('deps'), tabProfile: () => showTab('profile'),
   sectionOff: () => setSection(null), sectionX: () => setSection(0), sectionY: () => setSection(1), sectionZ: () => setSection(2),
@@ -420,7 +424,7 @@ export function bindUi() {
   $('render-btn').addEventListener('click', () => render());
   const VIEW_CMD = {
     fit: 'fit', proj: 'toggleProj', grid: 'toggleGrid', 'gizmo-move': 'gizmoMove', 'gizmo-rotate': 'gizmoRotate',
-    snap: 'toggleSnap', facesnap: 'faceSnap', axissnap: 'axisSnap', measure: 'measure', snapcenter: 'toggleCenter',
+    snap: 'toggleSnap', facesnap: 'faceSnap', axissnap: 'axisSnap', measure: 'measure', rebuild: 'rebuild', snapcenter: 'toggleCenter',
   };
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-cmd]');
@@ -455,11 +459,13 @@ export function bindUi() {
     // on the Profile tab, Ctrl+V lets the page's paste event look for a picture first (profile-editor.js)
     if (ctrl && !e.shiftKey && k === 'v') { if (activeTab() === 'profile') return; return run('paste'); }
     if (e.key === 'Delete') return run('delete');
-    if (e.key === 'Escape') { if (app.viewport.measureState) measureEscape(); else if (app.viewport.snapState) stopFaceSnap(); else if (app.viewport.isolate) isolate(true); else app.select([]); return; }
+    if (e.key === 'Escape') { if (app.viewport.measureState?.tool === 'rebuild') rebuildEscape(); else if (app.viewport.measureState) measureEscape(); else if (app.viewport.snapState) stopFaceSnap(); else if (app.viewport.isolate) isolate(true); else app.select([]); return; }
     if (!ctrl && 'xyz'.includes(k) && k.length === 1 && app.viewport.snapState?.mode === 'axis') {
       if (!app.viewport.axisSnapToOrigin('xyz'.indexOf(k))) app.message('info', 'Axis snap: first click the selected object, then press X, Y or Z.');
       return;
     }
+    if (e.key === 'Enter' && !e.target.closest?.('button') && rebuildEnter()) { e.preventDefault(); return; }
+    if (!ctrl && k === 'u') return run('rebuild');
     if (!ctrl && k === 'b') return run('dropToBed');
     if (!ctrl && k === 'l') return run('layFlat');
     if (!ctrl && k === 'h') return run('isolate');
@@ -497,6 +503,7 @@ export function bindUi() {
 /** Move / Rotate: ends a click tool (face, axis snap, measure) if one is running. */
 function gizmoCommand(mode) {
   const tool = app.viewport.measureState || app.viewport.snapState;
+  if (app.viewport.measureState?.tool === 'rebuild') stopRebuild();
   if (app.viewport.measureState) stopMeasure();
   if (app.viewport.snapState) stopFaceSnap();
   setPref('gizmo', !tool && app.prefs.gizmo === mode ? 'off' : mode);
