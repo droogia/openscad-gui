@@ -28,7 +28,7 @@ export function snapValue(v, step = 0.1, near = NEAR) {
 }
 
 /** On a rough file more than NEAR: its points are that uncertain. */
-const snapper = (R, step) => (v) => snapValue(v, step, Math.max(NEAR, 3 * R.tol));
+export const snapper = (R, step) => (v) => snapValue(v, step, Math.max(NEAR, 3 * R.tol));
 
 /** A direction that is (nearly) an axis of the world becomes that axis. */
 export const straight = (d, tol = 0.1) => {
@@ -119,13 +119,21 @@ export function boxFrom(R, faces, cut, step = 0.1) {
   } else {
     // through the material to the flat face on the other side (holes across it do not count)
     const far = new Map();
-    const deep = spots(R, F).map(([p, w]) => {
+    let hit = false; // a flat face was found over there
+    const look = (l) => l.map(([p, w]) => {
       const outs = shoot(R, add(p, n, -1e-3), mul(n, -1)).filter((x) => x.out);
-      const flat = outs.find((x) => { const s = R.surfaces[R.of[x.tri]]; return s && s.kind === 'flat' && dot(s.n, n) < -0.999; }) || outs[0];
+      const f0 = outs.find((x) => { const s = R.surfaces[R.of[x.tri]]; return s && s.kind === 'flat' && dot(s.n, n) < -0.999; });
+      if (f0) hit = true;
+      const flat = f0 || outs[0];
       if (!flat) return null;
       if (!far.has(flat.t.toFixed(2))) far.set(flat.t.toFixed(2), R.surfaces[R.of[flat.tri]]);
-      return [flat.t + 1e-3, w];
+      return [flat.t + 1e-3, w, !!f0];
     }).filter(Boolean);
+    let deep = look(spots(R, F));
+    if (!hit) { // (a hollow in the middle of the other side: nearer to the corners, then)
+      const more = look([...F.tris].sort((a, b) => R.A[b] - R.A[a]).slice(0, 9).flatMap((t) => R.T[t].map((_, k) => [[0, 1, 2].reduce((q, j) => add(q, R.V[R.T[t][j]], j === k ? 0.92 : 0.04), [0, 0, 0]), R.A[t]]))).filter((x) => x[2]);
+      if (more.length) deep = more;
+    }
     const d = common(deep) ?? 1, O = far.get((d - 1e-3).toFixed(2));
     hi[2] = z; lo[2] = z - d;
     // where something stands on the face, the solid goes on under it, as its other side does
@@ -265,6 +273,7 @@ function endRounding(R, s, end) {
   let r = 0;
   for (const i of s.near) {
     const o = R.surfaces[i];
+    if (o.form && o.form.kind === 'cone') continue; // a chamfer is not a rounding
     if (o.kind !== 'curved' && !(o.kind === 'flat' && o.area < 0.05 * s.area)) continue;
     // the ring next to the wall, followed while it stays coaxial with it
     const seen = new Set([i]), todo = [i];
@@ -395,7 +404,7 @@ export function placement(pr) {
   if (pr.shape === 'cube') {
     X = pr.ax;
     at = [0, 1, 2].reduce((p, k) => add(p, X[k], (pr.lo[k] + pr.hi[k]) / 2), [0, 0, 0]);
-  } else if (pr.shape === 'cylinder') {
+  } else if (['cylinder', 'cone', 'sphere', 'torus'].includes(pr.shape)) {
     X = basisFor(pr.axis);
     if (pr.turn) { const c = Math.cos(pr.turn * DEG), s = Math.sin(pr.turn * DEG); X = [add(mul(X[0], c), X[1], s), add(mul(X[1], c), X[0], -s), X[2]]; }
   } else if (pr.shape === 'prism') {
@@ -438,12 +447,19 @@ export function nodeFrom(p, pr, { lib = () => null, rounded = true, name = 'outl
       if (pr.cut) n.name = pr.sides ? (pr.sides === 6 ? 'Nut pocket' : 'Prism hole') : `Hole ${v(pr.d)}`;
       if (pr.sides) { n.regular = true; n.fn = num(pr.sides); if (!pr.cut) n.name = 'Regular prism'; }
     }
+  } else if (pr.shape === 'cone') {
+    n = Object.assign(M.makeNode(p, 'cylinder'), { h: num(pr.h), r: num(Math.max(pr.d1, pr.d2)), r1: num(pr.d1), r2: num(pr.d2), diameter: true, taper: true, name: pr.sink ? 'Countersink' : pr.cut ? 'Conical hole' : 'Cone' });
+  } else if (pr.shape === 'sphere') {
+    n = Object.assign(M.makeNode(p, 'sphere'), { r: num(pr.d), diameter: true });
+    if (pr.cut) n.name = 'Round hollow';
+  } else if (pr.shape === 'torus') {
+    n = Object.assign(M.makeNode(p, 'torus'), { r: num(pr.R), r2: num(pr.r), name: pr.cut ? 'Round groove' : 'Ring' });
   } else if (pr.shape === 'prism' || pr.shape === 'revolve') {
     n = M.makeNode(p, pr.shape);
     delete n.points;
     n.profile = profileFor(p, pr, name);
     if (pr.shape === 'prism') { n.h = num(pr.h); n.center = false; }
-    n.name = pr.shape === 'revolve' ? 'Turned part' : pr.cut ? 'Cut outline' : 'Outline';
+    n.name = pr.name ? pr.name : pr.shape === 'revolve' ? 'Turned part' : pr.cut ? 'Cut outline' : 'Outline';
   } else {
     if (!lib(pr.shape)) return null;
     n = call(pr.shape, { l: v(pr.l), r: v(pr.r), axis: `"${pr.axisName}"`, q: `[${pr.q.join(', ')}]`, center: 'true' }, pr.shape === 'fillet' ? 'Fillet' : 'Rounded edge');
@@ -452,6 +468,9 @@ export function nodeFrom(p, pr, { lib = () => null, rounded = true, name = 'outl
   n.rotate = r.map(num);
   return n;
 }
+
+/** The node of a proposal, then those of the countersinks that go with it: [[node, proposal]…]. */
+export const nodesFrom = (p, pr, opts) => [pr, ...(pr.sinks || [])].map((x) => [nodeFrom(p, x, opts), x]);
 
 /** The profile with these points already in the project, or null. */
 export function sameProfile(p, pr) {
@@ -466,7 +485,7 @@ function profileFor(p, pr, name) {
   const list = (l) => l.map((q) => [num(q[0]), num(q[1]), ...(q[2] ? [q[2]] : [])]);
   const x = M.addProfile(p, M.validateProfileName(p, name) ? M.freeName(p, 'outline') : name, list(pr.points));
   if (pr.holes.length) x.holes = pr.holes.map((l) => ({ points: list(l) }));
-  if (M.isCurved(x)) x.res = { ...DEFAULT_RES };
+  if (M.isCurved(x)) x.res = { ...(pr.res || DEFAULT_RES) };
   return x.name;
 }
 
@@ -483,7 +502,8 @@ export function bodyOf(p, id = null) {
 /** Points spread through the solid of a proposal, in the world. */
 function samples(pr, n = 6) {
   const m = placement(pr).world, h = (a, b, i) => a + ((b - a) * (i + 0.5)) / n, out = [];
-  const half = pr.shape === 'cube' ? pr.hi.map((v, k) => (v - pr.lo[k]) / 2) : [pr.d / 2, pr.d / 2, pr.h / 2];
+  if (pr.shape === 'torus') { for (let k = 0; k < 24; k++) for (const [x, z] of [[0, 0], [0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]]) { const a = (k * 15 + 3) * DEG, l = pr.R + x * pr.r; out.push(G.applyPoint(m, [l * Math.cos(a), l * Math.sin(a), z * pr.r])); } return out; }
+  const wide = pr.d ?? Math.max(pr.d1 || 0, pr.d2 || 0), half = pr.shape === 'cube' ? pr.hi.map((v, k) => (v - pr.lo[k]) / 2) : [wide / 2, wide / 2, (pr.shape === 'sphere' ? wide : pr.h) / 2];
   let lo = half.map((v) => -v), hi = half;
   if (pr.shape === 'prism') { lo = [0, 0, 0]; hi = [Math.max(...pr.points.map((q) => q[0])), Math.max(...pr.points.map((q) => q[1])), pr.h]; }
   if (pr.shape === 'revolve') { const r = Math.max(...pr.points.map((q) => q[0])); lo = [-r, -r, 0]; hi = [r, r, Math.max(...pr.points.map((q) => q[1]))]; }
@@ -496,7 +516,7 @@ function samples(pr, n = 6) {
  * pocket)? Then it is joined after them. `cuts`: things with inside(point).
  */
 export function afterCuts(R, pr, cuts) {
-  if (pr.cut || !cuts.length || !['cube', 'cylinder', 'prism', 'revolve'].includes(pr.shape)) return false;
+  if (pr.cut || !cuts.length || !['cube', 'cylinder', 'prism', 'revolve', 'cone', 'sphere', 'torus'].includes(pr.shape)) return false;
   let lost = 0, all = 0;
   for (const q of samples(pr)) {
     const gone = cuts.some((c) => c.inside(q));

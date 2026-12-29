@@ -150,6 +150,11 @@ export async function preferences() {
     const wrap = cb(p.paramWrap !== false), dividers = cb(p.paramDividers !== false);
     const lorder = h('select', {}, h('option', { value: 'zyx', text: 'z, y, x — k, j, i' }), h('option', { value: 'xyz', text: 'x, y, z — i, j, k' }));
     lorder.value = p.loopOrder === 'xyz' ? 'xyz' : 'zyx';
+    const cwhen = h('select', {}, h('option', { value: 'pause', text: 'after a pause' }), h('option', { value: 'ask', text: 'when I ask' })), cwait = num(p.rebuildPause ?? 10, 1);
+    cwhen.value = p.rebuildWhen === 'ask' ? 'ask' : 'pause';
+    const greyWait = () => { cwait.disabled = cwhen.value === 'ask'; };
+    cwhen.addEventListener('change', greyWait);
+    greyWait();
     const sheet = h('input', { type: 'text', value: p.cheatsheetUrl || DEFAULT_PREFS.cheatsheetUrl, spellcheck: 'false' });
     const sheetRow = h('div', { class: 'wide' }, sheet, h('button', { type: 'button', title: 'Back to the default address', onclick: () => { sheet.value = DEFAULT_PREFS.cheatsheetUrl; } }, 'Default'));
     form.append(
@@ -178,6 +183,9 @@ export async function preferences() {
       h('label', { text: 'Parameters in the .scad' }), h('label', {}, dividers, ' gather them by the beginning of their names, with a divider line above each group'),
       h('label', { text: 'Nested loops' }), lorder,
       h('div', { class: 'hint', text: 'The order of the variables of Combine → Loop ×2 and ×3, the outermost loop first.' }),
+      h('label', { text: 'STL rebuild: compare' }), cwhen,
+      h('label', { text: 'Pause before it (s)' }), cwait,
+      h('div', { class: 'hint', text: 'The comparison with the STL starts when nothing has changed for this many seconds; Compare now, in the panel, does not wait.' }),
       h('label', { text: 'UI text size (px)' }), ui,
       h('label', { text: 'Check with OpenSCAD' }), h('label', {}, autoCheck, ' after every change'),
       h('label', { text: 'Automatic save' }), h('label', {}, autoWrite, ' write the project files after every change (once saved)'),
@@ -197,6 +205,7 @@ export async function preferences() {
         round: bshape.value === 'round', d: Math.max(Number(bd.value) || 200, 1) },
       csgPreview: csg.checked,
       ghostColor: gcol.value, overhangColor: ocol.value, paramWrap: wrap.checked, paramDividers: dividers.checked, loopOrder: lorder.value,
+      rebuildWhen: cwhen.value, rebuildPause: Math.min(Math.max(cwait.value === '' ? 10 : Number(cwait.value), 0), 600),
       overhangAngle: Math.min(Math.max(Number(ovA.value) || 45, 1), 89), overhangShow: ovShow.checked,
       cheatsheetUrl: /^https?:\/\//.test(sheet.value.trim()) ? sheet.value.trim() : DEFAULT_PREFS.cheatsheetUrl,
     });

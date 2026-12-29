@@ -507,3 +507,130 @@ test('holes already cut are told from those still to cut', async () => {
   assert.equal(left.length, 1); // a thinner hole there is not enough
   assert.ok(Ol.middleOf(left[0])[0] < 0);
 });
+
+// ---------------------------------------------------------------- cones, spheres, rings (v004.4-dev5)
+
+const Fm = await import('../web/js/core/formed.js');
+const viaStl = (s) => { const g = s.getMesh(); return asStl({ mesh: { positions: Array.from(g.vertProperties), indices: Array.from(g.triVerts) }, world: G.identity() }); };
+const forms = (R) => R.surfaces.filter((s) => s.form);
+
+/** The model made of these proposals, compared with the STL. */
+function made(m, W, list, tol = 0.1) {
+  const p = M.newProject(); p.fn = num(64);
+  let body = null;
+  for (const pr of list) for (const [n] of Rb.nodesFrom(p, pr)) body = Rb.place(p, n, body, pr.cut);
+  const scene = M.evaluateScene(p, { wasm });
+  assert.deepEqual(scene.errors, []);
+  scene.csg = computeCsg(scene, wasm);
+  return { p, r: compare(worldTris(m, W), modelTris(solidsOf(scene), wasm), tol) };
+}
+const TILTS = [G.identity(), G.multiply(G.translation([3, 4, 5]), G.rotationXYZ([90, 0, 0])), G.multiply(G.translation([3, 4, 5]), G.rotationXYZ([0, 90, 0]))];
+
+test('countersunk holes are found as one, and cut in one loop', async () => {
+  const w = await manifold();
+  let s = w.Manifold.cube([80, 40, 6], true).translate([0, 0, 3]);
+  for (const x of [-25, 25]) for (const y of [-10, 10]) s = s.subtract(w.Manifold.cylinder(9, 1.7, 1.7, 64).translate([x, y, -1])).subtract(w.Manifold.cylinder(2, 1.7, 3.7, 64).translate([x, y, 4]));
+  s = s.subtract(w.Manifold.cylinder(9, 1.7, 1.7, 64).translate([0, 0, -1])); // a plain one
+  const m = viaStl(s);
+  for (const W of TILTS) {
+    const R = recognise(m, W), g = Pt.groups(Pt.roundHoles(R));
+    assert.deepEqual(g.map((l) => [l.length, (l[0].pr.sinks || []).length]).sort(), [[1, 0], [4, 1]]);
+    const cone = forms(R)[0];
+    assert.equal(cone.form.kind, 'cone');
+    const c = Fm.coneFrom(R, cone);
+    assert.deepEqual(c.numbers.slice(0, 4).map((x) => x.value).sort((a, b) => a - b), [2, 3.4, 7.4, 90]);
+    assert.equal(c.h, 3); // 1 mm more where it opens
+    assert.equal(Pt.equals(R, c, [cone], 'cone').length, 4);
+    const face = R.surfaces.filter((x) => x.kind === 'flat').sort((a, b) => b.area - a.area)[0];
+    const p = M.newProject(); p.fn = num(64);
+    let body = Rb.place(p, Rb.nodeFrom(p, Rb.boxFrom(R, [face], false)), null, false);
+    for (const l of g) for (const { items, pattern } of Pt.arrange(l)) {
+      if (pattern) body = Pt.placePattern(p, items[0].pr, pattern, body, { base: Pt.freeBase(p) }).top;
+      else for (const [n] of Rb.nodesFrom(p, items[0].pr)) body = Rb.place(p, n, body, true);
+    }
+    const scene = M.evaluateScene(p, { wasm });
+    scene.csg = computeCsg(scene, wasm);
+    const r = compare(worldTris(m, W), modelTris(solidsOf(scene), wasm), 0.1);
+    assert.equal(r.missing.length + r.extra.length, 0);
+    assert.match(generate(p).text, /d1 = 3\.4, d2 = 9\.4|d1 = 9\.4, d2 = 3\.4/);
+  }
+});
+
+test('countersunk holes in a ring keep their cones in place', async () => {
+  const w = await manifold();
+  let s = w.Manifold.cylinder(6, 30, 30, 64);
+  for (const [x, y] of ringOf(5, 20)) s = s.subtract(w.Manifold.cylinder(9, 2, 2, 64).translate([x, y, -1])).subtract(w.Manifold.cylinder(2, 2, 4, 64).translate([x, y, 4]));
+  const m = viaStl(s);
+  for (const W of TILTS) {
+    const R = recognise(m, W), [g] = Pt.groups(Pt.roundHoles(R)), [a] = Pt.arrange(g);
+    assert.equal(a.pattern.type, 'ring');
+    const p = M.newProject(); p.fn = num(64);
+    const wall = R.surfaces.find((x) => x.kind === 'round' && !x.hole);
+    const body = Rb.place(p, Rb.nodeFrom(p, Rb.cylinderFrom(R, wall)), null, false);
+    Pt.placePattern(p, a.items[0].pr, a.pattern, body, { base: 'holes' });
+    const scene = M.evaluateScene(p, { wasm });
+    scene.csg = computeCsg(scene, wasm);
+    const r = compare(worldTris(m, W), modelTris(solidsOf(scene), wasm), 0.1);
+    assert.equal(r.missing.length + r.extra.length, 0);
+  }
+});
+
+test('a pin with a chamfer and a point: cylinders and cones', async () => {
+  const w = await manifold(), C = (h, a, b, z) => w.Manifold.cylinder(h, a, b, 64).translate([0, 0, z]);
+  const m = viaStl(w.Manifold.union([C(5, 10, 10, 0), C(2, 10, 8, 5), C(8.1, 5, 5, 6.9), C(8, 5, 0, 15)]));
+  for (const W of TILTS) {
+    const R = recognise(m, W), walls = R.surfaces.filter((s) => s.kind === 'round').map((s) => Rb.cylinderFrom(R, s)), cones = forms(R).map((s) => Fm.coneFrom(R, s));
+    assert.equal(cones.length, 2);
+    assert.ok(walls.every((x) => !x.rounding)); // a chamfer is not a rounding
+    const { r } = made(m, W, [...walls, ...cones]);
+    assert.equal(r.missing.length + r.extra.length, 0);
+  }
+});
+
+test('two cones that meet smoothly are two cones', async () => {
+  const w = await manifold(), m = viaStl(w.Manifold.union([w.Manifold.cylinder(10, 10, 8, 64), w.Manifold.cylinder(6, 8, 5, 64).translate([0, 0, 10])]));
+  const f = forms(recognise(m)).map((s) => s.form).sort((a, b) => a.lo - b.lo);
+  assert.deepEqual(f.map((x) => x.kind), ['cone', 'cone']);
+  close(f[0].hi, 10, 0.01); close(f[1].r2, 5, 0.02);
+});
+
+test('balls, domes and grooves', async () => {
+  const w = await manifold(), ball = (r) => w.Manifold.sphere(r, 64), rod = (h, r) => w.Manifold.cylinder(h, r, r, 64);
+  const torus = (R, r) => w.CrossSection.circle(r, 48).translate([R, 0]).revolve(64);
+  const cases = [
+    ['sphere', false, rod(12, 3).add(ball(6).translate([0, 0, 16])), 0.12],
+    ['sphere', true, w.Manifold.cube([20, 20, 10], true).translate([0, 0, 5]).subtract(ball(5).translate([0, 0, 10])), 0.12],
+    ['dome', false, rod(6, 10).add(rod(20, 10).intersect(ball(Math.sqrt(325)).translate([0, 0, -9]))), 0.12],
+    ['ring', true, rod(20, 15).subtract(torus(15, 2).translate([0, 0, 10])), 0.12],
+  ];
+  for (const [kind, cut, s, tol] of cases) {
+    const m = viaStl(s);
+    for (const W of TILTS) {
+      const R = recognise(m, W), f = forms(R);
+      assert.equal(f.length, 1, kind);
+      assert.equal(f[0].form.hole, cut);
+      assert.equal(Fm.formKinds(R, f[0])[0], kind);
+      const pr = Fm.formFrom(R, f[0], kind, cut);
+      assert.deepEqual(pr.notes, []);
+      const list = R.surfaces.filter((x) => x.kind === 'round').map((x) => Rb.cylinderFrom(R, x));
+      if (kind === 'ring') list.splice(0, 2, { ...list[0], h: 20, at: G.applyPoint(W, [0, 0, 10]) });
+      if (!list.length) list.push(Rb.boxFrom(R, [R.surfaces.filter((x) => x.kind === 'flat').sort((a, b) => b.area - a.area)[0]], false));
+      const { r, p } = made(m, W, [...list, pr], tol);
+      assert.equal(r.missing.length + r.extra.length, 0, `${kind} ${r.worst.d}`);
+      assert.ok(generate(p).text.length);
+    }
+  }
+});
+
+test('a rounded rim goes with its wall; a bent strip is no sphere', async () => {
+  const w = await manifold();
+  const P = [[0, 0], [15, 0], [15, 8]]; for (let k = 1; k <= 12; k++) P.push([13 + 2 * Math.cos((k * Math.PI) / 24), 8 + 2 * Math.sin((k * Math.PI) / 24)]); P.push([0, 10]);
+  const R = recognise(viaStl(new w.CrossSection([P]).revolve(64))), [f] = forms(R);
+  assert.equal(f.form.kind, 'ring');
+  const o = Fm.wallWith(R, f);
+  assert.deepEqual(Rb.cylinderFrom(R, o).rounding, [0, 2]);
+  assert.deepEqual(Fm.domeFrom(R, f).points.map((p) => p.slice(0, 2)), [[0, 0], [15, 0], [15, 2], [0, 2]]);
+  // an elliptical wall
+  const E = Array.from({ length: 60 }, (_, k) => [20 * Math.cos((k * Math.PI) / 30), 12 * Math.sin((k * Math.PI) / 30)]);
+  assert.equal(forms(recognise(viaStl(new w.CrossSection([E]).extrude(5)))).length, 0);
+});

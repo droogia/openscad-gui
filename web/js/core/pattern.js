@@ -7,23 +7,32 @@ import * as M from './model.js';
 import { num, parse } from './expr.js';
 import { validateName } from './params.js';
 import { holeAt, holeFrom } from './outline.js';
-import { cylinderFrom, nodeFrom, place, placement, snapValue, worldAxis } from './rebuild.js';
+import { sinksOf, coneFrom, sphereFrom } from './formed.js';
+import { cylinderFrom, nodesFrom, place, placement, snapValue, worldAxis } from './rebuild.js';
 
 const DEG = Math.PI / 180;
 const OFF = 0.08; // a place of a pattern can be this far (mm) from where the STL has it
 const tidy = (v, d = 3) => +v.toFixed(d) + 0;
 const same = (a, b, t = 0.021) => Math.abs(a - b) <= t;
 
+const ROUND = ['cylinder', 'cone', 'sphere']; // (the same however they are turned)
+
+/** A round hole with its countersinks: `sinks` of the proposal; the surfaces of all. */
+export function withSinks(R, pr, step = 0.1) {
+  const l = sinksOf(R, pr, step);
+  return { pr: l.length ? { ...pr, sinks: l.map((x) => ({ ...x.pr, sink: true })) } : pr, on: l.map((x) => x.s) };
+}
+
 /** Where the piece is, unrounded where that is known. */
 function measuredAt(pr) {
   const t = [...placement(pr).t];
-  if (pr.shape === 'cylinder') for (const x of pr.numbers) { const k = 'XYZ'.indexOf(x.label); if (x.label.length === 1 && k >= 0) t[k] = x.measured; }
+  if (ROUND.includes(pr.shape)) for (const x of pr.numbers) { const k = 'XYZ'.indexOf(x.label); if (x.label.length === 1 && k >= 0) t[k] = x.measured; }
   return t;
 }
 
 /** The world axis a piece stands along, or -1. */
 export function axisOf(pr) {
-  if (pr.shape === 'cylinder') return worldAxis(pr.axis);
+  if (ROUND.includes(pr.shape)) return worldAxis(pr.axis);
   if (pr.shape === 'prism') return worldAxis(pr.X[2]);
   return pr.shape === 'cube' && pr.ax.every((a, k) => a[k] > 1 - 1e-9) ? (pr.along ?? 2) : -1;
 }
@@ -35,6 +44,10 @@ export function alike(a, b) {
   if (w < 0 || axisOf(b) !== w) return false;
   const p = placement(a), q = placement(b);
   if (!same(p.t[w], q.t[w]) || p.r.some((v, k) => !same(v, q.r[k], 0.01))) return false;
+  const x = a.sinks || [], y = b.sinks || [];
+  if (x.length !== y.length || x.some((s, i) => !alike(s, y[i]))) return false;
+  if (a.shape === 'cone') return same(a.d1, b.d1) && same(a.d2, b.d2) && same(a.h, b.h);
+  if (a.shape === 'sphere') return same(a.d, b.d);
   if (a.shape === 'cylinder') return same(a.d, b.d) && same(a.h, b.h) && a.sides === b.sides && same(a.turn || 0, b.turn || 0, 0.2) && JSON.stringify(a.rounding || 0) === JSON.stringify(b.rounding || 0);
   if (a.shape === 'cube') return a.hi.every((v, k) => same(v - a.lo[k], b.hi[k] - b.lo[k])) && JSON.stringify(a.rounding?.edges || 0) === JSON.stringify(b.rounding?.edges || 0) && same(a.rounding?.r || 0, b.rounding?.r || 0);
   return same(a.h, b.h) && !a.holes.length && !b.holes.length && a.points.length === b.points.length && a.points.every((x, i) => same(x[0], b.points[i][0]) && same(x[1], b.points[i][1]) && (x[2] || '') === (b.points[i][2] || ''));
@@ -57,7 +70,7 @@ export function allHoles(R, most = 4000) {
   const top = R.surfaces.reduce((m, s) => Math.max(m, s.area), 0);
   // the small ones first: walls of holes are rarely the largest faces
   for (const s of [...R.surfaces].sort((a, b) => a.area - b.area)) {
-    if (s.kind === 'flat' && s.area === top) continue;
+    if (s.form || (s.kind === 'flat' && s.area === top)) continue;
     if (performance.now() - t0 > most) { got.whole = false; break; }
     let H = null;
     try { H = holeAt(R, s, pointOn(R, s)); } catch { /* not one */ }
@@ -74,6 +87,7 @@ export function allHoles(R, most = 4000) {
 export function equals(R, pr, on, kind, step = 0.1, opts = {}) {
   const out = [{ pr, on }];
   if (axisOf(pr) < 0) return out;
+  const sunk = (q, s) => { if (!pr.sinks) return [q, s]; const w = withSinks(R, q, step); return [w.pr, [...s, ...w.on]]; };
   const p0 = placement(pr).t, add = (q, s, H) => { if (alike(pr, q)) { const t = placement(q).t; if (!out.some((x) => placement(x.pr).t.every((v, k) => Math.abs(v - (x.pr === pr ? p0[k] : t[k])) < 0.05 && Math.abs(v - t[k]) < 0.05))) out.push({ pr: q, on: s, H }); } };
   if (kind === 'hole') {
     out[0].H = opts.H;
@@ -81,12 +95,14 @@ export function equals(R, pr, on, kind, step = 0.1, opts = {}) {
     const mine = opts.H, want = mine && size(mine.loop);
     for (const H of allHoles(R)) {
       if (H === mine || !want || H.w !== mine.w || size(H.loop).some((v, k) => Math.abs(v - want[k]) > 0.3 + 0.02 * want[k])) continue;
-      try { add(holeFrom(R, H, step, opts), H.on, H); } catch { /* not alike */ }
+      try { add(...sunk(holeFrom(R, H, step, opts), H.on), H); } catch { /* not alike */ }
     }
+  } else if (kind === 'cone' || kind === 'sphere') {
+    for (const s of R.surfaces) if (s !== on[0] && s.form && s.form.kind === kind && s.form.hole === on[0].form.hole) add((kind === 'cone' ? coneFrom : sphereFrom)(R, s, pr.cut, step), [s]);
   } else {
     for (const s of R.surfaces) {
       if (s === on[0] || s.kind !== 'round' || !s.full || !!s.sides !== !!pr.sides || Math.abs(2 * s.r - pr.d) > 0.3) continue;
-      try { add(cylinderFrom(R, s, pr.cut, step), [s]); } catch { /* not alike */ }
+      try { add(...sunk(cylinderFrom(R, s, pr.cut, step), [s])); } catch { /* not alike */ }
     }
   }
   return out;
@@ -102,7 +118,8 @@ export function roundHoles(R, step = 0.1) {
     try { pr = wall ? cylinderFrom(R, wall, true, step) : holeFrom(R, H, step); } catch { continue; }
     if (pr.shape !== 'cylinder' || !(pr.d > 0.2) || !(pr.h > 0)) continue;
     if (pr.rounding) pr = { ...pr, rounding: null };
-    out.push({ pr, on: H.on, H });
+    const w = withSinks(R, pr, step);
+    out.push({ pr: w.pr, on: [...H.on, ...w.on], H });
   }
   return out.sort((a, b) => b.pr.d - a.pr.d);
 }
@@ -199,7 +216,7 @@ export function patterns(items, step = 0.1) {
     put({ type: 'grid', on, ru, rv, at: rv.at.flatMap((v) => ru.at.map((u) => full(u, v))) });
   }
   // a ring: at equal angles all around; only what looks the same when turned
-  if (items[0].pr.shape === 'cylinder' && !items[0].pr.sides && N > 2 && N <= 80) {
+  if (ROUND.includes(items[0].pr.shape) && !items[0].pr.sides && N > 2 && N <= 80) {
     const seen = new Set();
     for (let i = 1; i < N; i++) for (let j = i + 1; j < N; j++) {
       const [ax, ay] = Q[0], [bx, by] = [Q[i][0] - ax, Q[i][1] - ay], [cx, cy] = [Q[j][0] - ax, Q[j][1] - ay], D = 2 * (bx * cy - by * cx);
@@ -282,10 +299,11 @@ export function freeBase(p, want = 'holes') {
  * `frame`: the axes of the list it goes to; `after`: see place().
  */
 export function placePattern(p, pr, pat, body, { base = 'holes', frame = G.identity(), after = false, ...opts } = {}) {
-  const child = nodeFrom(p, pr, opts), { w, a, b, z } = pat, A = 'xyz', E = (t) => parse(t);
+  const [[child], ...more] = nodesFrom(p, pr, opts), { w, a, b, z } = pat, A = 'xyz', E = (t) => parse(t);
   let top = place(p, child, body, pr.cut, after);
+  M.find(p, child.id).list.push(...more.map(([n]) => n));
   const letters = pat.type === 'list' ? A[[a, b][pat.dir]] : 'ij', two = pat.type === 'grid';
-  const loops = M.wrapLoops(p, [child.id], two ? 2 : 1, letters, 'zyx');
+  const loops = M.wrapLoops(p, [child.id, ...more.map(([n]) => n.id)], two ? 2 : 1, letters, 'zyx');
   const param = (name, v) => { M.addParam(p, `${base}_${name}`, num(tidy(v, 4))); return `${base}_${name}`; };
   const plus = (c, t) => (c ? `${tidy(c, 4)} + ${t}` : t);
   const zeros = () => [num(0), num(0), num(0)], range = (L, s, e, st = 1) => Object.assign(L, { mode: 'range', start: num(s), end: typeof e === 'string' ? E(e) : num(e), step: num(st) });
@@ -298,6 +316,8 @@ export function placePattern(p, pr, pat, body, { base = 'holes', frame = G.ident
     return E(plus(r.first, `${v} * ${pitch}`));
   };
   child.translate = zeros();
+  const t0 = placement(pr).t;
+  for (const [n, x] of more) n.translate = placement(x).t.map((v, k) => num(tidy(v - t0[k], 4)));
   for (const L of loops) { L.translate = zeros(); L.rotate = zeros(); }
   const inner = loops[loops.length - 1], outer = loops[0], plain = inner.translate;
   if (pat.type === 'ring') {
@@ -306,7 +326,7 @@ export function placePattern(p, pr, pat, body, { base = 'holes', frame = G.ident
     plain[a] = num(tidy(pat.c[0], 4)); plain[b] = num(tidy(pat.c[1], 4)); plain[w] = num(tidy(z, 4));
     // (turning about Y goes from Z to X: the other way round for the plane X, Z)
     inner.rotate[w] = E(w === 1 ? `${pat.start ? `${tidy(-pat.start, 2)} ` : ''}-${v} * 360 / ${count}` : plus(pat.start, `${v} * 360 / ${count}`));
-    child.translate[a] = E(`${circle} / 2`);
+    for (const n of [child, ...more.map(([x]) => x)]) n.translate[a] = E(`${circle} / 2`);
   } else {
     plain[w] = num(tidy(z, 4));
     if (pat.type === 'row') { const k = [a, b][pat.dir]; plain[k] = along(inner, pat.r, ''); plain[[a, b][1 - pat.dir]] = num(tidy(pat.c, 4)); }

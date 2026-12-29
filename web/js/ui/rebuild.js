@@ -11,6 +11,7 @@ import { meshKey } from '../core/meshkey.js';
 import { recognise, surfaceOf, trisOf } from '../core/recognise.js';
 import * as Rb from '../core/rebuild.js';
 import * as Pt from '../core/pattern.js';
+import * as Fm from '../core/formed.js';
 import * as Ol from '../core/outline.js';
 import { compareSteps, modelTris, solidsOf, Tree, worldTris } from '../core/compare.js';
 import { importMesh } from './imports.js';
@@ -23,7 +24,7 @@ import { crossMark } from './viewport.js';
 import { $, app } from './state.js';
 
 const HOT = '#39ff14', SOLID = '#39ff14', CUT = '#ff6a6a';
-const S = { id: null, R: null, key: '', mode: null, faces: [], hover: null, pr: null, kind: null, cut: false, rounded: true, holes: 'free', level: null, name: '', kinds: [], into: null, more: false, busy: '', cmp: null, cmpKey: '', worst: false, list: null, lit: null, eq: [], ways: [], way: 0, base: '' };
+const S = { id: null, R: null, key: '', mode: null, faces: [], hover: null, pr: null, kind: null, cut: false, rounded: true, holes: 'free', level: null, name: '', kinds: [], into: null, more: false, busy: '', cmp: null, cmpKey: '', worst: false, list: null, lit: null, eq: [], ways: [], way: 0, base: '', sink: true, sunk: [], doneKey: '', stale: false };
 const f = (v) => String(+v.toFixed(3) + 0);
 const on = () => app.viewport.measureState?.tool === 'rebuild';
 const measureTool = { it: null };
@@ -147,14 +148,15 @@ const under = () => {
 };
 
 const tool = {
-  hover() { S.hover = under(); if (S.hover) S.hover.all = holeHere(S.hover); app.viewport.renderer.domElement.style.cursor = S.hover ? 'pointer' : 'crosshair'; now(); },
+  hover() { S.hover = under(); if (S.hover) S.hover.all = S.hover.s.form ? null : holeHere(S.hover); app.viewport.renderer.domElement.style.cursor = S.hover ? 'pointer' : 'crosshair'; now(); },
   leave() { S.hover = null; now(); },
   click(e) {
     if (e.button !== 0) return;
     const u = under();
     if (!u) return;
     if (S.mode) { setUp(u.s); return; }
-    const wall = Rb.wallOf(S.R, u.s); // the round top of a boss means the boss
+    // the round top of a boss means the boss; a rounded rim, the wall rounded there (rcylinder)
+    const wall = Rb.wallOf(S.R, u.s) || (S.rounded && lib('rcylinder') ? Fm.wallWith(S.R, u.s, step()) : null);
     const more = (S.more || e.ctrlKey || e.shiftKey || e.metaKey) && S.faces.length && S.faces[0].kind === 'flat' && u.s.kind === 'flat';
     S.list = null;
     if (more) {
@@ -164,13 +166,13 @@ const tool = {
       if (S.faces.slice(0, -1).some((x) => Rb.facing(S.R, x, u.s))) S.cut = true; // walls of a pocket
     } else {
       if (wall) u.s = wall;
-      const cut = u.s.kind === 'round' ? u.s.hole : Rb.looksCut(u.s), kinds = kindsFor(u.s, cut);
+      const cut = u.s.form ? u.s.form.hole : u.s.kind === 'round' ? u.s.hole : Rb.looksCut(u.s), kinds = kindsFor(u.s, cut);
       S.level = null; S.name = '';
-      const hole = holeOf(u);
+      const hole = u.s.form ? null : holeOf(u);
       S.hole = hole;
       // first, unless there is nothing left to cut there: then it is the wall of what is missing
       if (hole) kinds.splice(!toCut(hole) ? kinds.length : u.s.kind === 'round' && u.s.full ? 1 : 0, 0, 'hole');
-      if (!kinds.length) { app.message('info', 'STL rebuild: that is a curved surface (a sphere, a cone or a rounding along a curve); only flat faces and round walls can be used for now.'); return; }
+      if (!kinds.length) { app.message('info', 'STL rebuild: that is a rounding along a curve, or a free form: only flat faces, round walls, cones, spheres and rings can be used.'); return; }
       S.faces = [u.s]; S.more = false; S.kinds = kinds;
       S.kind = kinds[0];
       S.cut = u.s.kind === 'round' ? (S.kind === 'edge' ? !u.s.hole : u.s.hole) : S.kind === 'hole' || cut;
@@ -187,7 +189,7 @@ const tool = {
 
 /** What a surface can become, the likeliest first. */
 function kindsFor(s, cut) {
-  const kinds = Rb.kindsOf(S.R, s);
+  const kinds = s.form ? Fm.formKinds(S.R, s, step()) : Rb.kindsOf(S.R, s);
   try {
     if (s.kind === 'flat') {
       const o = Ol.outlineFrom(S.R, [s], cut, step());
@@ -239,7 +241,7 @@ function clearPick() { S.list = null; S.eq = []; S.ways = []; S.way = 0; S.hole 
 function likeIt() {
   S.eq = []; S.ways = []; S.way = 0;
   const pr = S.pr, kind = S.kind;
-  if (!pr || (kind !== 'hole' && kind !== 'cylinder') || Pt.axisOf(pr) < 0) return;
+  if (!pr || !['hole', 'cylinder', 'cone', 'sphere'].includes(kind) || Pt.axisOf(pr) < 0) return;
   try {
     const all = Pt.equals(S.R, pr, kind === 'hole' ? S.hole.on : S.faces, kind, step(), { H: S.hole, free: pr.shape === 'prism' });
     S.eq = pr.cut ? all.filter((x, i) => !i || !x.H || toCut(x.H)) : all;
@@ -250,7 +252,15 @@ function likeIt() {
 /** Those the choice in the card stands for: 0: only this one, 1…: a pattern, 'all': each by itself. */
 const chosen = () => (S.way === 'all' ? S.eq : S.way ? S.ways[S.way - 1].on.map((i) => S.eq[i]) : []);
 
-function propose() { proposeOne(); likeIt(); }
+function propose() {
+  proposeOne();
+  S.sunk = [];
+  if (S.pr && S.pr.cut && (S.kind === 'hole' || S.kind === 'cylinder')) { // with its countersinks
+    const w = Pt.withSinks(S.R, S.pr, step());
+    if (w.on.length) { S.sunk = w.on; if (S.sink) S.pr = w.pr; }
+  }
+  likeIt();
+}
 
 function proposeOne() {
   const [s] = S.faces;
@@ -262,6 +272,7 @@ function proposeOne() {
     if (S.kind === 'hole') { S.pr = Ol.holeFrom(S.R, S.hole, step()); if (S.pr.shape === 'cube' && S.pr.rounding && (!S.rounded || !lib('rcube'))) S.pr = Ol.holeFrom(S.R, S.hole, step(), { free: true }); return; }
     if (S.kind === 'regular') { const o = outline(); S.pr = o && Ol.regularFrom(o, step()); return; }
     if (S.kind === 'turned') { S.pr = Ol.turnedFrom(S.R, s, step()); return; }
+    if (s.form) { S.pr = Fm.formFrom(S.R, s, S.kind, S.cut, step()); return; }
     S.pr = s.kind === 'flat' ? Rb.boxFrom(S.R, S.faces, S.cut, step()) : S.kind === 'edge' ? Rb.edgeFrom(S.R, s, step()) : Rb.cylinderFrom(S.R, s, S.cut, step());
   } catch (e) { app.message('error', `STL rebuild: ${e.message || e}`); }
 }
@@ -298,10 +309,11 @@ async function make() {
     if (S.way && S.way !== 'all') { ({ made, top } = Pt.placePattern(p, pr, S.ways[S.way - 1], b, { ...o, frame, after, base: S.base || Pt.freeBase(p, pr.cut ? 'holes' : 'bosses') })); return; }
     top = b;
     for (const x of S.way === 'all' ? S.eq : [{ pr }]) {
-      const n = Rb.nodeFrom(p, x.pr, o);
-      Rb.intoFrame(n, x.pr, frame);
-      top = Rb.place(p, n, top, pr.cut, after);
-      made ||= n;
+      for (const [n, one] of Rb.nodesFrom(p, x.pr, o)) {
+        Rb.intoFrame(n, one, frame);
+        top = Rb.place(p, n, top, pr.cut, after);
+        made ||= n;
+      }
     }
   });
   busy('make');
@@ -342,10 +354,11 @@ async function makeList() {
     const frame = Rb.frameFor(top, true, worldOf);
     for (const g of todo) for (const w of loops ? g.ways : g.items.map((x) => ({ items: [x] }))) {
       if (w.pattern) { const r = Pt.placePattern(p, w.items[0].pr, w.pattern, top, { frame, base: Pt.freeBase(p) }); top = r.top; made.push(r.made.id); continue; }
-      const x = Rb.nodeFrom(p, w.items[0].pr);
-      Rb.intoFrame(x, w.items[0].pr, frame);
-      top = Rb.place(p, x, top, true);
-      made.push(x.id);
+      for (const [x, one] of Rb.nodesFrom(p, w.items[0].pr)) {
+        Rb.intoFrame(x, one, frame);
+        top = Rb.place(p, x, top, true);
+        made.push(x.id);
+      }
     }
   });
   busy('make');
@@ -365,7 +378,7 @@ function listCard() {
     const words = g.items.length < 2 ? '' : loops ? g.ways.filter((w) => w.pattern).map((w) => Pt.describe(w.pattern)).concat(((c) => (c ? [`${c} single`] : []))(g.ways.filter((w) => !w.pattern).length)).join(' + ') : 'one by one';
     const tick = h('input', { type: 'checkbox', checked: g.on ? true : null, onchange: () => { g.on = tick.checked; panel(); } });
     return h('label', { onmouseenter: () => { S.lit = g; app.viewport.render(); }, onmouseleave: () => { S.lit = null; app.viewport.render(); } }, tick,
-      h('span', {}, h('b', { text: `${g.items.length} × Ø ${f(pr.d)}` }), ` ${pr.sides ? `${pr.sides} sides, ` : ''}${deep ? `${f(deep.value)} deep, ` : ''}along ${k}`, words ? h('small', { text: words }) : null));
+      h('span', {}, h('b', { text: `${g.items.length} × Ø ${f(pr.d)}` }), ` ${pr.sides ? `${pr.sides} sides, ` : ''}${deep ? `${f(deep.value)} deep, ` : ''}along ${k}${(pr.sinks || []).map((x) => `, countersink Ø ${f(Math.max(...x.numbers.slice(0, 2).map((q) => q.value)))}`).join('')}`, words ? h('small', { text: words }) : null));
   })));
   box.append(h('label', { class: 'rb-row', title: 'Rows, grids and rings become loops, with the pitch as a parameter; uneven rows a loop over a list of places' },
     h('input', { type: 'checkbox', checked: loops ? true : null, onchange: (e) => { setPref('rebuildLoops', e.target.checked); panel(); } }), 'Equal ones as loops'));
@@ -400,23 +413,37 @@ function turn(D, label) {
 // ---------------------------------------------------------------- comparing
 
 let running = 0, timer = 0, sent = null;
-function stopCompare() { running++; clearTimeout(timer); S.cmp = null; S.comparing = false; }
+function stopCompare() { running++; clearTimeout(timer); S.cmp = null; S.comparing = false; S.doneKey = ''; S.stale = false; }
 
-function compareSoon() {
+/**
+ * Compare again when something changed: after the pause set in Preferences, or when asked;
+ * `now`: at once, as is the first time.
+ */
+function compareSoon(now = false) {
   if (!on() || !S.R || !app.prefs.rebuildCompare) { app.viewport.setMarks(null); S.cmpKey = ''; if (S.cmp) stopCompare(); return; }
   const parts = solidsOf(app.scene), tol = app.prefs.rebuildTol ?? 0.1;
   const k = `${S.key}|${tol}|${parts.map(keyOf).join('|')}`;
-  if (k === S.cmpKey) return;
+  const when = `${app.prefs.rebuildWhen}${app.prefs.rebuildPause}`; // (changed in Preferences while waiting: anew)
+  if (k === S.cmpKey && !(S.stale && (now || when !== S.when))) return;
+  S.when = when;
+  const first = !S.cmp || !S.doneKey.startsWith(`${S.key}|`);
   S.cmpKey = k;
   const me = ++running;
   clearTimeout(timer);
-  S.comparing = true; S.part = 0; result();
+  S.comparing = false; S.part = 0;
+  if (k === S.doneKey) { // (undone: as it was)
+    S.stale = false; app.viewport.setMarks(S.empty ? null : S.cmp); result();
+    return;
+  }
+  S.stale = !now && !first;
+  if (S.stale) { app.viewport.setMarks(null); result(); if (app.prefs.rebuildWhen === 'ask') return; } else { S.comparing = true; result(); }
   timer = setTimeout(async () => {
     const i = infoOf();
     if (me !== running || !i) return;
+    S.stale = false; S.comparing = true; result();
     const show = (c) => {
       if (me !== running || !c) return;
-      S.cmp = c; S.comparing = false; S.empty = !parts.length;
+      S.cmp = c; S.comparing = false; S.empty = !parts.length; S.doneKey = k;
       app.viewport.setMarks(S.empty ? null : c);
       result();
     };
@@ -436,7 +463,7 @@ function compareSoon() {
       if (r.done) show(r.value); else { S.part = r.value; setTimeout(slice, 0); }
     };
     slice();
-  }, 60);
+  }, S.stale ? Math.max(60, (app.prefs.rebuildPause ?? 10) * 1000) : 60);
 }
 
 // ---------------------------------------------------------------- the marks on the model
@@ -456,15 +483,16 @@ function paint(g, px) {
   if (S.list) {
     for (const one of S.list) for (const x of one.items) { if (!one.on && one !== S.lit) continue; for (const s of x.on) fill(s, one === S.lit ? HOT : CUT, 0.35); outline(g, px, x.pr, one === S.lit ? HOT : CUT); }
   }
-  for (const s of S.kind === 'hole' && S.hole ? S.hole.on : S.faces) fill(s, S.pr?.cut ? CUT : SOLID, 0.3);
+  for (const s of [...(S.kind === 'hole' && S.hole ? S.hole.on : S.faces), ...(S.pr?.sinks ? S.sunk : [])]) fill(s, S.pr?.cut ? CUT : SOLID, 0.3);
   if (S.hover && !S.faces.includes(S.hover.s)) for (const s of S.hover.all || [S.hover.s]) fill(s, HOT, 0.42);
   if (S.pr) outline(g, px, S.pr);
   for (const x of chosen()) if (x.pr !== S.pr) outline(g, px, x.pr);
-  if (S.worst && S.cmp?.worst.p) crossMark(g, px(S.cmp.worst.p), '#ffe14d', 9);
+  if (S.worst && !S.stale && !S.comparing && S.cmp?.worst.p) crossMark(g, px(S.cmp.worst.p), '#ffe14d', 9);
 }
 
 /** The object to be made, as lines over everything. */
 function outline(g, px, pr, color = pr.cut ? CUT : SOLID) {
+  for (const x of pr.sinks || []) outline(g, px, x, color);
   const m = Rb.placement(pr).world, at = (p) => px(G.applyPoint(m, p)), lines = [];
   const ring = (r, z, n = 48, turned = 0) => Array.from({ length: n + 1 }, (_, k) => { const a = turned + (k * 2 * Math.PI) / n; return [r * Math.cos(a), r * Math.sin(a), z]; });
   if (pr.shape === 'prism') {
@@ -478,6 +506,16 @@ function outline(g, px, pr, color = pr.cut ? CUT : SOLID) {
     const s = pr.hi.map((v, k) => (v - pr.lo[k]) / 2), c = (x, y, z) => [x * s[0], y * s[1], z * s[2]];
     for (const z of [-1, 1]) lines.push([c(-1, -1, z), c(1, -1, z), c(1, 1, z), c(-1, 1, z), c(-1, -1, z)]);
     for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) lines.push([c(x, y, -1), c(x, y, 1)]);
+  } else if (pr.shape === 'cone') {
+    const z = pr.h / 2, a = pr.d1 / 2, b = pr.d2 / 2;
+    if (a) lines.push(ring(a, -z)); if (b) lines.push(ring(b, z));
+    for (const [c, s] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) lines.push([[a * c, a * s, -z], [b * c, b * s, z]]);
+  } else if (pr.shape === 'sphere') {
+    const r = ring(pr.d / 2, 0);
+    lines.push(r, r.map((p) => [p[0], 0, p[1]]), r.map((p) => [0, p[0], p[1]]));
+  } else if (pr.shape === 'torus') {
+    for (const q of [-pr.r, pr.r]) lines.push(ring(pr.R + q, 0), ring(pr.R, q));
+    for (const [c, s] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) lines.push(ring(pr.r, 0, 24).map((p) => [(pr.R + p[0]) * c, (pr.R + p[0]) * s, p[1]]));
   } else if (pr.shape === 'cylinder') {
     const n = pr.sides || 48, r = pr.d / 2;
     for (const z of [-pr.h / 2, pr.h / 2]) lines.push(ring(r, z, n));
@@ -498,12 +536,13 @@ function outline(g, px, pr, color = pr.cut ? CUT : SOLID) {
 
 // ---------------------------------------------------------------- the panel
 
-const TITLES = { hole: 'All of the hole this wall belongs to: a cylinder, a cube with rounded edges, or a prism with its outline', cube: 'A box around the face', outline: 'The exact outline of the face, extruded: a prism with a profile', regular: 'Only the regular part of the outline: a prism with equal sides, by its size across flats', turned: 'The section through the axis, turned: a revolved profile', cylinder: 'Only this wall', edge: 'fillet() or round_edge() of rounded.scad' };
+const TITLES = { cone: 'cylinder() with two diameters', sphere: 'A whole sphere', ring: 'The whole tube: a torus', dome: 'What is between the surface and its axis: a revolved profile', hole: 'All of the hole this wall belongs to: a cylinder, a cube with rounded edges, or a prism with its outline', cube: 'A box around the face', outline: 'The exact outline of the face, extruded: a prism with a profile', regular: 'Only the regular part of the outline: a prism with equal sides, by its size across flats', turned: 'The section through the axis, turned: a revolved profile', cylinder: 'Only this wall', edge: 'fillet() or round_edge() of rounded.scad' };
 
 function describe(s) {
   const w = Rb.wallOf(S.R, s);
   if (w) return `End of ${describe(w).replace(/^./, (c) => c.toLowerCase())}`;
   if (s.kind === 'flat') return 'Flat face';
+  if (s.form) { const o = s.form; return o.kind === 'cone' ? `${o.hole ? 'Conical hole' : 'Cone'} Ø ${f(2 * o.r1)} – ${f(2 * o.r2)}` : o.kind === 'sphere' ? `${o.hole ? 'Round hollow' : 'Sphere'} Ø ${f(2 * o.r)}` : `${o.hole ? 'Round groove' : 'Ring'} R ${f(o.r)}, Ø ${f(2 * o.R)}`; }
   if (s.kind !== 'round') return 'Curved surface';
   if (Rb.edgeFrom(S.R, s)) return `${s.hole ? 'Fillet' : 'Rounded edge'} R ${f(s.r)}`;
   if (s.sides) return `${s.hole ? 'Hole' : 'Prism'} with ${s.sides} sides, Ø ${f(2 * s.r)}`;
@@ -514,7 +553,7 @@ function now() {
   const el = $('rebuild-panel').querySelector('.mp-now');
   if (!el) return;
   const ask1 = S.busy ? S.busy : S.mode === 'bed' ? 'Click the face that goes on the bed' : S.mode === 'along' ? 'Click an upright face (or a flat one): it turns along X or Y, the nearest'
-    : S.list ? 'Tick the holes to cut, or click a face' : S.more ? 'Click the face that sets another side' : S.pr && S.faces[0]?.kind === 'flat' && S.kind !== 'hole' ? 'Ctrl + click another face to set the side it is on' : 'Click a face or a round wall of the template';
+    : S.list ? 'Tick the holes to cut, or click a face' : S.more ? 'Click the face that sets another side' : S.pr && S.faces[0]?.kind === 'flat' && S.kind !== 'hole' ? 'Ctrl + click another face to set the side it is on' : 'Click a face, a round wall or a curved surface of the template';
   el.replaceChildren(S.hover ? h('b', { text: S.hover.all && !(S.hover.s.kind === 'round' && S.hover.s.full) ? 'Hole (all of it)' : describe(S.hover.s) }) : ask1);
 }
 
@@ -527,7 +566,7 @@ function card() {
   const flip = (cut) => { S.cut = cut; propose(); panel(); };
   const button = (text, is, act, title) => h('button', { class: is ? 'on' : '', onclick: act, title }, text);
   const sided = { 5: 'Pentagon', 6: 'Hexagon', 7: '7 sides', 8: 'Octagon' };
-  const names = { hole: 'Hole', cube: 'Cube', outline: 'Outline', regular: sided[S.sides], turned: 'Turned', cylinder: s.sides ? 'Regular prism' : 'Cylinder', edge: s.hole ? 'Fillet' : 'Rounded edge' };
+  const names = { cone: 'Cone', sphere: 'Sphere', ring: 'Ring', dome: s.form?.hole ? 'Hollow' : 'Dome', hole: 'Hole', cube: 'Cube', outline: 'Outline', regular: sided[S.sides], turned: 'Turned', cylinder: s.sides ? 'Regular prism' : 'Cylinder', edge: s.hole ? 'Fillet' : 'Rounded edge' };
   box.append(h('div', { class: 'rb-row' },
     ...(kinds.length > 1 ? kinds.map((k) => button(names[k], S.kind === k, () => { S.kind = k; if (k === 'hole') S.cut = true; else if (s.kind === 'round') S.cut = k === 'edge' ? !s.hole : k === 'turned' ? false : s.hole; propose(); panel(); }, TITLES[k])) : [h('b', { text: names[kinds[0]] })]),
     h('span', { class: 'grow' }),
@@ -555,6 +594,8 @@ function card() {
     const hs = h('select', { title: 'Holes that go all the way through, as holes of the profile', onchange: () => { S.holes = hs.value; propose(); panel(); } }, ...[['none', 'none'], ['free', 'not round'], ['all', 'all']].map(([v, t]) => h('option', { value: v, selected: S.holes === v ? 'selected' : null }, t)));
     box.append(h('div', { class: 'rb-row' }, h('span', { text: 'Cut at' }), lv, ...(pr.holesFound ? [h('span', { text: 'Holes in it' }), hs] : [])));
   }
+  if (S.sunk.length) box.append(h('label', { class: 'rb-row', title: 'The cone the hole opens with' }, h('input', { type: 'checkbox', checked: S.sink ? true : null, onchange: (e) => { S.sink = e.target.checked; propose(); panel(); } }),
+    `with its countersink${S.sunk.length > 1 ? 's' : ''} Ø ${S.sunk.map((x) => f(Rb.snapValue(2 * Math.max(x.form.r1, x.form.r2), step()))).join(' and ')}`));
   for (const t of pr.notes) box.append(h('div', { class: 'rb-note', text: t }));
   if (s.kind === 'flat' && S.kind !== 'regular' && S.kind !== 'hole') box.append(h('div', { class: 'rb-row' }, h('button', { class: S.more ? 'on' : '', title: 'Click another flat face to set the side it is on (or Ctrl + click it)', onclick: () => { S.more = !S.more; panel(); } }, 'Set a side from a face…')));
   if (S.eq.length > 1) {
@@ -588,7 +629,7 @@ export function panel() {
   if (el.hidden) return;
   const mode = (id, text, title) => h('button', { class: S.mode === id ? 'on' : '', title, onclick: () => { S.mode = S.mode === id ? null : id; clearPick(); panel(); } }, text);
   const shift = (how, text, title) => h('button', { title, onclick: () => S.R && turn(Rb.toOrigin(S.R.box, how), 'Template: to the origin') }, text);
-  const pick = (key, list, title) => { const s = h('select', { title, onchange: () => { setPref(key, +s.value); propose(); panel(); compareSoon(); } }, ...list.map(([v, t]) => h('option', { value: v, selected: (app.prefs[key] ?? 0.1) === v ? 'selected' : null }, t))); return s; };
+  const pick = (key, list, title) => { const s = h('select', { title, onchange: () => { setPref(key, +s.value); propose(); panel(); compareSoon(true); } }, ...list.map(([v, t]) => h('option', { value: v, selected: (app.prefs[key] ?? 0.1) === v ? 'selected' : null }, t))); return s; };
   const list = templates();
   const op = h('input', { type: 'range', min: 0, max: 0.9, step: 0.01, value: app.prefs.templateOpacity ?? 0.3, title: 'How visible the template is', oninput: () => { app.prefs.templateOpacity = +op.value; app.viewport.setTemplateOpacity(+op.value); }, onchange: () => setPref('templateOpacity', +op.value) });
   el.replaceChildren(
@@ -600,7 +641,7 @@ export function panel() {
     h('div', { class: 'mp-now' }), card() || (S.R && !S.mode ? h('div', { class: 'rb-row' }, h('button', { onclick: findHoles, title: 'Lists the plain round holes along X, Y and Z that are not cut yet, to be ticked and cut together' }, 'Find the round holes…')) : ''),
     h('div', { class: 'rb-row rb-foot' }, h('span', { text: 'Round to' }), pick('rebuildStep', [[0.1, '0.1 mm'], [0.05, '0.05'], [0.01, '0.01'], [0, 'as measured']], 'Sizes and places take the nearest multiple; where that is more than 0.02 mm off, 0.05 or 0.01 is used'),
       h('span', { class: 'grow' }),
-      h('label', { title: 'Colours what differs from the template, after every change' }, h('input', { type: 'checkbox', checked: app.prefs.rebuildCompare ? true : null, onchange: (e) => { setPref('rebuildCompare', e.target.checked); compareSoon(); result(); } }), ' Compare'),
+      h('label', { title: 'Colours what differs from the template. When it is done again after a change: Preferences' }, h('input', { type: 'checkbox', checked: app.prefs.rebuildCompare ? true : null, onchange: (e) => { setPref('rebuildCompare', e.target.checked); compareSoon(); result(); } }), ' Compare'),
       pick('rebuildTol', [[0.02, '0.02 mm'], [0.05, '0.05'], [0.1, '0.1'], [0.2, '0.2'], [0.5, '0.5']], 'Differences up to this are ignored')),
     h('div', { class: 'rb-result' }));
   now();
@@ -615,11 +656,14 @@ function result() {
   if (!app.prefs.rebuildCompare || (!c && !S.comparing)) { el.replaceChildren(); return; }
   const turning = () => h('span', { class: 'rb-turning' }, h('span', { class: 'dial' }), `Comparing… ${Math.round((S.part || 0) * 100)}%`);
   if (!c || (S.comparing && S.empty)) { el.replaceChildren(turning()); return; }
-  if (S.empty) { el.replaceChildren('Nothing rebuilt yet.'); return; }
+  const wait = app.prefs.rebuildPause ?? 10, again = () => h('div', { class: 'rb-row' }, h('span', { text: app.prefs.rebuildWhen === 'ask' ? 'Changed since' : `Changed since: compares after ${wait} s without changes` }), h('span', { class: 'grow' }), h('button', { onclick: () => compareSoon(true) }, 'Compare now'));
+  el.classList.toggle('old', S.stale);
+  if (S.empty) { el.replaceChildren(S.stale ? again() : 'Nothing rebuilt yet.'); return; }
   const w = c.worst, v = c.volumes, same = !c.missing.length && !c.extra.length;
   el.replaceChildren(
-    h('div', {}, h('b', { text: `${(Math.floor(c.share * 1000) / 10).toFixed(1)}%` }), ' of its surface rebuilt', S.comparing ? turning() : same ? ' — nothing differs' : ''),
-    same ? '' : h('div', {}, h('span', { class: 'rb-key miss' }), 'missing  ', h('span', { class: 'rb-key more' }), 'too much',
+    h('div', {}, h('b', { text: `${(Math.floor(c.share * 1000) / 10).toFixed(1)}%` }), ' of its surface rebuilt', S.comparing ? turning() : S.stale ? '' : same ? ' — nothing differs' : ''),
+    S.stale ? again() : '',
+    same || S.stale ? '' : h('div', {}, h('span', { class: 'rb-key miss' }), 'missing  ', h('span', { class: 'rb-key more' }), 'too much',
       h('button', { class: S.worst ? 'on' : '', title: 'Mark the place on the model', onclick: () => { S.worst = !S.worst; result(); app.viewport.paintOverlay(); } }, `largest ${f(w.d)} mm`)),
     h('div', { class: 'rb-vol', text: `Volume ${v[1].toFixed(1)} of ${v[0].toFixed(1)} mm³ (${v[1] >= v[0] ? '+' : '−'}${Math.abs(((v[1] - v[0]) / (v[0] || 1)) * 100).toFixed(1)}%)` }));
 }

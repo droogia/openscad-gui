@@ -220,7 +220,7 @@ function zeroed(l, zero) {
   return [...q.slice(i), ...q.slice(0, i)];
 }
 
-const bakeAll = (pts) => (pts.some((p) => p[2]) ? C.bake(pts).points : pts.map((p) => [p[0], p[1]]));
+export const bakeAll = (pts) => (pts.some((p) => p[2]) ? C.bake(pts).points : pts.map((p) => [p[0], p[1]]));
 
 /** How far the corners of a loop are from another one, at most. */
 const apart = (P, Q) => P.reduce((m, p) => {

@@ -8,11 +8,12 @@
 //       round   { axis, c, r, a, b, lo, hi, hole, full, from, span, steps, sides }
 //                 a, b: the ends of its axis; lo, hi: the same as distances along `axis`
 //                 hole: the material is outside; sides: a regular prism (5 – 12), or 0
-//       curved  {}                               anything else that is smooth
+//       curved  { form }                         anything else that is smooth; form: see forms.js
 //     of: the surface of each triangle (-1: none)
 
 import * as G from './geometry.js';
 import { Tree } from './tree.js';
+import { nameForms } from './forms.js';
 
 export const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 export const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
@@ -91,7 +92,7 @@ function join(mesh, world) {
 // ---------------------------------------------------------------- fitting
 
 /** Eigenvectors of a symmetric 3 × 3 matrix [xx, xy, xz, yy, yz, zz], smallest value first. */
-function eigen([xx, xy, xz, yy, yz, zz]) {
+export function eigen([xx, xy, xz, yy, yz, zz]) {
   const a = [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]], v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
   for (let sweep = 0; sweep < 12; sweep++) {
     for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) {
@@ -107,7 +108,7 @@ function eigen([xx, xy, xz, yy, yz, zz]) {
 }
 
 /** Solve a small linear system (Gauss, with pivots); null when it has no single answer. */
-function solve(M, b) {
+export function solve(M, b) {
   const n = b.length, a = M.map((r, i) => [...r, b[i]]);
   for (let i = 0; i < n; i++) {
     let p = i;
@@ -120,7 +121,7 @@ function solve(M, b) {
 }
 
 /** The circle nearest to 2D points (least squares): { x, y, r } or null. */
-function fitCircle(P) {
+export function fitCircle(P) {
   if (P.length < 3) return null;
   const mx = P.reduce((s, p) => s + p[0], 0) / P.length, my = P.reduce((s, p) => s + p[1], 0) / P.length;
   const M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], b = [0, 0, 0];
@@ -417,6 +418,7 @@ function segment(J, e, tick) {
     }
     surfaces.push({ kind: 'curved', tris: list, area: list.reduce((s, x) => s + A[x], 0) });
   }
+  nameForms(J, of, surfaces, e);
   for (const s of surfaces) { s.near = new Set(); s.edges = new Map(); }
   for (let t = 0; t < n; t++) for (let k = 0; k < 3; k++) {
     const u = near[t * 3 + k];
@@ -434,7 +436,7 @@ function segment(J, e, tick) {
   /** Pieces of a rounding along a curve, each a bit of a cylinder: one curved surface. */
   function chains() {
     const up = surfaces.map((_, i) => i), root = (i) => { while (up[i] !== i) i = up[i]; return i; };
-    const partial = (s) => s.kind === 'round' && !s.full;
+    const partial = (s) => s.kind === 'round' && !s.sides && (!s.full || s.hi - s.lo < 2 * s.r); // (whole ones: the tube of a ring)
     for (let t = 0; t < n; t++) for (let k = 0; k < 3; k++) {
       const u = near[t * 3 + k], i = of[t], j = u >= 0 ? of[u] : -1;
       if (i < 0 || j <= i || !partial(surfaces[i]) || !partial(surfaces[j])) continue;
