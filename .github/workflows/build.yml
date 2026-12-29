@@ -61,7 +61,10 @@ jobs:
         run: cargo install tauri-cli --version "^2" --locked
       - name: Build
         working-directory: src-tauri
-        run: cargo tauri build
+        shell: pwsh
+        run: |
+          # a test build has the black and yellow icon
+          if ('${{ needs.version.outputs.tag }}'.Contains('-')) { cargo tauri build --config tauri.dev.conf.json } else { cargo tauri build }
       - name: Collect files
         shell: pwsh
         run: |

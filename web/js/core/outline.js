@@ -410,7 +410,7 @@ export function holeFrom(R, H, step = 0.1, { smooth = 0.05, free = false } = {})
     const r = radii[0] ? +radii[0].slice(1) : 0, edges = [];
     if (r) for (const i of [-1, 1]) for (const j of [-1, 1]) { const e = [0, 0, 0]; e[(w + 1) % 3] = i; e[(w + 2) % 3] = j; edges.push(e); }
     const size = [0, 1, 2].map((k) => { const j = [0, 1].find((q) => Math.abs(X[q][k]) > 0.5); return j === undefined ? deep : { measured: raw[j], value: tidy(top[j] - low[j]) }; });
-    return { shape: 'cube', cut: true, ax: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], lo: L, hi: G2, rounding: r ? { r, edges, other: [] } : null, notes, numbers: size.map((x, k) => ({ ...x, label: 'XYZ'[k] })) };
+    return { shape: 'cube', cut: true, along: w, ax: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], lo: L, hi: G2, rounding: r ? { r, edges, other: [] } : null, notes, numbers: size.map((x, k) => ({ ...x, label: 'XYZ'[k] })) };
   }
   return { shape: 'prism', cut: true, X, zero: low, lo, hi, h: tidy(hi - lo), level: tidy(H.h), points: zeroed(t.pts, low), holes: [], holesFound: 0, elements: t.E, notes,
     numbers: [{ label: 'Width', measured: raw[0], value: tidy(top[0] - low[0]) }, { label: 'Depth', measured: raw[1], value: tidy(top[1] - low[1]) }, { ...deep, label: 'Deep' }, { label: 'Points', measured: t.pts.length, value: t.pts.length }] };

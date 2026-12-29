@@ -431,3 +431,79 @@ test('walls that look at each other belong to a pocket', async () => {
   assert.equal(Rb.facing(R, a, b), true);
   assert.equal(Rb.facing(R, a, c), false);
 });
+
+// ---------------------------------------------------------------- equal holes as loops (v004.4-dev4)
+
+const Pt = await import('../web/js/core/pattern.js');
+const { gridOf } = { gridOf: (xs, ys) => ys.flatMap((y) => xs.map((x) => [x, y])) };
+const ringOf = (n, r, a0 = 0, c = [0, 0]) => Array.from({ length: n }, (_, k) => [c[0] + r * Math.cos(((a0 + (k * 360) / n) * Math.PI) / 180), c[1] + r * Math.sin(((a0 + (k * 360) / n) * Math.PI) / 180)]);
+
+/** A plate 120×80×4 with round holes (Ø, places) and square ones. */
+async function holed(list, squares = [], world = null) {
+  const w = await manifold();
+  let s = w.Manifold.cube([120, 80, 4], true);
+  for (const [d, P] of list) for (const [x, y] of P) s = s.subtract(w.Manifold.cylinder(10, d / 2, d / 2, 48, true).translate([x, y, 0]));
+  for (const [x, y] of squares) s = s.subtract(w.Manifold.cube([5, 3, 10], true).translate([x, y, 0]));
+  const g = s.getMesh(), m = asStl({ mesh: { positions: Array.from(g.vertProperties), indices: Array.from(g.triVerts) }, world: G.identity() });
+  return { m, R: recognise(m, world || G.identity()) };
+}
+
+/** The plate rebuilt with the loops of `parts`: nothing may differ. */
+function rebuilt(m, R, world, parts) {
+  const p = M.newProject(); p.fn = num(48);
+  const face = R.surfaces.filter((s) => s.kind === 'flat').sort((a, b) => b.area - a.area)[0];
+  let body = Rb.place(p, Rb.nodeFrom(p, Rb.boxFrom(R, [face], false)), null, false);
+  for (const { items, pattern } of parts) body = pattern ? Pt.placePattern(p, items[0].pr, pattern, body, { base: Pt.freeBase(p) }).top : Rb.place(p, Rb.nodeFrom(p, items[0].pr), body, true);
+  const scene = M.evaluateScene(p, { wasm });
+  assert.deepEqual(scene.errors, []);
+  scene.csg = computeCsg(scene, wasm);
+  const r = compare(worldTris(m, world), modelTris(solidsOf(scene), wasm), 0.12);
+  assert.equal(r.missing.length + r.extra.length, 0);
+  close(r.volumes[0], r.volumes[1], 1);
+  return p;
+}
+
+test('all plain round holes are found, and their rows, grids and rings', async () => {
+  const uneven = [-50, -41, -20, 3, 11].map((x) => [x, -35]);
+  for (const W of [G.identity(), G.multiply(G.translation([3, 4, 5]), G.rotationXYZ([90, 0, 0])), G.multiply(G.translation([3, 4, 5]), G.rotationXYZ([0, 90, 0]))]) {
+    const { m, R } = await holed([[3, gridOf([-50, -35, -20, -5], [10, 22, 34])], [4, ringOf(6, 12, 30, [35, 10])], [5, [[-30, -10], [30, -10]]], [6, [[40, 33], [50, 33], [30, 33]]], [2.5, uneven]], [[0, -20], [10, -20]], W);
+    const H = Pt.roundHoles(R), g = Pt.groups(H);
+    assert.equal(H.length, 12 + 6 + 2 + 3 + 5);
+    assert.deepEqual(g.map((l) => [l[0].pr.d, l.length]), [[6, 3], [5, 2], [4, 6], [3, 12], [2.5, 5]]);
+    const parts = g.flatMap((l) => Pt.arrange(l));
+    assert.equal(parts.length, 5);
+    assert.deepEqual(parts.map((x) => x.pattern.type), ['row', 'row', 'ring', 'grid', 'list']);
+    // the square ones, from a click on one of them
+    const all = Pt.allHoles(R).map((h) => ({ h, pr: Ol.holeFrom(R, h) })).filter((x) => x.pr.shape === 'cube');
+    const eq = Pt.equals(R, all[0].pr, all[0].h.on, 'hole', 0.1, { H: all[0].h });
+    assert.equal(eq.length, 2);
+    const p = rebuilt(m, R, W, [...parts, { items: eq, pattern: Pt.patterns(eq)[0] }]);
+    assert.ok(p.params.some((q) => q.name === 'holes_4_circle' || /_circle$/.test(q.name)));
+    // and the .scad says the same
+    const text = generate(p).text;
+    assert.match(text, /for \(\w = \[0 ?: ?holes\w*_count\w* - 1\]\)/);
+  }
+});
+
+test('the loop with the most holes wins; what is left stays single', async () => {
+  const { m, R } = await holed([[3, [...gridOf([-40, -20, 0], [-15, 15]), [33, 7]]]]);
+  const a = Pt.arrange(Pt.groups(Pt.roundHoles(R))[0]);
+  assert.deepEqual(a.map((x) => [x.pattern?.type || '', x.items.length]), [['grid', 6], ['', 1]]);
+  rebuilt(m, R, G.identity(), a);
+  const names = Pt.patterns(a[0].items).map(Pt.describe);
+  assert.ok(names[0].startsWith('3 × 2 grid, pitch 20 and 30'), names[0]);
+  assert.ok(names.includes('3 along X, pitch 20'));
+  assert.ok(names.includes('2 along Y, pitch 30'));
+});
+
+test('holes already cut are told from those still to cut', async () => {
+  const { R } = await holed([[4, [[-30, 0], [30, 0]]]]);
+  const H = Pt.allHoles(R);
+  assert.equal(H.length, 2);
+  const { Tree } = await import('../web/js/core/tree.js'), w = await manifold();
+  const s = w.Manifold.cube([120, 80, 4], true).subtract(w.Manifold.cylinder(10, 1.5, 1.5, 48, true).translate([-30, 0, 0])).subtract(w.Manifold.cylinder(10, 2, 2, 48, true).translate([30, 0, 0])).getMesh();
+  const t = new Tree(worldTris({ positions: Array.from(s.vertProperties), indices: Array.from(s.triVerts) }));
+  const left = H.filter((h) => Pt.wallPoints(h).some((q) => t.inside(q)));
+  assert.equal(left.length, 1); // a thinner hole there is not enough
+  assert.ok(Ol.middleOf(left[0])[0] < 0);
+});
