@@ -1,0 +1,552 @@
+// "Make parametric" (v004.4): an object made of plain numbers, as STL rebuild leaves it,
+// becomes one whose numbers have names and depend on each other:
+//   - the sizes of its main solid are parameters (body_x, body_y, body_z);
+//   - places are written from its middle when a piece is centred, else from its nearest
+//     edge (body_y / 2 - hole_from_end);
+//   - cuts that go through follow the thickness; pockets have a depth;
+//   - the same number for the same kind of thing is one parameter;
+//   - pieces mirrored about the middle, or repeated evenly, become a loop;
+//   - outlines that are equal, also turned or upside down, share one profile.
+// Only plain numbers are touched, and nothing moves: relate() works on a copy, and
+// sameSolid() tells whether the two draw the same.
+
+import * as G from './geometry.js';
+import * as M from './model.js';
+import { num, parse, print, references } from './expr.js';
+import { validateName } from './params.js';
+import { knownProfile, placement } from './rebuild.js';
+
+const EPS = 2e-3;
+const tidy = (v, d = 4) => +v.toFixed(d) + 0;
+const near = (a, b, t = EPS) => Math.abs(a - b) <= t;
+const isNum = (e) => !!e && e.t === 'num';
+const AX = ['x', 'y', 'z'];
+
+const half = (t) => (Number.isFinite(+t) ? String(tidy(+t / 2)) : `${t} / 2`);
+
+/** Text of c + rest, c a number (none when 0). */
+const plus = (a, b) => (Number.isFinite(+a) && Number.isFinite(+b) ? String(tidy(+a + +b)) : a === '0' || a === '' ? b : b.startsWith('-') ? `${a} - ${b.slice(1)}` : `${a} + ${b}`);
+const minus = (a, b) => (Number.isFinite(+a) && Number.isFinite(+b) ? String(tidy(+a - +b)) : a === '0' || a === '' ? `-${b}` : `${a} - ${b}`);
+const add0 = (a, v) => { v = tidy(v); return Number.isFinite(+a) ? String(tidy(+a + v)) : v === 0 ? a : v < 0 ? `${a} - ${-v}` : `${a} + ${v}`; };
+
+// ---------------------------------------------------------------- what a piece is
+
+/** Local axis under each world axis, with its sign: [{ j, s }×3], or null when it is not square. */
+function axesOf(r) {
+  if (!r.every((a) => near(a / 90, Math.round(a / 90), 1e-6))) return null;
+  const m = G.rotationXYZ(r.map((a) => Math.round(a / 90) * 90)), out = [];
+  for (let k = 0; k < 3; k++) for (let j = 0; j < 3; j++) if (Math.abs(m[j * 4 + k]) > 0.5) out[k] = { j, s: Math.sign(m[j * 4 + k]) };
+  return out;
+}
+
+/**
+ * A primitive with plain sizes: { kind, dims: { 0..2: slot }, all: other slots, ext: local
+ * [from, to] ×3, mid: [is it centred on its origin?] ×3 }. A slot: { get, set, v }.
+ */
+function pieceOf(p, n) {
+  const val = (e) => M.valueOf(p, e), S = Object.fromEntries(M.slots(n).map((s) => [s.key, s])), slot = (k) => ({ get: S[k].get, set: S[k].set, v: val(S[k].get()) });
+  const like = n.type === 'libcall' ? M.likeNode(n) : n;
+  if (!like || n.condition) return null;
+  const lib = n.type === 'libcall';
+  if (like.type === 'cube') {
+    const key = (j) => (lib ? `arg.${n.like?.map?.size || 'size'}.${j}` : `size.${AX[j]}`), v = like.size.map(val);
+    const dims = {};
+    for (let j = 0; j < 3; j++) if (S[key(j)]) dims[j] = { ...slot(key(j)), what: 'side' };
+    return { kind: 'box', dims, all: [], ext: v.map((x) => (like.center ? [-x / 2, x / 2] : [0, x])), mid: [0, 1, 2].map(() => !!like.center) };
+  }
+  if (like.type === 'cylinder') {
+    const d = lib ? (n.args.d !== undefined ? 'arg.d' : 'arg.r') : 'r', h = lib ? 'arg.h' : 'h';
+    const R = like.taper ? Math.max(val(like.r1), val(like.r2)) / (like.diameter ? 2 : 1) : val(like.r) / (like.diameter ? 2 : 1), H = val(like.h);
+    const all = like.taper ? (lib ? [] : [['r1', 'bottom'], ['r2', 'top']].map(([k, w]) => ({ ...slot(k), what: n.diameter ? `d_${w}` : `r_${w}` }))) : S[d] ? [{ ...slot(d), what: (lib ? d === 'arg.d' : n.diameter) ? 'd' : 'r' }] : [];
+    return { kind: 'round', dims: S[h] ? { 2: { ...slot(h), what: 'side' } } : {}, all, ext: [[-R, R], [-R, R], like.center ? [-H / 2, H / 2] : [0, H]], mid: [true, true, !!like.center] };
+  }
+  if (like.type === 'sphere') {
+    const R = val(like.r) / (like.diameter ? 2 : 1);
+    return { kind: 'ball', dims: {}, all: lib ? [] : [{ ...slot('r'), what: n.diameter ? 'd' : 'r' }], ext: [0, 1, 2].map(() => [-R, R]), mid: [true, true, true] };
+  }
+  if (n.type === 'torus') {
+    const R = val(n.r) + val(n.r2), q = val(n.r2);
+    return { kind: 'ball', dims: {}, all: [{ ...slot('r'), what: 'ring_r' }, { ...slot('r2'), what: 'tube_r' }], ext: [[-R, R], [-R, R], [-q, q]], mid: [true, true, true] };
+  }
+  if ((n.type === 'prism' || n.type === 'revolve') && !n.choice && !n.twist && !n.scaleTop && !n.offset) {
+    const pr = n.profile ? M.findProfile(p, n.profile) : { points: n.points };
+    if (!pr) return null;
+    const P = pr.points.map((q) => [val(q[0]), val(q[1])]), b = [0, 1].map((k) => [Math.min(...P.map((q) => q[k])), Math.max(...P.map((q) => q[k]))]);
+    if (n.type === 'revolve') { const r = b[0][1]; return { kind: 'ball', dims: {}, all: [], ext: [[-r, r], [-r, r], b[1]], mid: [true, true, false] }; }
+    const H = val(n.h);
+    return { kind: 'outline', dims: { 2: { ...slot('h'), what: 'side' } }, all: [], ext: [...b, n.center ? [-H / 2, H / 2] : [0, H]], mid: [near(b[0][0], -b[0][1]), near(b[1][0], -b[1][1]), !!n.center] };
+  }
+  return null;
+}
+
+/** The number in a place like 3, or 3 + i * pitch: { get, set, v } or null. */
+function constantOf(list, k) {
+  const e = list[k];
+  if (isNum(e)) return { v: e.v, set: (t) => { list[k] = parse(t); } };
+  if (e.t === 'bin' && (e.op === '+' || e.op === '-') && isNum(e.a)) return { v: e.a.v, set: (t) => { const q = parse(t); list[k] = { ...e, a: q }; } };
+  return null;
+}
+
+/**
+ * The pieces below `top` that only unions, differences, groups and loops hold, without
+ * turning them: [{ node, chain, cut, list, piece, axes, lo, hi }] (lo, hi in the axes of top).
+ */
+function piecesOf(p, top) {
+  const out = [], zero = (l) => l.every((e) => isNum(e) && e.v === 0);
+  const rec = (n, chain, cut, list) => {
+    if (!n.visible || (n.modifier && n.modifier !== '#') || n.condition) return;
+    if (n.children) {
+      if (n.type === 'for') { if (!zero(n.rotate) && n.children.length) { rec(n.children[0], [...chain, n, null], cut, n.children); return; } } else if (!['union', 'difference', 'group'].includes(n.type) || (n !== top && !(zero(n.translate) && zero(n.rotate)))) return;
+      if (n.type === 'for') { n.children.forEach((c, i) => rec(c, i ? [...chain, n, null] : [...chain, n], cut, n.children)); return; }
+      n.children.forEach((c, i) => rec(c, chain, n.type === 'difference' && i ? !cut : cut, n.children));
+      return;
+    }
+    const piece = pieceOf(p, n);
+    if (!piece || !n.rotate.every((e) => isNum(e))) return;
+    const axes = axesOf(n.rotate.map((e) => e.v));
+    const x = { node: n, chain: [...chain.filter(Boolean), n], loose: !chain.includes(null) && !!axes, cut, list, piece, axes };
+    out.push(x);
+  };
+  rec(top, [], false, null);
+  return out;
+}
+
+/** Where a piece is along world axis k: { lo, hi } (of its first place in a loop), and the number that says so. */
+function spanOf(x, k) {
+  const { j, s } = x.axes[k], [a, b] = x.piece.ext[j];
+  let at = 0, slot = null, bad = false;
+  for (const n of x.chain) {
+    const c = constantOf(n.translate, k);
+    if (!c) { if (references(n.translate[k]).size && !(n.type === 'for')) bad = true; if (n.type === 'for') { const e = n.translate[k]; if (!(e.t === 'bin' && ['*', '/'].includes(e.op))) bad = true; else x.spread = { ...(x.spread || {}), [k]: true }; } continue; }
+    at += c.v;
+    if (c.v !== 0 && slot && slot.v !== 0) bad = true; // two numbers for one place
+    if (!slot || c.v !== 0) slot = c;
+  }
+  return { lo: at + (s > 0 ? a : -b), hi: at + (s > 0 ? b : -a), slot: bad ? null : slot, s, j };
+}
+
+// ---------------------------------------------------------------- holes of the main outline
+
+/** The holes in the outline of the main solid become cuts of their own: they can be placed, shared, repeated. */
+function splitHoles(p, top, body) {
+  const n = body.node, pr = n.type === 'prism' && n.profile ? M.findProfile(p, n.profile) : null;
+  if (!pr || !pr.holes?.length || n.choice || n.twist || n.scaleTop || n.offset || n.center || !isNum(n.h) || ![...n.translate, ...n.rotate].every(isNum) || M.profileUsers(p, pr.name).nodes.length > 1) return 0;
+  if (!pr.holes.every((x) => x.points.every((q) => isNum(q[0]) && isNum(q[1])))) return 0;
+  const m = G.nodeMatrix(n.translate.map((e) => e.v), n.rotate.map((e) => e.v)), holes = pr.holes;
+  delete pr.holes;
+  const D = M.wrap(p, [n.id], 'difference');
+  D.name = `${n.name} with its holes`;
+  for (const x of holes) {
+    const low = [0, 1].map((k) => Math.min(...x.points.map((q) => q[k].v)));
+    const q = M.addProfile(p, M.freeName(p, 'cut_outline'), x.points.map((v) => [num(tidy(v[0].v - low[0])), num(tidy(v[1].v - low[1])), ...(v[2] ? [v[2]] : [])]));
+    if (x.res || pr.res) q.res = { ...(x.res || pr.res) };
+    const c = M.makeNode(p, 'prism');
+    delete c.points;
+    Object.assign(c, { name: 'Cut outline', profile: q.name, center: false, h: num(tidy(n.h.v + 2)), rotate: n.rotate.map((e) => ({ ...e })), translate: G.applyPoint(m, [low[0], low[1], -1]).map((v) => num(tidy(v))) });
+    D.children.push(c);
+  }
+  return holes.length;
+}
+
+// ---------------------------------------------------------------- equal outlines
+
+/** One profile for outlines that are the same, also turned or mirrored. Returns how many went. */
+function mergeProfiles(p, top) {
+  let gone = 0;
+  const used = [...M.walk([top])].map(({ node }) => node).filter((n) => n.type === 'prism' && n.profile && !n.choice && !n.twist && !n.scaleTop && !n.offset && !n.center && isNum(n.h) && [...n.translate, ...n.rotate].every(isNum));
+  const names = [...new Set(used.map((n) => n.profile))];
+  for (const name of names) {
+    const pr = M.findProfile(p, name), i = (p.profiles || []).indexOf(pr);
+    if (!pr || i < 1) continue;
+    const plain = (l) => l.every((q) => isNum(q[0]) && isNum(q[1])), val = (l) => l.map((q) => [q[0].v, q[1].v, ...(q[2] ? [q[2]] : [])]);
+    if (![pr.points, ...(pr.holes || []).map((h) => h.points)].every(plain)) continue;
+    const users = used.filter((n) => n.profile === name);
+    if (users.length !== M.profileUsers(p, name).nodes.length) continue;
+    const low = [0, 1].map((k) => Math.min(...pr.points.map((q) => q[k].v)));
+    const back = (l) => val(l).map((q) => [q[0] - low[0], q[1] - low[1], ...q.slice(2)]);
+    let all = true;
+    const done = users.map((n) => {
+      const k = knownProfile({ ...p, profiles: p.profiles.slice(0, i) }, { shape: 'prism', X: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], zero: low, lo: 0, h: n.h.v, points: back(pr.points), holes: (pr.holes || []).map((h) => back(h.points)) });
+      if (!k) { all = false; return null; }
+      const m = G.multiply(G.nodeMatrix(n.translate.map((e) => e.v), n.rotate.map((e) => e.v)), placement(k.pr).world);
+      return () => { n.profile = k.profile.name; n.translate = [m[12], m[13], m[14]].map((v) => num(tidy(v))); n.rotate = G.eulerFromMatrix(m).map((v) => num(tidy(v, 3) === -180 ? 180 : tidy(v, 3))); };
+    });
+    if (!all) continue;
+    done.forEach((f) => f());
+    if (!M.profileUsers(p, name).nodes.length && !M.profileUsers(p, name).inFile) M.deleteProfile(p, name);
+    gone++;
+  }
+  return gone;
+}
+
+// ---------------------------------------------------------------- loops
+
+/** What makes two pieces the same but for their place. */
+const alikeKey = (n) => JSON.stringify(n, (k, v) => (['id', 'name', 'locked', 'note'].includes(k) ? undefined : k === 'translate' && v === n.translate ? undefined : v));
+
+/**
+ * Pieces of one list that are alike become loops: mirrored about the middle `mid` of the
+ * body, evenly in a row, or two next to each other. Returns the loops:
+ * [{ node, k, type: 'pair' | 'row' | 'close', v, n, first }] and leaves plain numbers in them.
+ */
+function makeLoops(p, top, body, mids, notes) {
+  const loops = new Map();
+  for (let pass = 0; pass < 6; pass++) {
+    const all = piecesOf(p, top).filter((x) => x.loose && x !== body && x.node !== body.node);
+    // the outermost node of each piece that this function may repeat
+    const items = all.map((x) => ({ x, n: x.chain[0] })).filter(({ x, n }) => n.translate.every(isNum) || loops.has(n.id));
+    const lists = new Map();
+    for (const it of items) {
+      const l = listOf(p, it.n.id);
+      if (!l || (l.parent?.type === 'difference' && l.index === 0)) continue;
+      it.parent = l.list;
+      const key = `${l.parent ? l.parent.id : 0}|${alikeKey(it.n)}`;
+      if (!lists.has(key)) lists.set(key, []);
+      if (!lists.get(key).some((q) => q.n === it.n)) lists.get(key).push(it);
+    }
+    let did = false;
+    const at = (it) => [0, 1, 2].map((k) => (isNum(it.n.translate[k]) ? it.n.translate[k].v : null));
+    const best = [];
+    for (const group of lists.values()) {
+      if (group.length < 2) continue;
+      for (let k = 0; k < 3; k++) {
+        const lines = new Map();
+        for (const it of group) {
+          const t = at(it);
+          if (t[k] === null) continue;
+          const key = t.map((v, q) => (q === k ? '' : v === null ? print(it.n.translate[q]) : Math.round(v * 500))).join();
+          if (!lines.has(key)) lines.set(key, []);
+          lines.get(key).push({ it, v: t[k], c: (({ lo, hi }) => (lo + hi) / 2)(spanOf(it.x, k)), size: (({ lo, hi }) => hi - lo)(spanOf(it.x, k)) });
+        }
+        for (const line of lines.values()) {
+          if (line.length < 2) continue;
+          line.sort((a, b) => a.v - b.v);
+          const n = line.length, gap = (line[n - 1].v - line[0].v) / (n - 1);
+          if (gap < 0.05) continue; // (one on the other)
+          if (n > 2 && line.every((q, i) => near(q.v, line[0].v + i * gap, 0.011))) { best.push({ k, type: 'row', of: line, gap, rank: 100 + n }); continue; }
+          for (const a of line) { const b = line.find((q) => q.v > a.v && near(q.c - mids[k], mids[k] - a.c, 0.011)); if (b && b.v - a.v > 0.05) best.push({ k, type: 'pair', of: [a, b], gap: b.v - a.v, rank: 50 }); }
+          for (let i = 0; i + 1 < n; i++) if (line[i + 1].v - line[i].v > 0.05 && line[i + 1].v - line[i].v < 3 * line[i].size) best.push({ k, type: 'close', of: [line[i], line[i + 1]], gap: line[i + 1].v - line[i].v, rank: 40 - (line[i + 1].v - line[i].v) / 1e4 });
+        }
+      }
+    }
+    const taken = new Set();
+    for (const b of best.sort((x, y) => y.rank - x.rank)) {
+      const nodes = b.of.map((q) => q.it.n);
+      if (nodes.some((n) => taken.has(n.id))) continue;
+      nodes.forEach((n) => taken.add(n.id));
+      const [first, ...others] = nodes, own = b.of[0].v - b.of[0].c, n = nodes.length;
+      const [L] = M.wrapLoops(p, [first.id], 1, 'ijk'.slice(0, 3), 'xyz');
+      const inside = (q) => [...M.walk([q])].map(({ node }) => node).filter((q2) => !q2.children).map((q2) => q2.id), mine = inside(first);
+      for (const o of others) inside(o).forEach((g, i) => { if (mine[i] !== undefined) notes.gone[mine[i]] = [...(notes.gone[mine[i]] || []), g, ...(notes.gone[g] || [])]; });
+      M.remove(p, others.map((q) => q.id));
+      const mean = b.of.reduce((s, q) => s + q.c, 0) / n, mid = near(mean, mids[b.k], 0.011) ? mids[b.k] : mean;
+      Object.assign(L, { name: `${first.name} × ${n}`, translate: [num(0), num(0), num(0)], rotate: [num(0), num(0), num(0)] });
+      // the piece keeps the way from its middle to its origin, the loop has the places
+      for (let q = 0; q < 3; q++) if (q !== b.k && isNum(first.translate[q])) { L.translate[q] = first.translate[q]; first.translate[q] = num(0); }
+      first.translate[b.k] = num(tidy(own));
+      const odd = n % 2, half = (n - 1) / 2;
+      if (n === 2) Object.assign(L, { mode: 'range', start: num(-1), end: num(1), step: num(2) });
+      else if (odd) Object.assign(L, { mode: 'range', start: num(-half), end: num(half), step: num(1) });
+      else Object.assign(L, { mode: 'range', start: num(0), end: num(n - 1), step: num(1) });
+      const base = tidy(odd || n === 2 ? mid : mean - half * b.gap), step = n === 2 ? tidy(b.gap / 2) : tidy(b.gap);
+      L.translate[b.k] = parse(base ? `${base} + ${L.variable} * ${step}` : `${L.variable} * ${step}`);
+      loops.set(L.id, { node: L, piece: first, own: tidy(own), k: b.k, type: b.type, n, v: step, base, centred: near(mean, mids[b.k], 0.011), size: b.of[0].size });
+      notes.loops += 1; notes.merged += n - 1;
+      did = true;
+    }
+    if (!did) break;
+  }
+  return loops;
+}
+
+/** Move all of a list by D, in the plain numbers of its pieces; false (and nothing done) when they are not plain. */
+function shift(list, D) {
+  const todo = [], still = (n) => [...n.translate, ...n.rotate].every((e) => isNum(e) && e.v === 0);
+  const rec = (n) => {
+    if (n.children && n.type !== 'for' && ['union', 'difference', 'intersection', 'group', 'hull'].includes(n.type) && still(n)) return n.children.every(rec);
+    return D.every((d, k) => {
+      if (!d) return true;
+      if (isNum(n.translate[k])) { todo.push(() => { n.translate[k] = num(tidy(n.translate[k].v + d)); }); return true; }
+      if (n.type !== 'for') return false;
+      const c = constantOf(n.translate, k);
+      todo.push(() => { if (c) c.set(String(tidy(c.v + d))); else n.translate[k] = parse(`${tidy(d)} + ${print(n.translate[k])}`); });
+      return true;
+    });
+  };
+  if (!list.every(rec)) return false;
+  todo.forEach((t) => t());
+  return true;
+}
+
+function listOf(p, id) { try { return M.find(p, id); } catch { return null; } }
+
+// ---------------------------------------------------------------- the parameters
+
+const WORDS = { box: ['block', 'pocket'], round: ['boss', 'hole'], ball: ['ball', 'hollow'], outline: ['block', 'cut'] };
+
+/** A name for the parameters of a piece: from the name it was given, else what it is. */
+function baseOf(x) {
+  const t = x.node.name.replace(/[\d.×]+/g, ' ').trim().toLowerCase().replace(/[^a-z]+/g, '_').replace(/^_+|_+$/g, '');
+  const plain = /^(cube|cylinder|sphere|torus|prism|revolved|revolve|library_shape|outline|cut_outline|turned_part|rounded_cube|rounded_cylinder|regular_prism|)$/;
+  return plain.test(t) ? WORDS[x.piece.kind][x.cut ? 1 : 0] : t;
+}
+
+/**
+ * Relate the numbers of the object `id` of project `p0` to each other, in a copy.
+ * opts: { names: { key: name }, skip: Set of keys, loops, profiles, centre: the main solid to the
+ * middle of the bed, with everything }. Returns
+ * { project, id, pieces: [{ key, ids, base, cut, text, params: [name] }], params: [{ name, value,
+ * uses }], start: the project apart() compares the result with, notes: { holes: of the main outline
+ * made cuts, loops, merged, profiles, moved: [x, y, z] | null } } or null when there is nothing to relate.
+ */
+export function relate(p0, id, { names = {}, skip = new Set(), loops = true, profiles = true, centre = true } = {}) {
+  const p = JSON.parse(JSON.stringify(p0)), top = M.pathTo(p, id)[0];
+  if (!top) return null;
+  const notes = { loops: 0, merged: 0, profiles: 0, moved: null, gone: {} }, list0 = p.params.map((q) => q.name);
+  // the main solid: the largest
+  const volume = (x) => x.piece.ext.reduce((s, [a, b]) => s * (b - a), 1), largest = () => piecesOf(p, M.pathTo(p, id)[0]).filter((x) => x.loose && !x.cut && x.chain.length === 1 && x.piece.kind !== 'ball').reduce((a, b) => (!a || volume(b) > volume(a) * 1.0001 ? b : a), null);
+  let body = largest();
+  if (!body) return null;
+  notes.holes = splitHoles(p, top, body);
+  const start = notes.holes ? JSON.parse(JSON.stringify(p)) : p0; // (what the result is compared with)
+  if (profiles) notes.profiles = mergeProfiles(p, M.pathTo(p, id)[0]);
+  body = largest();
+  if (centre) {
+    const l = Math.min(...piecesOf(p, top).filter((x) => x.loose && !x.cut).map((x) => spanOf(x, 2).lo)), D = [0, 1].map((k) => { const s = spanOf(body, k); return tidy(-(s.lo + s.hi) / 2); }).concat(tidy(-l));
+    if (D.some((v) => Math.abs(v) > EPS) && shift(p.root, D)) { notes.moved = D; body = largest(); }
+  }
+  const B = [0, 1, 2].map((k) => spanOf(body, k)), mids = B.map((s) => tidy((s.lo + s.hi) / 2, 5));
+  const made = loops ? makeLoops(p, M.pathTo(p, id)[0], body, mids, notes) : new Map();
+
+  // parameters: the same value for the same kind of thing is one
+  const shared = new Map(), params = new Map(), bases = new Map();
+  const free = (n) => !validateName(n, M.varList(p)) && !M.loopVars(p).includes(n);
+  const give = (piece, what, v, kind, share = true) => {
+    v = tidy(v);
+    const key = `${kind}|${what}|${v}`;
+    let name = share ? shared.get(key) : null;
+    if (!name) {
+      name = `${piece.base}_${what}`;
+      for (let i = 2; !free(name); i++) name = `${piece.base}_${what}_${i}`;
+      M.addParam(p, name, num(v));
+      if (share) shared.set(key, name);
+      params.set(name, { name, value: v, uses: 0 });
+    }
+    params.get(name).uses++;
+    if (!piece.params.includes(name)) piece.params.push(name);
+    return name;
+  };
+  const baseName = (key, want) => {
+    if (names[key]) return names[key];
+    const ok = (b) => ![...bases.values()].includes(b) && !p.params.some((q) => q.name === b || q.name.startsWith(`${b}_`));
+    let b = want;
+    for (let i = 2; !ok(b); i++) b = `${want}${i}`;
+    return b;
+  };
+  const pieces = [];
+
+  // ---- the body
+  const main = { key: 'body', ids: [body.node.id], cut: false, params: [], base: '' };
+  main.base = baseName('body', 'body');
+  bases.set('body', main.base);
+  const f = (v) => String(tidy(v, 2));
+  main.text = `main solid, ${B.map((s) => f(s.hi - s.lo)).join(' × ')}`;
+  pieces.push(main);
+  const useBody = !skip.has('body'), size = [null, null, null]; // text of each size
+  if (useBody) {
+    const pc = body.piece;
+    if (pc.kind === 'outline' && [0, 1].every((j) => near(pc.ext[j][0], 0))) stretch(p, body, size, (w, v) => give(main, w, v, 'body', false));
+    if (pc.kind === 'round') {
+      const w = [0, 1, 2].find((k) => body.axes[k].j === 2), d = pc.all.find((s) => s.what === 'd' || s.what === 'r');
+      if (d && isNum(d.get())) { const nm = give(main, d.what, d.v, 'body', false); d.set(parse(nm)); for (let k = 0; k < 3; k++) if (k !== w) size[k] = d.what === 'd' ? nm : `2 * ${nm}`; }
+      if (pc.dims[2] && isNum(pc.dims[2].get())) { size[w] = give(main, 'h', pc.dims[2].v, 'body', false); pc.dims[2].set(parse(size[w])); }
+    } else {
+      for (let k = 0; k < 3; k++) {
+        const s = pc.dims[body.axes[k].j];
+        if (s && isNum(s.get())) { size[k] = give(main, AX[k], s.v, 'body', false); s.set(parse(size[k])); }
+      }
+    }
+  }
+  /** The body along k, as text: its lower face, middle, upper face. */
+  const E = B.map((s, k) => {
+    const L = tidy(s.lo), S = size[k], m = mids[k];
+    if (!S) return { lo: String(L), mid: String(tidy(m)), hi: String(tidy(s.hi)) };
+    if (near(m, 0)) return { lo: `-${S} / 2`, mid: '0', hi: `${S} / 2` };
+    if (near(s.lo, 0)) return { lo: '0', mid: `${S} / 2`, hi: S };
+    return { lo: String(L), mid: `${L} + ${S} / 2`, hi: `${L} + ${S}` };
+  });
+  if (useBody) B.forEach((s, k) => {
+    if (!s.slot || !size[k]) return;
+    const m = body.piece.mid[s.j], t = m ? E[k].mid : s.s > 0 ? (near(body.piece.ext[s.j][0], 0) ? E[k].lo : null) : near(body.piece.ext[s.j][0], 0) ? E[k].hi : null;
+    if (t !== null) s.slot.set(t);
+  });
+
+  // ---- the other pieces, those alike together
+  const rest = piecesOf(p, M.pathTo(p, id)[0]).filter((x) => x.node.id !== body.node.id), sorts = new Map();
+  for (const x of rest) {
+    const { translate, ...own } = x.node; // (what it is, not where)
+    void translate;
+    const key = `${x.cut}|${alikeKey(own)}`;
+    if (!sorts.has(key)) sorts.set(key, []);
+    sorts.get(key).push(x);
+  }
+  const sideWord = ['from_side', 'from_end', null];
+  for (const l of sorts.values()) {
+    const x0 = l[0], key = `n${x0.node.id}`, me = { key, ids: l.flatMap((x) => [x.node.id, ...(notes.gone[x.node.id] || [])]), cut: x0.cut, params: [] };
+    me.base = baseName(key, baseOf(x0));
+    bases.set(key, me.base);
+    const e = x0.piece.ext.map(([a, b]) => b - a), kind = `${x0.piece.kind}|${x0.cut}`;
+    const times = l.reduce((s, x) => s + x.chain.filter((c) => c.type === 'for').reduce((q, c) => q * countOf(p, c), 1), 0);
+    me.text = `${x0.node.name}: ${x0.cut ? 'cut' : 'solid'}, ${x0.piece.kind === 'round' || x0.piece.kind === 'ball' ? `Ø ${f(e[0])}${x0.piece.kind === 'round' ? ` × ${f(e[2])}` : ''}` : e.map(f).join(' × ')}${times > 1 ? `, ${times} of them` : ''}`;
+    pieces.push(me);
+    if (skip.has(key)) continue;
+    const sized = new Map(); // node.j → text once written
+    for (const x of l) {
+      for (const s of x.piece.all) if (isNum(s.get())) s.set(parse(give(me, s.what, s.v, kind)));
+      const spans = x.loose ? [0, 1, 2].map((k) => spanOf(x, k)) : null;
+      for (let k = 0; k < 3; k++) {
+        const j = spans ? spans[k].j : k, dim = x.piece.dims[j], open = dim && isNum(dim.get());
+        let S = null; // text of the size along k
+        const write = (t) => { S = t; dim.set(parse(t)); sized.set(`${x.node.id}.${j}`, t); };
+        const word = x.piece.kind === 'round' || x.piece.kind === 'outline' ? (x.cut ? 'depth' : 'h') : spans ? AX[k] : AX[j];
+        if (!spans) { if (open) write(give(me, word, dim.v, kind)); continue; }
+        const { lo, hi, slot, s } = spans[k], b = B[k], total = hi - lo, mid = (lo + hi) / 2, known = size[k], centred = near(mid, mids[k], 0.011), anchored = x.piece.mid[j];
+        const loop = x.chain.map((n) => made.get(n.id)).find((q) => q && q.k === k);
+        /** Write the place: the text of its lower face, middle and upper face; whichever its origin is. */
+        const put = (L, C, H) => {
+          if (loop) return; // (in the loop, below)
+          if (!slot) return;
+          let t = anchored ? C : s > 0 ? (near(x.piece.ext[j][0], 0) ? L : null) : near(x.piece.ext[j][0], 0) ? H : null;
+          if (t === null) return;
+          if (t === '0' && near(slot.v, 0)) return;
+          slot.set(t);
+        };
+        const width = () => S || String(tidy(total)), halfOf = half;
+        const under = b.lo - lo, over = hi - b.hi;
+        if (loop) {
+          // the loop has the places; the pitch, or how far from the edges
+          if (open) write(give(me, word, dim.v, kind));
+          const c = x.piece.kind === 'round' || x.piece.kind === 'ball', far = loop.v, edge = (b.hi - b.lo) / 2 - far - (c ? 0 : total / 2);
+          const L = loop.node, v = L.variable, w = sideWord[k];
+          const start = loop.base ? tidy(loop.base) : 0;
+          let step, from = start ? String(start) : '';
+          if (loop.type !== 'close' && loop.n === 2 && loop.centred && known && w && edge >= 0 && edge < far) step = `(${known} / 2 - ${give(me, w, edge, kind)}${c ? '' : ` - ${halfOf(width())}`})`;
+          else if (loop.n === 2) step = `${give(me, `pitch${countLoops(x, made) > 1 ? `_${AX[k]}` : ''}`, 2 * far, kind)} / 2`;
+          else {
+            const pitch = give(me, `pitch${countLoops(x, made) > 1 ? `_${AX[k]}` : ''}`, far, kind), count = give(me, `count${countLoops(x, made) > 1 ? `_${AX[k]}` : ''}`, loop.n, `${kind}|${k}`);
+            step = pitch;
+            if (loop.n % 2) { L.start = parse(`-(${count} - 1) / 2`); L.end = parse(`(${count} - 1) / 2`); } else if (loop.centred) { L.start = parse(`-(${count} - 1) / 2`); L.end = parse(`(${count} - 1) / 2`); from = E[k].mid === '0' ? '' : E[k].mid; } else L.end = parse(`${count} - 1`);
+          }
+          if (loop.centred && (loop.n === 2 || loop.n % 2)) from = E[k].mid === '0' ? '' : E[k].mid;
+          else if (!(loop.centred && loop.n > 2) && start && known) { const a = start - b.lo, z = b.hi - start, w2 = w || 'from_bottom'; from = a <= z ? plus(E[k].lo, give(me, `middle_${w2}`, a, kind)) : minus(E[k].hi, give(me, `middle_${w2}`, z, kind)); }
+          L.translate[k] = parse(add0(from ? `${from} + ${v} * ${step}` : `${v} * ${step}`, loop.own));
+          loop.piece.translate[k] = num(0);
+          continue;
+        }
+        if (x.spread && x.spread[k]) { if (open) write(give(me, word, dim.v, kind)); continue; } // (a loop there was already, about the middle)
+        if (x.cut && open && known && under > EPS && over > EPS && under < 5 && over < 5) { // right through
+          write(add0(known, under + over));
+          const L = add0(E[k].lo, -under), H = add0(E[k].hi, over);
+          put(L, near(under, over) ? E[k].mid : add0(E[k].mid, (over - under) / 2), H);
+        } else if (x.cut && open && known && near(over, 1, 0.011) && under < -EPS) { // open above: a depth
+          const d = give(me, 'depth', total - over, `${kind}|depth`);
+          write(add0(d, over));
+          put(`${E[k].hi} - ${d}`, add0(`${E[k].hi} - ${d} / 2`, over / 2), add0(E[k].hi, over));
+        } else if (x.cut && open && known && near(under, 1, 0.011) && over < -EPS) { // open below
+          const d = give(me, 'depth', total - under, `${kind}|depth`);
+          write(add0(d, under));
+          put(add0(E[k].lo, -under), add0(plus(E[k].lo, `${d} / 2`), -under / 2), plus(E[k].lo, d));
+        } else {
+          const flushLo = near(lo, b.lo), flushHi = near(hi, b.hi);
+          if (open) write(known && flushLo && flushHi ? known : give(me, word, dim.v, kind));
+          const W = width(), h2 = halfOf(W);
+          if (!known) continue;
+          if (centred) put(minus(E[k].mid, h2), E[k].mid, plus(E[k].mid, h2));
+          else if (flushLo) put(E[k].lo, plus(E[k].lo, h2), plus(E[k].lo, W));
+          else if (flushHi) put(minus(E[k].hi, W), minus(E[k].hi, h2), E[k].hi);
+          else {
+            // from the nearest edge: the middle of round things, the nearest face of others
+            const c = k < 2 && (x.piece.kind === 'round' || x.piece.kind === 'ball') && x.axes[k].j < 2 || x.piece.kind === 'ball';
+            const a = (c ? mid : lo) - b.lo, z = b.hi - (c ? mid : hi), low = Math.abs(a) <= Math.abs(z), d = low ? a : z;
+            const w = sideWord[k] || (low ? 'from_bottom' : 'from_top');
+            const nm = give(me, d < 0 ? w.replace('from', 'beyond') : w, Math.abs(d), kind);
+            if (low) { const q = d < 0 ? minus(E[k].lo, nm) : plus(E[k].lo, nm); if (c) put(minus(q, h2), q, plus(q, h2)); else put(q, plus(q, h2), plus(q, W)); }
+            else { const q = d < 0 ? plus(E[k].hi, nm) : minus(E[k].hi, nm); if (c) put(minus(q, h2), q, plus(q, h2)); else put(minus(q, W), minus(q, h2), q); }
+          }
+        }
+      }
+    }
+  }
+  const fresh = p.params.filter((q) => !list0.includes(q.name)).map((q) => params.get(q.name));
+  if (!fresh.length && !notes.loops && !notes.profiles) return null;
+  return { project: p, start, id, pieces, params: fresh, notes };
+}
+
+const countLoops = (x, made) => x.chain.filter((n) => made.has(n.id)).length;
+function countOf(p, L) { try { return M.loopValues(L, (e) => M.valueOf(p, e)).length || 1; } catch { return 1; } }
+
+/** The outline of the body follows its size: what is beyond the middle is written from the far side. */
+function stretch(p, body, size, give) {
+  const n = body.node, pr = M.findProfile(p, n.profile);
+  if (!pr || pr.holes?.length || M.profileUsers(p, pr.name).nodes.length > 1 || !pr.points.every((q) => isNum(q[0]) && isNum(q[1]))) return;
+  let round = null;
+  if (M.isCurved(pr)) { // (a curve has plain numbers only)
+    const v = pr.points.map((q) => [q[0].v, q[1].v]), r = [...new Set(pr.points.map((q) => q[2] || ''))];
+    const square = v.length === 4 && v.every((q, i) => { const b = v[(i + 1) % 4]; return near(q[0], b[0]) !== near(q[1], b[1]); });
+    if (square && r.length === 1 && /^r[\d.]+$/.test(r[0])) { round = +r[0].slice(1); pr.points = pr.points.map((q) => [q[0], q[1]]); delete pr.res; } else M.bakeCurves(p, pr.name);
+  }
+  if (pr.points.length > 200) return;
+  const e = [0, 1].map((k) => body.piece.ext[k]);
+  // the world axis of the outline's own x and y
+  const w = [0, 1].map((j) => [0, 1, 2].find((k) => body.axes[k].j === j)), W = e.map(([, b]) => b);
+  const away = (v, k) => tidy(v > W[k] / 2 ? W[k] - v : v), corner = new Map();
+  for (const q of pr.points) for (const k of [0, 1]) { const a = away(q[k].v, k); if (a > 0 && a < 0.45 * W[k]) corner.set(a, (corner.get(a) || 0) + 1); }
+  const [c] = [...corner].sort((a, b) => b[1] - a[1]), cut = c && c[1] >= 6 ? c[0] : null; // the same at all corners
+  const names = [0, 1].map((k) => size[w[k]] || (size[w[k]] = give(['x', 'y', 'z'][w[k]], W[k]))), nc = round ? give('corner', round) : cut ? give('corner', cut) : null;
+  if (round) { // a plain rectangle, smaller by the radius, and offset(r = …)
+    n.offset = { mode: 'r', v: parse(nc) };
+    pr.points = pr.points.map((q) => [0, 1].map((k) => parse(q[k].v < W[k] / 2 ? nc : `${names[k]} - ${nc}`)));
+    return;
+  }
+  for (const q of pr.points) for (const k of [0, 1]) {
+    const v = q[k].v, a = away(v, k), t = a === 0 ? '' : a === cut ? nc : String(a);
+    if (near(v, W[k] / 2)) q[k] = parse(`${names[k]} / 2`);
+    else if (v > W[k] / 2) q[k] = parse(t ? `${names[k]} - ${t}` : names[k]);
+    else if (a === cut) q[k] = parse(nc);
+  }
+}
+
+// ---------------------------------------------------------------- the same solid?
+
+/** What says where a piece is: its box, the middle of its surface, and (last) its area. */
+function print3(i) {
+  const P = i.mesh.positions, I = i.mesh.indices, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], m = [0, 0, 0], V = [];
+  let area = 0;
+  for (let k = 0; k < P.length; k += 3) { const v = G.applyPoint(i.world, [P[k], P[k + 1], P[k + 2]]); V.push(v); for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], v[a]); hi[a] = Math.max(hi[a], v[a]); } }
+  const n = I ? I.length : V.length, at = (k) => V[I ? I[k] : k];
+  for (let k = 0; k < n; k += 3) {
+    const [a, b, c] = [at(k), at(k + 1), at(k + 2)], u = b.map((v, q) => v - a[q]), w = c.map((v, q) => v - a[q]);
+    const s = Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]) / 2;
+    area += s;
+    for (let q = 0; q < 3; q++) m[q] += (s * (a[q] + b[q] + c[q])) / 3;
+  }
+  return { role: i.role, v: [...lo, ...hi, ...m.map((x) => x / (area || 1))], area };
+}
+
+/** Do two projects draw the same pieces in the same places? The largest difference (mm), or Infinity. */
+export function apart(p, q, opts = {}, moved = null) {
+  const read = (x) => { const s = M.evaluateScene(x, opts); return { bad: s.errors.length, l: s.instances.filter((i) => i.mesh && i.visible && i.node.modifier !== '%').map(print3) }; };
+  const a = read(p), b = read(q);
+  if (moved) for (const x of a.l) x.v = x.v.map((v, k) => v + moved[k % 3]);
+  if (b.bad > a.bad || a.l.length !== b.l.length) return Infinity;
+  let worst = 0;
+  const left = [...b.l];
+  for (const x of a.l) {
+    let best = -1, d = Infinity;
+    left.forEach((y, i) => { if (y.role !== x.role || Math.abs(y.area - x.area) > 0.01 * x.area) return; const e = Math.max(...x.v.map((v, k) => Math.abs(v - y.v[k]))); if (e < d) { d = e; best = i; } });
+    if (best < 0) return Infinity;
+    left.splice(best, 1);
+    worst = Math.max(worst, d);
+  }
+  return worst;
+}

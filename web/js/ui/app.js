@@ -25,6 +25,7 @@ import { detectOpenscad, scheduleCheck } from './openscad.js';
 import { $, APP_VERSION, DEFAULT_PREFS, app } from './state.js';
 import { measuresAfterChange, setupMeasures } from './measure.js';
 import { rebuildAfterChange, setupRebuild } from './rebuild.js';
+import { relateAfterChange } from './relate.js';
 import { changed, finishAxisSnap, finishFaceSnap, finishLayFlat } from './tools.js';
 
 
@@ -89,6 +90,7 @@ app.refresh = function refresh() {
   app.viewport.update(app.scene, app.selection, gizmoTarget());
   measuresAfterChange();
   rebuildAfterChange();
+  relateAfterChange();
   for (const id of ['left', 'params-panel']) $(id).classList.toggle('locked', !!app.manual);
   updateButtons();
   updateTitle();
@@ -230,6 +232,7 @@ export async function start() {
   });
   setupMeasures();
   setupRebuild();
+  app.sceneSources = () => ({ importMesh, libMesh, wasm: app.manifold, fileData });
   bindUi();
   bindGutters();
   app.menubar = new MenuBar($('menus'), menus, { run: (cmd, item) => app.run(cmd, item), enabled: (cmd) => app.enabled(cmd), desktop: B.isDesktop, desktopOnly: (what) => desktopDialog(what) });

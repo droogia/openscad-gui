@@ -21,6 +21,7 @@ import { patternDialog } from './patterns.js';
 import { $, APP_VERSION, DEFAULT_PREFS, app } from './state.js';
 import { faceSnap, layFlat, setSection, stopFaceSnap } from './tools.js';
 import { clearMeasures, measure, measureEscape, stopMeasure } from './measure.js';
+import { makeParametric, relateOn, stopRelate } from './relate.js';
 import { addTemplate, rebuild, rebuildEnter, rebuildEscape, stopRebuild } from './rebuild.js';
 
 // ---------------------------------------------------------------- menus
@@ -115,6 +116,7 @@ export function menus() {
       { cmd: 'toggleCenter', label: 'Face snap: centre too', check: () => p.snapCenter },
       { cmd: 'measure', icon: '⟷', label: 'Measure', key: 'M', detail: 'corners, edges, surfaces, holes' },
       { cmd: 'rebuild', icon: '⟐', label: 'STL rebuild', key: 'U', detail: 'primitives from the faces you click' },
+      { cmd: 'relate', icon: '𝑓', label: 'Make parametric…', detail: 'names for the numbers of an object, places from its edges' },
       { cmd: 'clearMeasures', label: 'Clear the measures' },
       '-',
       { cmd: 'moveUp', icon: '▲', label: 'Move up in the tree' },
@@ -286,6 +288,7 @@ export const COMMANDS = {
   guiCheatsheet: () => B.openCheatsheet().catch((e) => app.message('error', `Cheatsheet: ${e.message || e}`)),
   scadCheatsheet: () => B.openScadCheatsheet(app.prefs.cheatsheetUrl || DEFAULT_PREFS.cheatsheetUrl).catch((e) => app.message('error', `OpenSCAD cheatsheet: ${e.message || e}`)),
   exportSelection: () => exportSelection(),
+  relate: () => makeParametric(),
   toggleOverhang: () => setPref('overhangShow', !app.prefs.overhangShow),
   toggleTreeTypes: () => { setPref('treeTypes', app.prefs.treeTypes === false); app.refresh(); },
   isolate: () => isolate(),
@@ -459,7 +462,7 @@ export function bindUi() {
     // on the Profile tab, Ctrl+V lets the page's paste event look for a picture first (profile-editor.js)
     if (ctrl && !e.shiftKey && k === 'v') { if (activeTab() === 'profile') return; return run('paste'); }
     if (e.key === 'Delete') return run('delete');
-    if (e.key === 'Escape') { if (app.viewport.measureState?.tool === 'rebuild') rebuildEscape(); else if (app.viewport.measureState) measureEscape(); else if (app.viewport.snapState) stopFaceSnap(); else if (app.viewport.isolate) isolate(true); else app.select([]); return; }
+    if (e.key === 'Escape') { if (relateOn()) stopRelate(); else if (app.viewport.measureState?.tool === 'rebuild') rebuildEscape(); else if (app.viewport.measureState) measureEscape(); else if (app.viewport.snapState) stopFaceSnap(); else if (app.viewport.isolate) isolate(true); else app.select([]); return; }
     if (!ctrl && 'xyz'.includes(k) && k.length === 1 && app.viewport.snapState?.mode === 'axis') {
       if (!app.viewport.axisSnapToOrigin('xyz'.indexOf(k))) app.message('info', 'Axis snap: first click the selected object, then press X, Y or Z.');
       return;

@@ -13,6 +13,7 @@ import * as Rb from '../core/rebuild.js';
 import * as Pt from '../core/pattern.js';
 import * as Fm from '../core/formed.js';
 import { middles } from '../core/symmetry.js';
+import { makeParametric } from './relate.js';
 import * as Ol from '../core/outline.js';
 import { compareSteps, modelTris, solidsOf, Tree, worldTris } from '../core/compare.js';
 import { importMesh } from './imports.js';
@@ -662,7 +663,7 @@ export function panel() {
     h('div', { class: 'mp-filter' }, h('span', { text: 'Template:' }), mode('bed', 'Face on bed', 'Then click the face to lie on the bed'), mode('along', 'Along X / Y', 'Then click an upright face: the template turns until it is square to X or Y'),
       h('button', { title: 'Its symmetry (or, without one, the middle of its box) over the origin, the lowest point at Z = 0', onclick: () => { const i = infoOf(); if (!S.R || !i) return; const { D, words } = toMiddle(worldTris(i.mesh, i.world)); turn(D, 'Template: to the middle'); app.message('info', `Template: ${words}.`); } }, 'Centre'), shift('corner', 'Corner', 'A corner of its box at the origin'),
       h('button', { title: 'Where and how the STL file has it', onclick: () => app.commit('Template: as in the file', (p) => { const n = M.find(p, S.id).node; n.translate = [0, 0, 0].map(num); n.rotate = [0, 0, 0].map(num); }) }, 'As in file')),
-    h('div', { class: 'mp-now' }), card() || (S.R && !S.mode ? h('div', { class: 'rb-row' }, h('button', { onclick: findHoles, title: 'Lists the plain round holes along X, Y and Z that are not cut yet, to be ticked and cut together' }, 'Find the round holes…')) : ''),
+    h('div', { class: 'mp-now' }), card() || (S.R && !S.mode ? h('div', { class: 'rb-row' }, h('button', { onclick: findHoles, title: 'Lists the plain round holes along X, Y and Z that are not cut yet, to be ticked and cut together' }, 'Find the round holes…'), body() ? h('button', { onclick: makeParametric, title: 'When the part is finished: names for its numbers, places written from its edges, mirrored pieces as loops' }, 'Make parametric…') : '') : ''),
     h('div', { class: 'rb-row rb-foot' }, h('span', { text: 'Round to' }), pick('rebuildStep', [[0.1, '0.1 mm'], [0.05, '0.05'], [0.01, '0.01'], [0, 'as measured']], 'Sizes and places take the nearest multiple; where that is more than 0.02 mm off, 0.05 or 0.01 is used'),
       h('span', { class: 'grow' }),
       h('label', { title: 'Colours what differs from the template. When it is done again after a change: Preferences' }, h('input', { type: 'checkbox', checked: app.prefs.rebuildCompare ? true : null, onchange: (e) => { setPref('rebuildCompare', e.target.checked); compareSoon(); result(); } }), ' Compare'),
