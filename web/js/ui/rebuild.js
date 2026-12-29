@@ -12,6 +12,7 @@ import { recognise, surfaceOf, trisOf } from '../core/recognise.js';
 import * as Rb from '../core/rebuild.js';
 import * as Pt from '../core/pattern.js';
 import * as Fm from '../core/formed.js';
+import { middles } from '../core/symmetry.js';
 import * as Ol from '../core/outline.js';
 import { compareSteps, modelTris, solidsOf, Tree, worldTris } from '../core/compare.js';
 import { importMesh } from './imports.js';
@@ -60,6 +61,8 @@ function start(id) {
   app.viewport.measure = tool;
   app.viewport.startMeasure();
   app.viewport.measureState.tool = 'rebuild';
+  app.viewport.rebuilding = true; // no overhangs meanwhile
+  if (app.viewport.overhang?.on) app.refresh();
   syncToolButtons();
   app.syncMeasures?.();
   clearPick();
@@ -99,8 +102,28 @@ export async function addTemplate() {
     await new Promise((r) => { setTimeout(r, 100); });
   }
   if (!app.scene.nodes.get(node.id)?.mesh) app.refresh();
+  settle(node.id);
   app.viewport.fit();
   start(node.id);
+}
+
+/** The matrix that brings triangles to the middle of the bed: where they are symmetric, else their box; and in words. */
+function toMiddle(T) {
+  const m = middles(T), low = T.reduce((q, t) => Math.min(q, t[0][2], t[1][2], t[2][2]), Infinity), on = m.filter((x) => x.found);
+  const words = m.map((x) => `${'XY'[x.k]} ${x.found ? `on its symmetry (${Math.floor(x.share * 100)}% of it is mirrored)` : 'on the middle of its box (no symmetry)'}`).join(', ');
+  return { D: G.translation([-m[0].at, -m[1].at, -low].map((v) => +v.toFixed(3) + 0)), words, on };
+}
+
+/** A new template: to the middle of the bed. (Files have their part anywhere: where it was drawn.) */
+function settle(id) {
+  const i = app.scene.nodes.get(id);
+  if (!i?.mesh || i.placeholder) return;
+  try {
+    const { D, words } = toMiddle(worldTris(i.mesh, i.world)), m = Rb.moved(i, D);
+    if (m.t.every((v) => Math.abs(v) < 1e-3)) return;
+    app.commit('Template: to the middle of the bed', (p) => { M.find(p, id).node.translate = m.t.map(num); });
+    app.message('info', `Template: placed on the bed; ${words}. “As in file” in the panel puts it back where the STL has it.`);
+  } catch (e) { app.message('warning', `Template: left where the file has it (${e.message || e}).`); }
 }
 
 export function setupRebuild() {
@@ -180,7 +203,7 @@ const tool = {
     propose();
     panel();
   },
-  stop() { S.hover = null; S.mode = null; clearPick(); app.viewport.measure = measureTool.it; app.viewport.setMarks(null); S.cmpKey = ''; stopCompare(); $('rebuild-panel').hidden = true; },
+  stop() { app.viewport.rebuilding = false; if (app.viewport.overhang?.on) setTimeout(() => app.refresh(), 0); S.hover = null; S.mode = null; clearPick(); app.viewport.measure = measureTool.it; app.viewport.setMarks(null); S.cmpKey = ''; stopCompare(); $('rebuild-panel').hidden = true; },
   paint(g, px) {
     measureTool.it.paint(g, px);
     if (S.R) paint(g, px);
@@ -583,11 +606,11 @@ function card() {
     if (ro.other?.length) box.append(h('div', { class: 'rb-note', text: `Other edges have another radius (${[...new Set(ro.other.map(f))].join(', ')}): click them afterwards.` }));
   }
   if (pr.points) {
-    const old = Rb.sameProfile(app.project, pr);
+    const same = Rb.knownProfile(app.project, pr) || (Rb.sameProfile(app.project, pr) && { profile: Rb.sameProfile(app.project, pr), how: '' }), old = same && same.profile;
     const name = h('input', { type: 'text', value: S.name || M.freeName(app.project, pr.shape === 'revolve' ? 'turned' : 'outline'), spellcheck: 'false', title: 'The name of the new profile; edit its points in the Profile tab',
       onchange: () => { const v = name.value.trim(), err = M.validateProfileName(app.project, v); if (err) { app.message('warning', `STL rebuild: ${err}.`); name.value = S.name || M.freeName(app.project, 'outline'); } else S.name = v; } });
     if (!S.name) S.name = name.value;
-    box.append(h('div', { class: 'rb-row' }, h('span', { text: 'Profile' }), old ? h('span', { title: 'The same outline is already in the project: changing it changes every object that uses it' }, h('b', { text: old.name }), ' (the same outline, shared)') : name));
+    box.append(h('div', { class: 'rb-row' }, h('span', { text: 'Profile' }), old ? h('span', { title: 'The same outline is already in the project: changing it changes every object that uses it' }, h('b', { text: old.name }), ` (the same outline${same.how ? `, ${same.how}` : ''}, shared)`) : name));
   }
   if (pr.shape === 'prism' && S.kind === 'outline') {
     const lv = h('input', { type: 'number', step: 0.1, value: pr.level, title: 'Where the STL is cut to read the outline: just inside the face at first', onchange: () => { S.level = lv.value === '' ? null : +lv.value; propose(); panel(); } });
@@ -637,7 +660,8 @@ export function panel() {
       list.length > 1 ? h('select', { onchange: (e) => { S.id = +e.target.value; read(); } }, ...list.map((n) => h('option', { value: n.id, selected: n.id === S.id ? 'selected' : null }, n.file.split(/[\\/]/).pop()))) : h('span', { class: 'rb-file', text: i ? i.node.file.split(/[\\/]/).pop() : '' }),
       op, h('button', { onclick: stopRebuild, title: 'Close (Esc or U): the template and what you made stay; U opens it again' }, 'Close')),
     h('div', { class: 'mp-filter' }, h('span', { text: 'Template:' }), mode('bed', 'Face on bed', 'Then click the face to lie on the bed'), mode('along', 'Along X / Y', 'Then click an upright face: the template turns until it is square to X or Y'),
-      shift('centre', 'Centre', 'The middle of its box over the origin, the lowest point at Z = 0'), shift('corner', 'Corner', 'A corner of its box at the origin')),
+      h('button', { title: 'Its symmetry (or, without one, the middle of its box) over the origin, the lowest point at Z = 0', onclick: () => { const i = infoOf(); if (!S.R || !i) return; const { D, words } = toMiddle(worldTris(i.mesh, i.world)); turn(D, 'Template: to the middle'); app.message('info', `Template: ${words}.`); } }, 'Centre'), shift('corner', 'Corner', 'A corner of its box at the origin'),
+      h('button', { title: 'Where and how the STL file has it', onclick: () => app.commit('Template: as in the file', (p) => { const n = M.find(p, S.id).node; n.translate = [0, 0, 0].map(num); n.rotate = [0, 0, 0].map(num); }) }, 'As in file')),
     h('div', { class: 'mp-now' }), card() || (S.R && !S.mode ? h('div', { class: 'rb-row' }, h('button', { onclick: findHoles, title: 'Lists the plain round holes along X, Y and Z that are not cut yet, to be ticked and cut together' }, 'Find the round holes…')) : ''),
     h('div', { class: 'rb-row rb-foot' }, h('span', { text: 'Round to' }), pick('rebuildStep', [[0.1, '0.1 mm'], [0.05, '0.05'], [0.01, '0.01'], [0, 'as measured']], 'Sizes and places take the nearest multiple; where that is more than 0.02 mm off, 0.05 or 0.01 is used'),
       h('span', { class: 'grow' }),

@@ -634,3 +634,47 @@ test('a rounded rim goes with its wall; a bent strip is no sphere', async () => 
   const E = Array.from({ length: 60 }, (_, k) => [20 * Math.cos((k * Math.PI) / 30), 12 * Math.sin((k * Math.PI) / 30)]);
   assert.equal(forms(recognise(viaStl(new w.CrossSection([E]).extrude(5)))).length, 0);
 });
+
+// ---------------------------------------------------------------- symmetry, turned profiles (v004.4-dev6)
+
+const Sy = await import('../web/js/core/symmetry.js');
+
+test('a part is centred on its symmetry, also when only most of it has one', async () => {
+  const w = await manifold(), box = (x, y, z, at) => w.Manifold.cube([x, y, z], true).translate(at);
+  const body = box(100, 40, 10, [70, 30, 5]);
+  const [x, y] = Sy.middles(worldTris(viaStl(body.subtract(box(10, 8, 20, [90, 38, 5])))));
+  assert.ok(x.found && y.found);
+  close(x.at, 70, 0.02); close(y.at, 30, 0.02);
+  assert.ok(x.share > 0.8 && x.share < 1);
+  // a small lug on one side: the box is off, the symmetry is not
+  const [x2] = Sy.middles(worldTris(viaStl(body.add(box(6, 6, 4, [122, 30, 2])))));
+  assert.ok(x2.found);
+  close(x2.at, 70, 0.02);
+  // none: a wedge
+  const m = viaStl(new w.CrossSection([[[0, 0], [30, 0], [0, 17]]]).extrude(20)), [a] = Sy.middles(worldTris(m));
+  assert.equal(a.found, false);
+  close(a.at, 15, 0.01);
+});
+
+test('an outline turned or upside down uses the profile there is', async () => {
+  const w = await manifold(), L = [[0, 0], [20, 0], [20, 4], [5, 4], [5, 11], [0, 11]], U = [[0, 0], [9, 0], [9, 6], [7, 6], [7, 2], [2, 2], [2, 6], [0, 6]];
+  const put = (P, m) => { const q = P.map(([x, y]) => [m[0] * x + m[1] * y + m[4], m[2] * x + m[3] * y + m[5]]); return m[0] * m[3] - m[1] * m[2] < 0 ? q.reverse() : q; };
+  const at = [[1, 0, 0, 1, 0, 0], [-1, 0, 0, -1, 60, 20], [-1, 0, 0, 1, 90, 0], [1, 0, 0, -1, 100, 20], [0, -1, 1, 0, 140, 0], [0, 1, 1, 0, 150, 0]];
+  for (const [P, turns] of [[L, at], [U, at]]) {
+    const m = viaStl(w.Manifold.union(turns.map((t) => new w.CrossSection([put(P, t)]).extrude(5)).concat([w.Manifold.cube([200, 60, 3]).translate([-20, -20, -3])])));
+    for (const W of TILTS) {
+      const R = recognise(m, W), up = [W[8], W[9], W[10]];
+      const tops = R.surfaces.filter((s) => s.kind === 'flat' && s.n[0] * up[0] + s.n[1] * up[1] + s.n[2] * up[2] > 0.99 && s.area < 300);
+      assert.equal(tops.length, 6);
+      const p = M.newProject(); let body = null;
+      const base = R.surfaces.filter((s) => s.kind === 'flat').sort((a, b) => b.area - a.area)[0];
+      body = Rb.place(p, Rb.nodeFrom(p, Rb.boxFrom(R, [base], false)), body, false);
+      for (const s of tops) for (const [n] of Rb.nodesFrom(p, Ol.outlineFrom(R, [s], false))) body = Rb.place(p, n, body, false);
+      assert.equal(p.profiles.length, 1);
+      const scene = M.evaluateScene(p, { wasm });
+      scene.csg = computeCsg(scene, wasm);
+      const r = compare(worldTris(m, W), modelTris(solidsOf(scene), wasm), 0.05);
+      assert.equal(r.missing.length + r.extra.length, 0);
+    }
+  }
+});

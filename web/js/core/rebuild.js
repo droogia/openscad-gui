@@ -469,8 +469,38 @@ export function nodeFrom(p, pr, { lib = () => null, rounded = true, name = 'outl
   return n;
 }
 
+// the ways an outline can lie: [row of the new first axis, of the second, in words]
+const LIE = [[[1, 0], [0, 1], ''], [[-1, 0], [0, -1], 'turned by 180°'], [[-1, 0], [0, 1], 'mirrored'], [[1, 0], [0, -1], 'mirrored'],
+  [[0, 1], [-1, 0], 'turned by 90°'], [[0, -1], [1, 0], 'turned by 90°'], [[0, 1], [1, 0], 'turned and mirrored'], [[0, -1], [-1, 0], 'turned and mirrored']];
+
+/**
+ * A profile of the project that has the outline of the prism `pr`, also turned or mirrored
+ * (the prism is then turned over: no mirror() is needed), and up to `tol` off:
+ * { profile, how, pr: the same prism in the axes of that profile }, or null.
+ */
+export function knownProfile(p, pr, tol = 0.051) {
+  if (pr.shape !== 'prism') return null;
+  const plain = (l) => l.every((q) => q[0].t === 'num' && q[1].t === 'num'), val = (l) => l.map((q) => [q[0].v, q[1].v, q[2] || '']);
+  const round = (t) => (t ? parseFloat(String(t).replace(/^r/, '')) || String(t) : 0);
+  const like = (a, b) => Math.abs(a[0] - b[0]) <= tol && Math.abs(a[1] - b[1]) <= tol && (round(a[2]) === round(b[2]) || Math.abs(round(a[2]) - round(b[2])) <= tol);
+  /** The same loop, wherever it begins. */
+  const loop = (a, b) => { const n = a.length; if (n !== b.length) return false; for (let s = 0; s < n; s++) { let i = 0; while (i < n && like(a[(i + s) % n], b[i])) i++; if (i === n) return true; } return false; };
+  const known = (p.profiles || []).filter((x) => [x.points, ...(x.holes || []).map((h) => h.points)].every(plain)).map((x) => ({ x, out: val(x.points), holes: (x.holes || []).map((h) => val(h.points)) }));
+  if (!known.length) return null;
+  for (const [a, b, how] of LIE) {
+    const flip = a[0] * b[1] - a[1] * b[0] < 0, turn = (l) => { const q = l.map((v) => { const u = pr.zero[0] + v[0], w = pr.zero[1] + v[1]; return [a[0] * u + a[1] * w, b[0] * u + b[1] * w, v[2] || '']; }); return flip ? q.reverse() : q; };
+    const out = turn(pr.points), B = out, zero = [0, 1].map((k) => (how ? tidy(Math.min(...B.map((q) => q[k])), 4) : pr.zero[k])), from = (l) => l.map((q) => [q[0] - zero[0], q[1] - zero[1], q[2]]);
+    const mine = from(out), holes = pr.holes.map((h) => from(turn(h)));
+    const k = known.find((y) => loop(y.out, mine) && y.holes.length === holes.length && holes.every((h) => y.holes.some((q) => loop(q, h))));
+    if (!k) continue;
+    const back = (l) => l.map((q) => [q[0], q[1], ...(q[2] ? [q[2]] : [])]), ax = (m) => add(mul(pr.X[0], m[0]), pr.X[1], m[1]).map((v) => v + 0);
+    return { profile: k.x, how, pr: { ...pr, X: [ax(a), ax(b), flip ? mul(pr.X[2], -1).map((v) => v + 0) : pr.X[2]], zero, lo: flip ? tidy(-(pr.lo + pr.h), 4) : pr.lo, hi: flip ? tidy(-pr.lo, 4) : pr.lo + pr.h, points: back(k.out), holes: k.holes.map(back) } };
+  }
+  return null;
+}
+
 /** The node of a proposal, then those of the countersinks that go with it: [[node, proposal]…]. */
-export const nodesFrom = (p, pr, opts) => [pr, ...(pr.sinks || [])].map((x) => [nodeFrom(p, x, opts), x]);
+export const nodesFrom = (p, pr, opts) => [knownProfile(p, pr)?.pr || pr, ...(pr.sinks || [])].map((x) => [nodeFrom(p, x, opts), x]);
 
 /** The profile with these points already in the project, or null. */
 export function sameProfile(p, pr) {

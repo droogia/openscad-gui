@@ -322,7 +322,7 @@ export class Viewport {
       });
       if (template) { mat.polygonOffsetFactor = 2; mat.polygonOffsetUnits = 2; } // what is rebuilt shows in front of it
       if (hidden || background) { mat.colorWrite = false; mat.depthWrite = false; } // drawn by the boolean result / only its edges
-      else if (this.overhang && this.overhang.on && !transparent) {
+      else if (this.overhang && this.overhang.on && !this.rebuilding && !transparent) {
         flat = this.overhangShape(shape, info.world, mat.color.getHex());
         mat.vertexColors = true;
         mat.color.set(0xffffff);
@@ -418,7 +418,7 @@ export class Viewport {
       emissive: sel ? 0x2f8a1c : 0x000000, emissiveIntensity: sel ? 0.55 : 1,
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, clippingPlanes: this.clipPlanes(),
     });
-    if (this.overhang && this.overhang.on) {
+    if (this.overhang && this.overhang.on && !this.rebuilding) { // (they only confuse over a template)
       flat = this.overhangShape(shape, frame, mat.color.getHex());
       mat.vertexColors = true;
       mat.color.set(0xffffff);

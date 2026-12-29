@@ -315,8 +315,9 @@ export function placePattern(p, pr, pat, body, { base = 'holes', frame = G.ident
     range(L, 0, `${param(`count${tail}`, r.n)} - 1`);
     return E(plus(r.first, `${v} * ${pitch}`));
   };
-  child.translate = zeros();
   const t0 = placement(pr).t;
+  // (a profile used turned: its corner is elsewhere)
+  child.translate = child.translate.map((v, k) => num(tidy(v.v - t0[k], 4)));
   for (const [n, x] of more) n.translate = placement(x).t.map((v, k) => num(tidy(v - t0[k], 4)));
   for (const L of loops) { L.translate = zeros(); L.rotate = zeros(); }
   const inner = loops[loops.length - 1], outer = loops[0], plain = inner.translate;
