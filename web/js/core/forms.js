@@ -49,7 +49,7 @@ export function nameForms(J, of, surfaces, e) {
     for (const t of s.tris) for (let k = 0; k < 3; k++) { const u = near[t * 3 + k]; if (u > t && own.has(u) && H[t] > 8 * e && H[u] > 8 * e) step = Math.max(step, angle(N[t], N[u])); }
     const deep = (r) => 2 * r * (1 - Math.cos(Math.min(step, 40 * DEG) / 2));
     /** Do the points fit? offs: how far outside each is. */
-    const fits = (offs, r) => { const t = 4 * e + 0.0015 * r, d = deep(r) + t; let on = 0; for (const o of offs) { if (o > t || o < -d) return false; if (o > -t) on++; } return on > 0.6 * offs.length; };
+    const fits = (offs, r, more = 0) => { const t = 4 * e + 0.0015 * r + more, d = deep(r) + t; let on = 0; for (const o of offs) { if (o > t || o < -d) return false; if (o > -t) on++; } return on > 0.6 * offs.length; };
     const outward = (from) => { let q = 0; for (const t of s.tris) { const v = from(mul(add(add(V[T[t][0]], V[T[t][1]]), V[T[t][2]]), 1 / 3)); q += A[t] * Math.sign(dot(v, N[t])); } return q; };
 
     // directions the axis can have
@@ -89,18 +89,18 @@ export function nameForms(J, of, surfaces, e) {
     };
     const from = (a) => (p) => { const w = sub(p, a.c); return add(w, a.axis, -dot(w, a.axis)); };
 
-    const cone = (a) => {
+    const cone = (a, more = 0) => { // more: for a cone that is a little off (its circles not one above the other)
       let use = a.Q, f = null;
       for (let pass = 0; pass < 4; pass++) { // (the corners where something cuts it are a little inside)
         f = fitLine(use);
         if (!f) return null;
-        const t = 4 * e + 0.0015 * Math.max(f.a + f.k * a.lo, f.a + f.k * a.hi), keep = use.filter((q) => q[1] - f.a - f.k * q[0] > -t);
+        const t = 4 * e + more + 0.0015 * Math.max(f.a + f.k * a.lo, f.a + f.k * a.hi), keep = use.filter((q) => q[1] - f.a - f.k * q[0] > -t);
         if (keep.length === use.length || keep.length < 6) break;
         use = keep;
       }
       const r1 = f.a + f.k * a.lo, r2 = f.a + f.k * a.hi, top = Math.max(r1, r2);
-      if (Math.abs(f.k) < 0.01 || Math.abs(r1 - r2) < 8 * e || Math.min(r1, r2) < -0.02 - 4 * e || a.span < 170) return null;
-      if (!fits(a.Q.map((q) => q[1] - f.a - f.k * q[0]), top)) return null;
+      if (Math.abs(f.k) < 0.01 || Math.abs(r1 - r2) < 8 * e + 12 * more || Math.min(r1, r2) < -0.02 - 4 * e - more || a.span < 170) return null;
+      if (!fits(a.Q.map((q) => q[1] - f.a - f.k * q[0]), top, more)) return null;
       return { kind: 'cone', axis: a.axis, c: a.c, lo: a.lo, hi: a.hi, r1: Math.max(0, r1), r2: Math.max(0, r2), hole: outward(from(a)) < 0, full: a.full, span: a.span };
     };
     const ring = (a) => {
@@ -135,6 +135,7 @@ export function nameForms(J, of, surfaces, e) {
     if (f) { const near1 = P.filter((p) => len(sub(p, f.c)) - f.r > -Math.max(4 * e, 0.15 * deep(f.r))); if (near1.length > 0.5 * P.length && near1.length < P.length) f = fitSphere(near1) || f; }
     if (f && f.r < 1000 && f.r > 8 * e && fits(P.map((p) => len(sub(p, f.c)) - f.r), f.r)) return { form: { kind: 'sphere', c: f.c, r: f.r, hole: outward((p) => sub(p, f.c)) < 0 } };
     if (wide) for (const a of seen) { const r = ring(a); if (r) return { form: r }; }
+    for (const a of seen) { const c = a.full && cone(a, 0.06); if (c) return { form: c }; }
     // several cones, one after the other
     for (const a of seen) {
       const bands = new Map();
@@ -150,7 +151,29 @@ export function nameForms(J, of, surfaces, e) {
   };
 
   const dropped = new Set();
+  // a cone cut into strips, some read as flat faces, some as bits of a curve: one surface
+  const SMOOTH = 35 * DEG, bit = (s) => s && (s.kind === 'curved' || (s.kind === 'flat' && s.tris.length <= 8)), done = new Set();
   for (let i = 0, n = surfaces.length; i < n; i++) {
+    if (done.has(i) || !bit(surfaces[i])) continue;
+    const group = [i];
+    done.add(i);
+    for (let j = 0; j < group.length; j++) for (const t of surfaces[group[j]].tris) for (let k = 0; k < 3; k++) {
+      const u = near[t * 3 + k], o = u >= 0 ? of[u] : -1;
+      if (o < 0 || done.has(o) || !bit(surfaces[o]) || angle(N[t], N[u]) > SMOOTH || (H[t] < 8 * e && H[u] < 8 * e)) continue;
+      done.add(o); group.push(o);
+    }
+    if (group.length < 6) continue;
+    const tris = group.flatMap((j) => surfaces[j].tris), area = group.reduce((q, j) => q + surfaces[j].area, 0);
+    if (tris.length > 20000 || group.some((j) => surfaces[j].kind === 'flat' && surfaces[j].area > 0.25 * area)) continue;
+    let g = null;
+    try { g = read({ kind: 'curved', tris, area }); } catch { /* it is not */ }
+    if (g?.form?.kind !== 'cone') continue;
+    surfaces[i] = { kind: 'curved', tris, area };
+    for (const j of group) if (j !== i) dropped.add(j);
+    for (const t of tris) of[t] = i;
+  }
+  for (let i = 0, n = surfaces.length; i < n; i++) {
+    if (dropped.has(i)) continue;
     const s = surfaces[i];
     if (s.kind !== 'curved') continue;
     let g = null;
@@ -178,6 +201,16 @@ export function nameForms(J, of, surfaces, e) {
       }
     }
     if (!some) break;
+  }
+  // an axis that leans by less than can be told stands along X, Y or Z
+  for (const { form: f } of surfaces) {
+    if (!f?.axis) continue;
+    const k = [0, 1, 2].find((i) => Math.abs(f.axis[i]) > Math.cos(2 * DEG)), lean = k === undefined ? 1 : Math.sqrt(Math.max(0, 1 - f.axis[k] ** 2));
+    if (k === undefined || lean < 1e-6 || (lean * (f.hi - f.lo)) / 2 > 0.03) continue;
+    const mid = (f.lo + f.hi) / 2, m = add(f.c, f.axis, mid), d = [0, 1, 2].map((i) => (i === k ? 1 : 0)), g = m[k] - mid;
+    if (dot(f.axis, d) < 0) continue; // (they point up)
+    f.axis = d; f.c = add(m, d, -m[k]); f.lo += g; f.hi += g;
+    if (f.kind === 'ring') f.h += g;
   }
   if (!dropped.size) return;
   const to = new Map(), left = [];

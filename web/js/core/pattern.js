@@ -8,7 +8,7 @@ import { num, parse } from './expr.js';
 import { validateName } from './params.js';
 import { holeAt, holeFrom } from './outline.js';
 import { sinksOf, coneFrom, sphereFrom } from './formed.js';
-import { cylinderFrom, nodesFrom, place, placement, snapValue, worldAxis } from './rebuild.js';
+import { basisFor, cylinderFrom, nodesFrom, place, placement, snapValue, straight, worldAxis } from './rebuild.js';
 
 const DEG = Math.PI / 180;
 const OFF = 0.08; // a place of a pattern can be this far (mm) from where the STL has it
@@ -120,6 +120,19 @@ export function roundHoles(R, step = 0.1) {
     if (pr.rounding) pr = { ...pr, rounding: null };
     const w = withSinks(R, pr, step);
     out.push({ pr: w.pr, on: [...H.on, ...w.on], H });
+  }
+  // a round wall that is not closed all the way (it opens on a curved side) is a hole too
+  const had = new Set(out.flatMap((x) => x.on));
+  for (const s of R.surfaces) {
+    if (s.kind !== 'round' || !s.full || !s.hole || had.has(s) || (s.sides && s.sides < 7) || worldAxis(straight(s.axis)) < 0) continue;
+    let pr;
+    try { pr = cylinderFrom(R, s, true, step); } catch { continue; }
+    if (!(pr.d > 0.2) || !(pr.h > 0)) continue;
+    if (pr.rounding) pr = { ...pr, rounding: null };
+    const [u, v] = basisFor(pr.axis), near = [];
+    for (let k = 0; k < 12; k++) for (const f of [0.1, 0.5, 0.9]) { const a = (k * Math.PI) / 6, r = Math.max(s.r - 0.2, s.r / 2), h = s.lo + (s.hi - s.lo) * f; near.push([0, 1, 2].map((q) => s.c[q] + s.axis[q] * h + (u[q] * Math.cos(a) + v[q] * Math.sin(a)) * r)); }
+    const w = withSinks(R, pr, step);
+    out.push({ pr: w.pr, on: [s, ...w.on], H: { near, on: [s] } });
   }
   return out.sort((a, b) => b.pr.d - a.pr.d);
 }

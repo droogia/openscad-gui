@@ -374,7 +374,7 @@ function segment(J, e, tick) {
       const g = y >= 0 ? angleOf(N[x], N[y]) : Math.PI;
       if (g >= SMOOTH + (y >= 0 ? loose(y) : 0)) continue;
       soft += l;
-      others.push(of[y] < 0 ? A[y] : surfaces[of[y]].area);
+      others.push([of[y] < 0 ? A[y] : surfaces[of[y]].area, l]);
       if (g > 0.5 * DEG + 2 * loose(y)) bends.push([unit(cross(P.n, N[y])), l]);
     }
     // it bends two ways: part of a sphere or of a rounding along a curve, not a wall
@@ -384,9 +384,12 @@ function segment(J, e, tick) {
       const C = cylinder(P);
       if (C && C.area > P.area * 1.3) { put(C); continue; }
     }
-    others.sort((a, b) => a - b);
+    // the middle one along its border: slivers in between do not count
+    others.sort((a, b) => a[0] - b[0]);
+    let half = others.reduce((q, x) => q + x[1], 0) / 2, like = 0;
+    for (const [a, l] of others) { like = a; half -= l; if (half <= 0) break; }
     // the facet of a curved surface: smooth all round, and its neighbours are like it
-    if (soft > all * 0.5 && P.area < 8 * others[others.length >> 1]) continue;
+    if (soft > all * 0.5 && P.area < 8 * like) continue;
     put({ kind: 'flat', n: P.n, d: P.d, tris: P.tris, area: P.area });
   }
 
@@ -417,6 +420,17 @@ function segment(J, e, tick) {
       of[u] = k0; list.push(u);
     }
     surfaces.push({ kind: 'curved', tris: list, area: list.reduce((s, x) => s + A[x], 0) });
+  }
+  // a short wall that leans by less than can be told along X, Y or Z: it stands along it
+  for (const s of surfaces) {
+    if (s.kind !== 'round') continue;
+    const k = [0, 1, 2].find((i) => Math.abs(s.axis[i]) > Math.cos(2 * DEG)), lean = k === undefined ? 1 : Math.sqrt(Math.max(0, 1 - s.axis[k] ** 2));
+    if (k === undefined || lean < 1e-6 || (lean * (s.hi - s.lo)) / 2 > 0.02) continue;
+    const m = add(s.c, s.axis, (s.lo + s.hi) / 2), d = [0, 1, 2].map((i) => (i === k ? 1 : 0));
+    s.axis = d; s.c = add(m, d, -m[k]);
+    s.lo = Infinity; s.hi = -Infinity;
+    for (const t of s.tris) for (const v of T[t]) { s.lo = Math.min(s.lo, V[v][k]); s.hi = Math.max(s.hi, V[v][k]); }
+    s.a = add(s.c, d, s.lo); s.b = add(s.c, d, s.hi);
   }
   nameForms(J, of, surfaces, e);
   for (const s of surfaces) { s.near = new Set(); s.edges = new Map(); }

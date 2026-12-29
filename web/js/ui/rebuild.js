@@ -15,6 +15,7 @@ import * as Fm from '../core/formed.js';
 import { middles } from '../core/symmetry.js';
 import { makeParametric } from './relate.js';
 import * as Ol from '../core/outline.js';
+import { excessAt } from '../core/excess.js';
 import { compareSteps, modelTris, solidsOf, Tree, worldTris } from '../core/compare.js';
 import { importMesh } from './imports.js';
 import { background, busy, painted } from './busy.js';
@@ -172,12 +173,18 @@ const under = () => {
 };
 
 const tool = {
-  hover() { S.hover = under(); if (S.hover) S.hover.all = S.hover.s.form ? null : holeHere(S.hover); app.viewport.renderer.domElement.style.cursor = S.hover ? 'pointer' : 'crosshair'; now(); },
-  leave() { S.hover = null; now(); },
+  hover() {
+    S.hover = S.mode === 'excess' ? null : under();
+    S.pink = !S.hover && !S.more && (!S.mode || S.mode === 'excess') && !!tooMuch();
+    if (S.hover) S.hover.all = S.hover.s.form ? null : holeHere(S.hover); app.viewport.renderer.domElement.style.cursor = S.hover || S.pink ? 'pointer' : 'crosshair';
+    now();
+  },
+  leave() { S.hover = null; S.pink = false; now(); },
   click(e) {
     if (e.button !== 0) return;
+    if (S.mode === 'excess') { pickExcess(); return; }
     const u = under();
-    if (!u) return;
+    if (!u) { if (!S.mode && !S.more && tooMuch()) pickExcess(); return; }
     if (S.mode) { setUp(u.s); return; }
     // the round top of a boss means the boss; a rounded rim, the wall rounded there (rcylinder)
     const wall = Rb.wallOf(S.R, u.s) || (S.rounded && lib('rcylinder') ? Fm.wallWith(S.R, u.s, step()) : null);
@@ -212,6 +219,25 @@ const tool = {
 };
 
 /** What a surface can become, the likeliest first. */
+/** What is too much under the pointer (only while the comparison is up to date). */
+const tooMuch = () => (S.stale || S.comparing || !S.cmp?.extra.length ? null : app.viewport.extraAt(...app.viewport.pointerPx()));
+
+/** The piece too much there, as something to cut. */
+async function pickExcess() {
+  const hit = tooMuch(), i = infoOf();
+  if (!hit) { app.message('info', 'STL rebuild: click a pink place: there the model has too much.'); return; }
+  if (!i || !app.manifold) return;
+  clearPick();
+  S.level = null; S.name = '';
+  busy('excess', 'Looking for what is too much…'); await painted();
+  let pr = null;
+  try { pr = excessAt(app.manifold, worldTris(i.mesh, i.world), modelTris(solidsOf(app.scene), app.manifold), hit.point, hit.n, step(), { R: S.R }); } catch (e) { app.message('error', `STL rebuild: ${e.message || e}`); }
+  busy('excess');
+  if (!pr) app.message('info', 'STL rebuild: nothing simple cuts that place: it is very thin, or changes its form in every direction.');
+  else { S.mode = null; S.kind = 'excess'; S.kinds = ['excess']; S.pr = pr; S.cut = true; }
+  panel();
+}
+
 function kindsFor(s, cut) {
   const kinds = s.form ? Fm.formKinds(S.R, s, step()) : Rb.kindsOf(S.R, s);
   try {
@@ -576,25 +602,25 @@ function describe(s) {
 function now() {
   const el = $('rebuild-panel').querySelector('.mp-now');
   if (!el) return;
-  const ask1 = S.busy ? S.busy : S.mode === 'bed' ? 'Click the face that goes on the bed' : S.mode === 'along' ? 'Click an upright face (or a flat one): it turns along X or Y, the nearest'
+  const ask1 = S.busy ? S.busy : S.mode === 'excess' ? 'Click a pink place: what is too much there is cut' : S.mode === 'bed' ? 'Click the face that goes on the bed' : S.mode === 'along' ? 'Click an upright face (or a flat one): it turns along X or Y, the nearest'
     : S.list ? 'Tick the holes to cut, or click a face' : S.more ? 'Click the face that sets another side' : S.pr && S.faces[0]?.kind === 'flat' && S.kind !== 'hole' ? 'Ctrl + click another face to set the side it is on' : 'Click a face, a round wall or a curved surface of the template';
-  el.replaceChildren(S.hover ? h('b', { text: S.hover.all && !(S.hover.s.kind === 'round' && S.hover.s.full) ? 'Hole (all of it)' : describe(S.hover.s) }) : ask1);
+  el.replaceChildren(S.hover ? h('b', { text: S.hover.all && !(S.hover.s.kind === 'round' && S.hover.s.full) ? 'Hole (all of it)' : describe(S.hover.s) }) : S.pink ? h('b', { text: 'Too much here: click to cut it' }) : ask1);
 }
 
 function card() {
   if (S.list) return listCard();
-  const pr = S.pr, s = S.faces[0];
+  const pr = S.pr, s = S.faces[0] || (S.kind === 'excess' && pr ? { kind: 'excess' } : null);
   if (!s) return null;
   if (!pr) return h('div', { class: 'rb-card' }, 'Nothing can be made from this one alone.', h('button', { onclick: () => { clearPick(); panel(); } }, '✕'));
   const kinds = S.kinds, box = h('div', { class: 'rb-card' });
   const flip = (cut) => { S.cut = cut; propose(); panel(); };
   const button = (text, is, act, title) => h('button', { class: is ? 'on' : '', onclick: act, title }, text);
   const sided = { 5: 'Pentagon', 6: 'Hexagon', 7: '7 sides', 8: 'Octagon' };
-  const names = { cone: 'Cone', sphere: 'Sphere', ring: 'Ring', dome: s.form?.hole ? 'Hollow' : 'Dome', hole: 'Hole', cube: 'Cube', outline: 'Outline', regular: sided[S.sides], turned: 'Turned', cylinder: s.sides ? 'Regular prism' : 'Cylinder', edge: s.hole ? 'Fillet' : 'Rounded edge' };
+  const names = { cone: 'Cone', sphere: 'Sphere', ring: 'Ring', dome: s.form?.hole ? 'Hollow' : 'Dome', hole: 'Hole', excess: 'What is too much', cube: 'Cube', outline: 'Outline', regular: sided[S.sides], turned: 'Turned', cylinder: s.sides ? 'Regular prism' : 'Cylinder', edge: s.hole ? 'Fillet' : 'Rounded edge' };
   box.append(h('div', { class: 'rb-row' },
     ...(kinds.length > 1 ? kinds.map((k) => button(names[k], S.kind === k, () => { S.kind = k; if (k === 'hole') S.cut = true; else if (s.kind === 'round') S.cut = k === 'edge' ? !s.hole : k === 'turned' ? false : s.hole; propose(); panel(); }, TITLES[k])) : [h('b', { text: names[kinds[0]] })]),
     h('span', { class: 'grow' }),
-    ...(S.kind === 'edge' || S.kind === 'turned' || S.kind === 'hole' ? [h('span', { text: pr.cut ? 'cut' : 'solid' })] : [button('Solid', !S.cut, () => flip(false), 'Material: joined to the object'), button('Cut', S.cut, () => flip(true), 'A hole or a pocket: subtracted from the object')])));
+    ...(S.kind === 'edge' || S.kind === 'turned' || S.kind === 'hole' || S.kind === 'excess' ? [h('span', { text: pr.cut ? 'cut' : 'solid' })] : [button('Solid', !S.cut, () => flip(false), 'Material: joined to the object'), button('Cut', S.cut, () => flip(true), 'A hole or a pocket: subtracted from the object')])));
   box.append(h('div', { class: 'rb-nums' }, ...pr.numbers.flatMap((x) => {
     const d = Math.abs(x.measured - x.value);
     return [h('span', { text: x.label }), h('b', { text: f(x.value) }), h('i', { class: d > 0.05 ? 'far' : '', title: 'As measured on the STL', text: d < 5e-4 ? '' : f(x.measured) })];
@@ -608,7 +634,7 @@ function card() {
   }
   if (pr.points) {
     const same = Rb.knownProfile(app.project, pr) || (Rb.sameProfile(app.project, pr) && { profile: Rb.sameProfile(app.project, pr), how: '' }), old = same && same.profile;
-    const name = h('input', { type: 'text', value: S.name || M.freeName(app.project, pr.shape === 'revolve' ? 'turned' : 'outline'), spellcheck: 'false', title: 'The name of the new profile; edit its points in the Profile tab',
+    const name = h('input', { type: 'text', value: S.name || M.freeName(app.project, S.kind === 'excess' ? 'excess' : pr.shape === 'revolve' ? 'turned' : 'outline'), spellcheck: 'false', title: 'The name of the new profile; edit its points in the Profile tab',
       onchange: () => { const v = name.value.trim(), err = M.validateProfileName(app.project, v); if (err) { app.message('warning', `STL rebuild: ${err}.`); name.value = S.name || M.freeName(app.project, 'outline'); } else S.name = v; } });
     if (!S.name) S.name = name.value;
     box.append(h('div', { class: 'rb-row' }, h('span', { text: 'Profile' }), old ? h('span', { title: 'The same outline is already in the project: changing it changes every object that uses it' }, h('b', { text: old.name }), ` (the same outline${same.how ? `, ${same.how}` : ''}, shared)`) : name));
@@ -689,6 +715,7 @@ function result() {
     h('div', {}, h('b', { text: `${(Math.floor(c.share * 1000) / 10).toFixed(1)}%` }), ' of its surface rebuilt', S.comparing ? turning() : S.stale ? '' : same ? ' — nothing differs' : ''),
     S.stale ? again() : '',
     same || S.stale ? '' : h('div', {}, h('span', { class: 'rb-key miss' }), 'missing  ', h('span', { class: 'rb-key more' }), 'too much',
+      c.extra.length ? h('button', { class: S.mode === 'excess' ? 'on' : '', title: 'Then click a pink place: a cut that takes away the piece the model has too much there, and nothing of the STL', onclick: () => { S.mode = S.mode === 'excess' ? null : 'excess'; clearPick(); panel(); } }, 'Cut it…') : '',
       h('button', { class: S.worst ? 'on' : '', title: 'Mark the place on the model', onclick: () => { S.worst = !S.worst; result(); app.viewport.paintOverlay(); } }, `largest ${f(w.d)} mm`)),
     h('div', { class: 'rb-vol', text: `Volume ${v[1].toFixed(1)} of ${v[0].toFixed(1)} mm³ (${v[1] >= v[0] ? '+' : '−'}${Math.abs(((v[1] - v[0]) / (v[0] || 1)) * 100).toFixed(1)}%)` }));
 }

@@ -151,6 +151,17 @@ const touches = (L, A, loose = 0) => L.kind === 'line' && Math.abs(Math.abs(L.n[
 
 /** The odd short side many programs leave between an arc and the line it runs into goes with the arc. */
 function mend(E) {
+  // one arc read in two pieces, the shorter a hair off: the longer one goes on
+  const along = (A, p) => Math.abs(Math.hypot(p[0] - A.c[0], p[1] - A.c[1]) - A.r) < 0.03;
+  for (let i = 0; i < E.length && E.length > 2; i++) {
+    const j = (i + 1) % E.length, A = E[i], B = E[j];
+    if (A.kind !== 'arc' || B.kind !== 'arc' || Math.sign(A.span) !== Math.sign(B.span) || Math.abs(A.r - B.r) > 0.02 + 0.01 * Math.max(A.r, B.r)) continue;
+    const [L, s] = A.r * Math.abs(A.span) >= B.r * Math.abs(B.span) ? [A, B] : [B, A], mid = s.from + s.span / 2;
+    if (![s.a, s.b, [s.c[0] + s.r * Math.cos(mid), s.c[1] + s.r * Math.sin(mid)]].every((p) => along(L, p))) continue;
+    const from = Math.atan2(A.a[1] - L.c[1], A.a[0] - L.c[0]);
+    E[i] = { ...L, a: A.a, b: B.b, from, span: L.span + turnOf([Math.cos(from), Math.sin(from)], [0, 1].map((k) => A.b[k] - L.c[k])) * (L === B ? 1 : 0) + (L === A ? turnOf([0, 1].map((k) => A.b[k] - L.c[k]), [0, 1].map((k) => B.b[k] - L.c[k])) : 0) };
+    E.splice(j, 1); i = -1;
+  }
   for (let i = 0; i < E.length && E.length > 3; i++) {
     if (E[i].kind !== 'arc') continue;
     for (const d of [1, -1]) {
@@ -165,18 +176,71 @@ function mend(E) {
       if (k < i) i--;
     }
   }
+  // a step of a few hundredths in a side is none
+  for (let i = 0; i < E.length && E.length > 4; i++) {
+    const N = E.length, S = E[i], a = E[(i + N - 1) % N], b = E[(i + 1) % N];
+    if (S.kind !== 'line' || a.kind !== 'line' || b.kind !== 'line' || Math.hypot(S.b[0] - S.a[0], S.b[1] - S.a[1]) > 0.06 || Math.abs(turnOf(a.n, b.n)) > DEG) continue;
+    const long = (l) => Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1]);
+    E[i] = { ...(long(a) > long(b) ? a : b), a: a.a, b: b.b };
+    E.splice(0, N, ...E.filter((x) => x !== a && x !== b)); i = -1;
+  }
   return E;
+}
+
+/**
+ * Arcs with the centres and radii they get (`snap`, `snapR`), from and to where these meet:
+ * an arc that runs smoothly into another ends on the line between the centres, one that runs
+ * smoothly into a side at the foot of its centre on it. (`near`: how smoothly, an angle)
+ */
+function joined(E, snap, snapR, near) {
+  const N = E.length, arcs = E.map((e) => (e.kind === 'arc' ? { c: e.c.map(snap), r: snapR(e.r) } : null));
+  const on = (a, p) => { const x = p[0] - a.c[0], y = p[1] - a.c[1], l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
+  const at = (a, u) => [a.c[0] + u[0] * a.r, a.c[1] + u[1] * a.r];
+  const ends = E.map(() => [null, null]); // directions from the centre
+  const small = (g, r) => Math.abs(g) < near || (Math.abs(g) < 16 * DEG && Math.abs(g) * r < 0.35); // (a facet more or less)
+  E.forEach((e, i) => {
+    const j = (i + 1) % N, A = arcs[i], B = arcs[j], f = E[j], p = e.b;
+    if (A && B) {
+      let u = on(A, p), v = on(B, p);
+      const x = B.c[0] - A.c[0], y = B.c[1] - A.c[1], l = Math.hypot(x, y);
+      if (l > 1e-6) {
+        const w = [x / l, y / l], k = Math.sign(u[0] * w[0] + u[1] * w[1]) || 1, q = Math.sign(v[0] * w[0] + v[1] * w[1]) || 1;
+        if (small(turnOf(u, [k * w[0], k * w[1]]), A.r) && small(turnOf(v, [q * w[0], q * w[1]]), B.r)) { u = [k * w[0], k * w[1]]; v = [q * w[0], q * w[1]]; }
+      }
+      const a = at(A, u), b = at(B, v), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      ends[i][1] = on(A, m); ends[j][0] = on(B, m); ends[j].meets = m;
+    }
+    for (const [a, k, line, q] of [[A, i, f, 1], [B, j, e, 0]]) {
+      if (!a || line.kind !== 'line') continue;
+      const u = on(a, p), s = Math.sign(u[0] * line.n[0] + u[1] * line.n[1]) || 1, w = [s * line.n[0], s * line.n[1]];
+      if (small(turnOf(u, w), a.r)) { ends[k][q] = w; continue; }
+      // a corner: where the circle goes through the side
+      const h = snap(line.d) - (line.n[0] * a.c[0] + line.n[1] * a.c[1]), g = a.r * a.r - h * h;
+      if (g <= 0 || Math.max(...line.n.map(Math.abs)) < 0.99999) continue;
+      const m = [1, -1].map((z) => [a.c[0] + line.n[0] * h - line.n[1] * z * Math.sqrt(g), a.c[1] + line.n[1] * h + line.n[0] * z * Math.sqrt(g)]).sort((x, y) => Math.hypot(x[0] - p[0], x[1] - p[1]) - Math.hypot(y[0] - p[0], y[1] - p[1]))[0];
+      if (Math.hypot(m[0] - p[0], m[1] - p[1]) < 0.15) { ends[k][q] = on(a, m); ends[k].corner = { ...ends[k].corner, [q]: m }; }
+    }
+  });
+  return E.map((e, i) => {
+    if (!arcs[i]) return e;
+    const { c, r } = arcs[i], u = ends[i][0] || on(arcs[i], e.a), v = ends[i][1] || on(arcs[i], e.b), from = Math.atan2(u[1], u[0]);
+    let span = Math.atan2(v[1], v[0]) - from;
+    while (span - e.span > Math.PI) span -= 2 * Math.PI;
+    while (e.span - span > Math.PI) span += 2 * Math.PI;
+    return { ...e, at: c, rr: r, from, span, meets: ends[i].meets || null, corner: ends[i].corner || {} };
+  });
 }
 
 /** Lines and arcs → profile points [x, y, kind?]. `snap`: a coordinate, `snapR`: a radius. */
 /** (`loose`: how far apart lines and arcs fitted one by one can be where they meet) */
 function points(E0, snap, snapR, loose = 0) {
-  const E = loose ? E0 : mend([...E0]);
-  const N = E.length, out = [], put = (p, r) => out.push(r ? [p[0], p[1], `r${r}`] : [p[0], p[1]]);
-  if (N === 1 && E[0].kind === 'arc') { // a whole circle: four rounded corners
-    const { c, r } = E[0], q = snapR(r), [x, y] = c.map(snap);
+  const E1 = loose ? E0 : mend([...E0]);
+  const N = E1.length, out = [], put = (p, r) => out.push(r ? [p[0], p[1], `r${r}`] : [p[0], p[1]]);
+  if (N === 1 && E1[0].kind === 'arc') { // a whole circle: four rounded corners
+    const { c, r } = E1[0], q = snapR(r), [x, y] = c.map(snap);
     return [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([i, j]) => [tidy(x + i * q), tidy(y + j * q), `r${q}`]);
   }
+  const E = joined(E1, snap, snapR, (loose ? 12 : 8) * DEG);
   const tangent = (A, L, end) => { // the arc runs into the line without a corner
     if (!touches(L, A, loose * 3)) return false; // (the whole is checked afterwards)
     const a = A.from + (end ? A.span : 0), s = Math.sign(A.span), d = [-Math.sin(a) * s, Math.cos(a) * s];
@@ -187,10 +251,10 @@ function points(E0, snap, snapR, loose = 0) {
     if (e.kind === 'arc') {
       const t0 = tangent(e, before, false), t1 = tangent(e, after, true), P = t0 && t1 && Math.abs(e.span) < 125 * DEG && meet(before, after);
       if (P) { put(P.map(snap), snapR(e.r)); continue; }
-      if (!t0) put([e.a[0], e.a[1]].map(snap));
-      const m = Math.max(1, Math.ceil(Math.abs(e.span) / (100 * DEG))), half = e.span / m / 2, r = snapR(e.r), c = e.c.map(snap);
+      if (e.meets) { put(e.meets.map((x) => tidy(x))); } else if (!t0) put(e.corner[0] ? e.corner[0].map((x) => tidy(x)) : [e.a[0], e.a[1]].map(snap));
+      const m = Math.max(1, Math.ceil(Math.abs(e.span) / (100 * DEG))), half = e.span / m / 2, r = e.rr, c = e.at;
       for (let k = 0; k < m; k++) { const a = e.from + half * (2 * k + 1), l = r / Math.cos(half); put([c[0] + l * Math.cos(a), c[1] + l * Math.sin(a)].map((x) => tidy(x)), r); }
-      if (!t1 && after.kind !== 'arc') put([e.b[0], e.b[1]].map(snap));
+      if (!t1 && after.kind !== 'arc') put(e.corner[1] ? e.corner[1].map((x) => tidy(x)) : [e.b[0], e.b[1]].map(snap));
     } else if (after.kind === 'line') {
       const P = meet(e, after);
       put((P && Math.hypot(P[0] - e.b[0], P[1] - e.b[1]) < 0.3 + 6 * loose ? P : e.b).map(snap));
@@ -202,6 +266,19 @@ function points(E0, snap, snapR, loose = 0) {
     const l = Math.hypot(b[0] - a[0], b[1] - a[1]), off = l ? Math.abs((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / l : 0;
     const along = (p[0] - a[0]) * (b[0] - p[0]) + (p[1] - a[1]) * (b[1] - p[1]);
     if (!p[2] && (Math.hypot(p[0] - a[0], p[1] - a[1]) < 1e-3 || (off < 0.004 && along > 0))) out.splice(i, 1); else i++;
+  }
+  // two rounded corners get half of the side between them each: a point where the larger one
+  // ends gives it all it needs
+  const needs = out.map((p, i) => {
+    if (!p[2]) return 0;
+    const a = out[(i + out.length - 1) % out.length], b = out[(i + 1) % out.length], g = Math.abs(turnOf([p[0] - a[0], p[1] - a[1]], [b[0] - p[0], b[1] - p[1]]));
+    return +p[2].slice(1) * Math.tan(g / 2);
+  });
+  for (let i = out.length - 1; i >= 0; i--) {
+    const j = (i + 1) % out.length, a = out[i], b = out[j], l = Math.hypot(b[0] - a[0], b[1] - a[1]), s = needs[i], t = needs[j];
+    if (!s || !t || Math.max(s, t) <= l / 2 + 0.003 || s + t > l + 0.02) continue;
+    const k = (s >= t ? s : l - t) / l;
+    out.splice(i + 1, 0, [0, 1].map((q) => tidy(a[q] + (b[q] - a[q]) * k)));
   }
   return out;
 }
@@ -242,18 +319,38 @@ function toPoints(R, loop, h, axes, step, smooth) {
   const good = pts.length >= 3 && Math.abs(Math.abs(area(bakeAll(pts))) - whole) < 0.02 * whole + 0.05 && apart(loop.pts, bakeAll(pts)) < 0.03 + 0.01 * Math.sqrt(whole);
   const exact = good && { E, pts };
   if (smooth && (!good || pts.length > 6)) {
-    const f = fitLoop(loop.pts, smooth);
-    if (f) {
-      // roundings that differ by a hair are meant to be alike
-      if (f.parts) for (const a of f.parts) if (a.kind === 'arc' && !a.even) { const same = f.parts.filter((b) => b.kind === 'arc' && !b.even && Math.abs(b.r - a.r) < Math.max(0.15 * a.r, 2 * smooth)), r = same.reduce((q, b) => q + b.r, 0) / same.length; for (const b of same) { b.r = r; b.even = true; } }
-      const F = f.circle ? [{ kind: 'arc', c: f.circle.c, r: f.circle.r, from: 0, span: 2 * Math.PI, a: loop.pts[0], b: loop.pts[0] }] : f.parts;
-      const s1 = (v) => snapValue(v, step, Math.max(near, smooth)), q = f.circle || F.length > 1 ? fit(points(F, s1, s1, f.circle ? 0 : 2 * smooth)) : [];
-      const off = q.length >= 3 ? apart(loop.pts, bakeAll(q)) : Infinity;
-      if (off <= (f.circle ? 0.2 : 2.5 * smooth + 0.03) && (!good || q.length < pts.length)) return { E: F, pts: q, off, traced: true };
-    }
+    const t = trace(loop.pts, step, near, smooth);
+    if (t && (!good || t.pts.length < pts.length)) return t;
   }
   return exact || { E, pts: thin(loop.pts, Math.max(0.01, 2 * R.tol)).map((p) => p.map(snap)) };
 }
+
+/** A polygon read as lines and arcs: { E, pts, off, traced } or null when they are not near it. */
+function trace(P, step, near, smooth, even = true, known = []) {
+  const f = fitLoop(P, smooth);
+  if (f) {
+    // circles told by the surfaces themselves are better than those read from the polygon
+    if (f.parts && known.length) for (const a of f.parts) {
+      if (a.kind !== 'arc') continue;
+      const m = a.from + a.span / 2, on = [a.a, a.b, [a.c[0] + a.r * Math.cos(m), a.c[1] + a.r * Math.sin(m)]], off = (k) => Math.max(...on.map((p) => Math.abs(Math.hypot(p[0] - k.c[0], p[1] - k.c[1]) - k.r)));
+      const k = known.filter((x) => off(x) < 0.1).sort((x, y) => off(x) - off(y))[0];
+      if (k) { a.c = [...k.c]; a.r = k.r; a.even = true; }
+    }
+    // roundings that differ by a hair are meant to be alike
+    if (f.parts && even) for (const a of f.parts) if (a.kind === 'arc' && !a.even) { const same = f.parts.filter((b) => b.kind === 'arc' && !b.even && Math.abs(b.r - a.r) < Math.max(0.15 * a.r, 2 * smooth)), r = same.reduce((q, b) => q + b.r, 0) / same.length; for (const b of same) { b.r = r; b.even = true; } }
+    const F = f.circle ? [{ kind: 'arc', c: f.circle.c, r: f.circle.r, from: 0, span: 2 * Math.PI, a: P[0], b: P[0] }] : f.parts;
+    const s1 = (v) => snapValue(v, step, Math.max(near, smooth)), q = f.circle || F.length > 1 ? fit(points(F, s1, s1, f.circle ? 0 : 2 * smooth)) : [];
+    const off = q.length >= 3 ? apart(P, bakeAll(q)) : Infinity;
+    if (off <= (f.circle ? 0.2 : 2.5 * smooth + 0.03)) return { E: F, pts: q, off, traced: true };
+    if (f.parts && even) return trace(P, step, near, smooth, false, known); // they were not
+  }
+  return null;
+}
+
+/** For polygons that come from elsewhere: as lines and arcs (null: not possible); thinned; from a corner. */
+export const traced = (P, step, smooth, known) => trace(P, step, Math.max(0.004, smooth), smooth, true, known)?.pts || null;
+export const thinned = (P, tol) => thin(P, tol);
+export const fromCorner = (l, zero) => zeroed(l, zero);
 
 /** A point well inside a polygon: the middle of its largest triangle. */
 function within(pts) {

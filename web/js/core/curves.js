@@ -82,7 +82,7 @@ export function bake(ctrl, res = DEFAULT_RES) {
     if (t > avail * (1 + 1e-6) + 1e-6) { // stored numbers have 6 decimals
       const r = avail * Math.tan(f.theta / 2);
       // not an error: the largest radius that fits is used (v004.0: a note, with a fix)
-      reduced.push({ i, r: f.r, used: r });
+      if (t > avail + 0.003) reduced.push({ i, r: f.r, used: r }); // (points hold 3 decimals: less is no reason to tell)
       f.r = r;
       t = avail;
     }

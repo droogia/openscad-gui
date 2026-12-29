@@ -947,11 +947,21 @@ export class Viewport {
         geom.setAttribute('position', new THREE.Float32BufferAttribute(list, 3));
         const mesh = new THREE.Mesh(geom, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, clippingPlanes: this.clipPlanes() }));
         mesh.renderOrder = 3;
+        mesh.userData.extra = list === marks.extra;
         this.marks.add(mesh);
       }
       this.scene.add(this.marks);
     }
     this.render();
+  }
+
+  /** The place too much (pink) under a point of the screen: { point, n: outward, t } or null. */
+  extraAt(x, y) {
+    const mesh = this.marks?.children.find((o) => o.userData.extra);
+    if (!mesh) return null;
+    this.raycaster.setFromCamera(new THREE.Vector2((x / this.el.clientWidth) * 2 - 1, 1 - (y / this.el.clientHeight) * 2), this.camera);
+    const hit = this.raycaster.intersectObject(mesh, false).find((q) => !this.section || this.section.plane.distanceToPoint(q.point) >= -1e-6);
+    return hit ? { point: hit.point.toArray(), n: hit.face.normal.toArray(), t: hit.distance } : null;
   }
 
   /** The size of a screen pixel at a world point, in mm. */

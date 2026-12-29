@@ -324,7 +324,7 @@ export function cylinderFrom(R, s, cut = s.hole, step = 0.1) {
     if (open[1]) hi += CLEAR;
     if (open[0] || open[1]) notes.push(`${CLEAR} mm longer ${open[0] && open[1] ? 'at each end' : 'at the open end'}, for a clean cut`);
   }
-  if (!s.full) notes.push(`${Math.round(s.span)}° of a circle in the STL`);
+  if (!s.full) notes.push(`${Math.round(s.span)}° of a circle in the STL${!cut && !s.sides ? ': for that part only, click the flat face at its end (Outline)' : ''}`);
   const numbers = [
     { label: s.sides ? 'Ø corners' : 'Ø', measured: 2 * s.r, value: d },
     ...(s.sides && s.sides % 2 === 0 ? [{ label: 'Across flats', measured: 2 * s.r * Math.cos(Math.PI / s.sides), value: tidy(d * Math.cos(Math.PI / s.sides), 2) }] : []),
@@ -434,7 +434,7 @@ export function nodeFrom(p, pr, { lib = () => null, rounded = true, name = 'outl
     if (ro && rounded && lib('rcube')) {
       const e = edgesText(ro.edges);
       n = call('rcube', { size: `[${size.map(v).join(', ')}]`, rounding: v(snapValue(ro.r)), ...(e === '"all"' ? {} : { edges: e }), center: 'true' }, pr.cut ? 'Rounded pocket' : 'Rounded cube');
-    } else { n = M.makeNode(p, 'cube'); n.size = size.map(num); if (pr.cut) n.name = 'Pocket'; }
+    } else { n = M.makeNode(p, 'cube'); n.size = size.map(num); if (pr.cut) n.name = pr.name || 'Pocket'; }
   } else if (pr.shape === 'cylinder') {
     if (pr.rounding && rounded && !pr.sides && lib('rcylinder')) {
       const [b, e] = pr.rounding, arg = b === e ? v(b) : `[${v(b)}, ${v(e)}]`;

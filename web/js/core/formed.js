@@ -17,7 +17,16 @@ const places = (w, c, at) => (w < 0 ? [] : [...'XYZ'].map((a, k) => ({ label: a,
 export function coneFrom(R, s, cut = s.form.hole, step = 0.1) {
   const f = s.form, snap = snapper(R, step), axis = straight(f.axis), w = worldAxis(axis), notes = [];
   let lo = w >= 0 ? snap(f.lo) : f.lo, hi = w >= 0 ? snap(f.hi) : f.lo + snap(f.hi - f.lo);
-  let d1 = snap(2 * f.r1), d2 = snap(2 * f.r2);
+  // where it meets a round wall on the same axis it is as wide as that
+  const meet = (r, h) => {
+    for (const o of R.surfaces) {
+      if (o.kind !== 'round' || !o.full || o.sides || Math.abs(o.r - r) > Math.min(0.06, 0.1 * r) || Math.abs(dot(o.axis, f.axis)) < 0.9995) continue;
+      const q = sub(o.c, f.c), g = dot(o.axis, f.axis) > 0 ? 1 : -1;
+      if (len(add(q, f.axis, -dot(q, f.axis))) < 0.08 && [o.lo, o.hi].some((v) => Math.abs(v * g - h) < 0.1)) return o.r;
+    }
+    return r;
+  };
+  let d1 = snap(2 * meet(f.r1, f.lo)), d2 = snap(2 * meet(f.r2, f.hi));
   const at0 = w >= 0 ? f.c.map((v, k) => (k === w ? 0 : snap(v))) : f.c, up = w === 2, h = tidy(hi - lo), wide = Math.max(f.r1, f.r2);
   const full = 2 * Math.atan(Math.abs(f.r2 - f.r1) / (f.hi - f.lo)) / DEG;
   const numbers = [{ label: up ? 'Ø bottom' : 'Ø start', measured: 2 * f.r1, value: d1 }, { label: up ? 'Ø top' : 'Ø end', measured: 2 * f.r2, value: d2 }, { label: cut ? 'Depth' : 'Height', measured: f.hi - f.lo, value: h },
@@ -26,7 +35,11 @@ export function coneFrom(R, s, cut = s.form.hole, step = 0.1) {
     // its wide end, where it opens: a little beyond, along the same slope
     const end = f.r2 > f.r1 ? 1 : 0, [u, v] = planeAxes(f.axis), z = end ? f.hi + 0.05 : f.lo - 0.05;
     let solid = false;
-    for (let k = 0; k < 12 && !solid; k++) { const a = (k * 30 + 7) * DEG; solid = inside(R, add(add(add(f.c, f.axis, z), u, (wide * 0.97 - 0.02) * Math.cos(a)), v, (wide * 0.97 - 0.02) * Math.sin(a))); }
+    const past = (h, r) => { for (let k = 0; k < 12 && !solid; k++) { const a = (k * 30 + 7) * DEG; solid = inside(R, add(add(add(f.c, f.axis, h), u, r * Math.cos(a)), v, r * Math.sin(a))); } };
+    past(z, wide * 0.97 - 0.02);
+    // (and no wider than there is room: it can open into a hole)
+    const slope = Math.abs(f.r2 - f.r1) / (f.hi - f.lo);
+    for (const q of [0.3, 0.95]) past(end ? f.hi + q * CLEAR : f.lo - q * CLEAR, wide + slope * q * CLEAR - 0.03);
     if (!solid) {
       const more = (Math.abs(d2 - d1) / (h || 1)) * CLEAR;
       if (end) { hi += CLEAR; d2 = tidy(d2 + more); } else { lo -= CLEAR; d1 = tidy(d1 + more); }
@@ -156,7 +169,7 @@ export function sinksOf(R, pr, step = 0.1) {
   const out = [], mid = (pr.lo + pr.hi) / 2;
   for (const s of R.surfaces) {
     const f = s.form;
-    if (!f || f.kind !== 'cone' || !f.hole || !f.full || Math.abs(dot(f.axis, pr.axis)) < 0.9999) continue;
+    if (!f || f.kind !== 'cone' || !f.hole || !f.full || Math.abs(dot(f.axis, pr.axis)) < 0.9995) continue;
     const w = sub(f.c, pr.at), g = dot(f.axis, pr.axis) > 0 ? 1 : -1;
     if (len(add(w, pr.axis, -dot(w, pr.axis))) > 0.08 || Math.abs(2 * Math.min(f.r1, f.r2) - pr.d) > 0.12) continue;
     const [narrow, wide] = (f.r1 < f.r2 ? [f.lo, f.hi] : [f.hi, f.lo]).map((h) => h * g);

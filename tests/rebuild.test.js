@@ -12,6 +12,7 @@ import { generate } from '../web/js/core/codegen.js';
 import { importScad } from '../web/js/core/scadimport.js';
 import { recognise } from '../web/js/core/recognise.js';
 import * as Rb from '../web/js/core/rebuild.js';
+import { excessAt } from '../web/js/core/excess.js';
 import { compare, modelTris, solidsOf, worldTris } from '../web/js/core/compare.js';
 
 const close = (a, b, tol = 1e-3, what = '') => assert.ok(Math.abs(a - b) <= tol, `${what} ${a} ≠ ${b}`);
@@ -677,4 +678,59 @@ test('an outline turned or upside down uses the profile there is', async () => {
       assert.equal(r.missing.length + r.extra.length, 0);
     }
   }
+});
+
+/** A hook: part of a ring (R 16 / R 13) with a round end, going into a plate; 18 high. */
+async function hook() {
+  const w = await manifold(), arc = (c, r, a, b, n) => Array.from({ length: n + 1 }, (_, k) => { const t = ((a + ((b - a) * k) / n) * Math.PI) / 180; return [c[0] + r * Math.cos(t), c[1] + r * Math.sin(t)]; });
+  const P = [...arc([0, -14.5], 1.5, 90, 270, 16).slice(0, -1), ...arc([0, 0], 16, -90, 0, 30).slice(0, -1), ...arc([26, 0], 10, 180, 90, 24), ...arc([28, 11.5], 1.5, -90, 90, 16), [3, 13], ...arc([0, 0], 13, Math.acos(3 / 13) * (180 / Math.PI), -90, 60).slice(0, -1)];
+  return new w.CrossSection([P], 'NonZero').extrude(18);
+}
+
+test('a hook is one outline of lines and arcs, not its triangles', async () => {
+  const m = viaStl(await hook()), R = recognise(m, G.identity());
+  const top = R.surfaces.find((s) => s.kind === 'flat' && s.n[2] > 0.99), pr = Ol.outlineFrom(R, [top], false);
+  assert.ok(pr.points.length <= 16, `${pr.points.length} points`);
+  const radii = [...new Set(pr.points.map((p) => p[2]).filter(Boolean))].sort();
+  assert.deepEqual(radii, ['r1.5', 'r10', 'r13', 'r16']);
+});
+
+test('what is too much is cut in one piece, and nothing of the template', async () => {
+  const w = await manifold(), T0 = await hook(), m = viaStl(T0), R = recognise(m, G.identity());
+  const ring = w.Manifold.cylinder(18, 16, 16, 120).subtract(w.Manifold.cylinder(20, 13, 13, 120).translate(0, 0, -1));
+  const X = worldTris(viaStl(ring)), T = worldTris(m);
+  const pr = excessAt(w, T, X, [-16, 0, 9], [-1, 0, 0], 0.1, { R });
+  assert.equal(pr.shape, 'prism');
+  assert.ok(pr.points.length <= 24, `${pr.points.length} points`);
+  const cut = new w.CrossSection([Ol.pathsOf(pr)[0].map((p) => [p[0] + pr.zero[0], p[1] + pr.zero[1]])], 'NonZero').extrude(pr.hi - pr.lo).translate(0, 0, pr.lo);
+  const left = ring.subtract(cut);
+  assert.ok(left.subtract(T0).volume() < 0.03 * ring.subtract(T0).volume());
+  close(T0.intersect(left).volume(), T0.intersect(ring).volume(), 8, 'of the template');
+  // a corner of a block: a plain cube
+  const L = w.Manifold.cube([30, 20, 10]).subtract(w.Manifold.cube([10, 10, 12]).translate(20, 10, -1)), full = w.Manifold.cube([30, 20, 10]);
+  const c = excessAt(w, worldTris(viaStl(L)), worldTris(viaStl(full)), [30, 15, 5], [1, 0, 0]);
+  assert.equal(c.shape, 'cube');
+  assert.deepEqual([c.lo, c.hi], [[20, 10, -1], [31, 21, 11]]);
+  // where it is right there is nothing to cut
+  assert.equal(excessAt(w, worldTris(viaStl(L)), worldTris(viaStl(L)), [0, 10, 5], [-1, 0, 0]), null);
+});
+
+test('a cone between two holes: also made of strips, and no wider than the hole it opens into', async () => {
+  const w = await manifold(), N = 40;
+  // strips cut in several triangles each, as some programs write them
+  const hole = (r, h, z) => w.Manifold.cylinder(h, r, r, N).translate(15, 10, z);
+  const body = w.Manifold.cube([30, 20, 12]).subtract(hole(4, 6, 7)).subtract(hole(2, 20, -1)).subtract(w.Manifold.cylinder(2, 2, 4, N).translate(15, 10, 5));
+  const T = worldTris(viaStl(body)).flatMap((t) => {
+    const on = t.every((p) => p[2] > 4.99 && p[2] < 7.01) && Math.min(...t.map((p) => p[2])) < 5.1 && Math.max(...t.map((p) => p[2])) > 6.9;
+    if (!on) return [t];
+    const mid = t.reduce((s, p) => s.map((v, k) => v + p[k] / 3), [0, 0, 0]);
+    return [0, 1, 2].map((k) => [t[k], t[(k + 1) % 3], mid]);
+  });
+  const m = { positions: Float32Array.from(T.flat(2)), indices: Array.from({ length: T.length * 3 }, (_, i) => i) };
+  const R = recognise(m, G.identity()), cones = R.surfaces.filter((s) => s.form?.kind === 'cone');
+  assert.equal(cones.length, 1);
+  assert.ok(cones[0].form.full);
+  const pr = Fm.coneFrom(R, cones[0]);
+  assert.deepEqual([pr.d1, pr.d2, pr.h], [4, 8, 2]);
+  assert.deepEqual(Pt.roundHoles(R).map((x) => x.pr.d), [8, 4]);
 });
