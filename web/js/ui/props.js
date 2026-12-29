@@ -256,7 +256,7 @@ export function renderProps(el, app) {
     box.append(h('div', { class: 'prop flags' }, h('label'), h('span', {},
       h('button', { onclick: () => app.chooseImport(n) }, 'Browse…'),
       h('button', { onclick: () => app.reloadImport(n), title: 'Read the file again' }, 'Reload'),
-      n.modifier === '%' ? h('button', { onclick: () => app.run('rebuild'), title: 'Make primitives over it by clicking its faces and holes (U)' }, 'Rebuild…') : null)));
+      n.modifier === '%' ? h('button', { onclick: () => app.run('rebuild'), title: 'Make primitives over it by clicking its faces and holes (U)' }, 'STL rebuild…') : null)));
     box.append(flags([check('Template (see-through, to rebuild over; not in the model)', n.modifier === '%', (v) => app.commit(v ? 'Template' : 'Not a template', () => { if (v) n.modifier = '%'; else delete n.modifier; }))]));
     const info = app.scene.nodes.get(n.id);
     if (info && info.placeholder) box.append(h('div', { class: 'note', text: 'Not loaded: a 10 mm placeholder cube is shown.' }));

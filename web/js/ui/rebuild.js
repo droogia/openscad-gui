@@ -36,18 +36,18 @@ const step = () => app.prefs.rebuildStep ?? 0.1;
 
 export async function rebuild() {
   if (on()) { stopRebuild(); return; }
-  if (app.manual) { app.message('warning', 'Rebuild: apply or discard the manual edits first.'); return; }
+  if (app.manual) { app.message('warning', 'STL rebuild: apply or discard the manual edits first.'); return; }
   let list = templates();
   const sel = app.selection.map((id) => M.find(app.project, id)?.node).find((n) => n && n.type === 'import');
   if (sel && !Rb.isTemplate(sel)) {
-    const ok = await ask('Rebuild an STL', `“${sel.name}” is part of the model. Use it as a template instead? It is then shown see-through, to be rebuilt over, and left out of the model (% in OpenSCAD).`, [
+    const ok = await ask('STL rebuild', `“${sel.name}” is part of the model. Use it as a template instead? It is then shown see-through, to be rebuilt over, and left out of the model (% in OpenSCAD).`, [
       { label: 'Cancel', value: false }, { label: 'Use it as a template', value: true, primary: true }]);
     if (!ok) return;
     app.commit('Template', (p) => { M.find(p, sel.id).node.modifier = '%'; });
     list = templates();
   }
   const t = (sel && list.find((n) => n.id === sel.id)) || list[0];
-  if (!t) { app.message('info', 'Rebuild: there is no template yet. Add → STL template to rebuild…, or tick Template in the properties of an imported STL.'); return; }
+  if (!t) { app.message('info', 'STL rebuild: there is no template yet. Add → Template for STL rebuild…, or tick Template in the properties of an imported STL.'); return; }
   start(t.id);
 }
 
@@ -84,7 +84,7 @@ export function rebuildEnter() {
   return true;
 }
 
-/** Add → STL template to rebuild…: choose the file, then start on it. */
+/** Add → Template for STL rebuild…: choose the file, then start on it. */
 export async function addTemplate() {
   let node;
   if (!app.commit('Add STL template', (p) => { node = M.makeNode(p, 'import'); node.name = 'Template'; node.modifier = '%'; p.root.push(node); })) return;
@@ -167,7 +167,7 @@ const tool = {
       S.hole = hole;
       // first, unless there is nothing left to cut there: then it is the wall of what is missing
       if (hole) kinds.splice(!toCut(hole) ? kinds.length : u.s.kind === 'round' && u.s.full ? 1 : 0, 0, 'hole');
-      if (!kinds.length) { app.message('info', 'Rebuild: that is a curved surface (a sphere, a cone or a rounding along a curve); only flat faces and round walls can be used for now.'); return; }
+      if (!kinds.length) { app.message('info', 'STL rebuild: that is a curved surface (a sphere, a cone or a rounding along a curve); only flat faces and round walls can be used for now.'); return; }
       S.faces = [u.s]; S.more = false; S.kinds = kinds;
       S.kind = kinds[0];
       S.cut = u.s.kind === 'round' ? (S.kind === 'edge' ? !u.s.hole : u.s.hole) : S.kind === 'hole' || cut;
@@ -190,7 +190,7 @@ function kindsFor(s, cut) {
       const o = Ol.outlineFrom(S.R, [s], cut, step());
       if (o) { if (Ol.isRectangle(o)) kinds.push('outline'); else kinds.unshift('outline'); const reg = Ol.regularFrom(o, step()); if (reg) { kinds.splice(1, 0, 'regular'); S.sides = reg.sides; } }
     } else if (s.kind === 'round' && Ol.turnedFrom(S.R, s, step())) kinds.push('turned');
-  } catch (e) { app.message('warning', `Rebuild: no outline there (${e.message || e}).`); }
+  } catch (e) { app.message('warning', `STL rebuild: no outline there (${e.message || e}).`); }
   return kinds;
 }
 
@@ -230,12 +230,12 @@ function propose() {
   if (!s || !S.R) return;
   try {
     const outline = () => Ol.outlineFrom(S.R, S.faces, S.cut, step(), { level: S.level, holes: S.holes });
-    if (S.kind === 'outline') { S.pr = outline(); if (!S.pr && S.level !== null) { app.message('info', 'Rebuild: at that height the cut does not go around the face you clicked.'); S.level = null; S.pr = outline(); } return; }
+    if (S.kind === 'outline') { S.pr = outline(); if (!S.pr && S.level !== null) { app.message('info', 'STL rebuild: at that height the cut does not go around the face you clicked.'); S.level = null; S.pr = outline(); } return; }
     if (S.kind === 'hole') { S.pr = Ol.holeFrom(S.R, S.hole, step()); if (S.pr.shape === 'cube' && S.pr.rounding && (!S.rounded || !lib('rcube'))) S.pr = Ol.holeFrom(S.R, S.hole, step(), { free: true }); return; }
     if (S.kind === 'regular') { const o = outline(); S.pr = o && Ol.regularFrom(o, step()); return; }
     if (S.kind === 'turned') { S.pr = Ol.turnedFrom(S.R, s, step()); return; }
     S.pr = s.kind === 'flat' ? Rb.boxFrom(S.R, S.faces, S.cut, step()) : S.kind === 'edge' ? Rb.edgeFrom(S.R, s, step()) : Rb.cylinderFrom(S.R, s, S.cut, step());
-  } catch (e) { app.message('error', `Rebuild: ${e.message || e}`); }
+  } catch (e) { app.message('error', `STL rebuild: ${e.message || e}`); }
 }
 
 const lib = (name) => { const m = app.findModule(name); return m ? { file: m.lib.path, like: likeOf(m.module) } : null; };
@@ -257,14 +257,14 @@ function joinAfter() {
 async function make() {
   const pr = S.pr, into = body();
   if (!pr) return;
-  if ((pr.shape === 'fillet' || pr.shape === 'round_edge') && !lib(pr.shape)) { app.message('warning', `Rebuild: ${pr.shape}() is not in the include files (Library → Include files…: rounded.scad).`); return; }
-  if (pr.cut && !into) { app.message('info', 'Rebuild: there is nothing to cut yet. Make a solid first (or choose Solid).'); return; }
+  if ((pr.shape === 'fillet' || pr.shape === 'round_edge') && !lib(pr.shape)) { app.message('warning', `STL rebuild: ${pr.shape}() is not in the include files (Library → Include files…: rounded.scad).`); return; }
+  if (pr.cut && !into) { app.message('info', 'STL rebuild: there is nothing to cut yet. Make a solid first (or choose Solid).'); return; }
   let made, top;
   if (slow > 150) { busy('make', pr.cut ? 'Cutting…' : 'Adding…'); await painted(); }
   const t0 = performance.now();
   const after = joinAfter();
   const worldOf = (n) => app.scene.nodes.get(n.id)?.world || G.identity();
-  const done = app.commit(pr.cut ? 'Rebuild: cut' : 'Rebuild: solid', (p) => {
+  const done = app.commit(pr.cut ? 'STL rebuild: cut' : 'STL rebuild: solid', (p) => {
     made = Rb.nodeFrom(p, pr, { lib, rounded: S.rounded, name: S.name || undefined });
     const b = into && M.find(p, into.id).node;
     Rb.intoFrame(made, pr, Rb.frameFor(b, pr.cut, worldOf, after));
@@ -285,11 +285,11 @@ function setUp(s) {
   S.mode = null;
   let D = null;
   if (mode === 'bed') {
-    if (s.kind !== 'flat') { app.message('info', 'Rebuild: click a flat face to put on the bed.'); S.mode = mode; panel(); return; }
+    if (s.kind !== 'flat') { app.message('info', 'STL rebuild: click a flat face to put on the bed.'); S.mode = mode; panel(); return; }
     D = Rb.turnDown(S.R, s);
   } else {
     D = Rb.turnAlong(Rb.directionOf(S.R, s));
-    if (!D) { app.message('info', 'Rebuild: that gives no direction in the plane of the bed; click an upright face, or a flat one with straight edges.'); S.mode = mode; panel(); return; }
+    if (!D) { app.message('info', 'STL rebuild: that gives no direction in the plane of the bed; click an upright face, or a flat one with straight edges.'); S.mode = mode; panel(); return; }
   }
   turn(D, mode === 'bed' ? 'Template: face on the bed' : 'Template: straight along X / Y');
 }
@@ -298,7 +298,7 @@ function turn(D, label) {
   const i = infoOf();
   if (!i) return;
   const m = Rb.moved(i, D);
-  if (!app.commit(label, (p) => { const n = M.find(p, S.id).node; n.translate = m.t.map(num); n.rotate = m.r.map(num); })) app.message('info', 'Rebuild: it is there already.');
+  if (!app.commit(label, (p) => { const n = M.find(p, S.id).node; n.translate = m.t.map(num); n.rotate = m.r.map(num); })) app.message('info', 'STL rebuild: it is there already.');
 }
 
 // ---------------------------------------------------------------- comparing
@@ -445,7 +445,7 @@ function card() {
   if (pr.points) {
     const old = Rb.sameProfile(app.project, pr);
     const name = h('input', { type: 'text', value: S.name || M.freeName(app.project, pr.shape === 'revolve' ? 'turned' : 'outline'), spellcheck: 'false', title: 'The name of the new profile; edit its points in the Profile tab',
-      onchange: () => { const v = name.value.trim(), err = M.validateProfileName(app.project, v); if (err) { app.message('warning', `Rebuild: ${err}.`); name.value = S.name || M.freeName(app.project, 'outline'); } else S.name = v; } });
+      onchange: () => { const v = name.value.trim(), err = M.validateProfileName(app.project, v); if (err) { app.message('warning', `STL rebuild: ${err}.`); name.value = S.name || M.freeName(app.project, 'outline'); } else S.name = v; } });
     if (!S.name) S.name = name.value;
     box.append(h('div', { class: 'rb-row' }, h('span', { text: 'Profile' }), old ? h('span', { title: 'The same outline is already in the project: changing it changes every object that uses it' }, h('b', { text: old.name }), ' (the same outline, shared)') : name));
   }
@@ -475,9 +475,9 @@ export function panel() {
   const list = templates();
   const op = h('input', { type: 'range', min: 0, max: 0.9, step: 0.01, value: app.prefs.templateOpacity ?? 0.3, title: 'How visible the template is', oninput: () => { app.prefs.templateOpacity = +op.value; app.viewport.setTemplateOpacity(+op.value); }, onchange: () => setPref('templateOpacity', +op.value) });
   el.replaceChildren(
-    h('div', { class: 'mp-head' }, h('span', { class: 'mp-title', style: 'cursor:default' }, 'Rebuild'),
+    h('div', { class: 'mp-head' }, h('span', { class: 'mp-title', style: 'cursor:default' }, 'STL rebuild'),
       list.length > 1 ? h('select', { onchange: (e) => { S.id = +e.target.value; read(); } }, ...list.map((n) => h('option', { value: n.id, selected: n.id === S.id ? 'selected' : null }, n.file.split(/[\\/]/).pop()))) : h('span', { class: 'rb-file', text: i ? i.node.file.split(/[\\/]/).pop() : '' }),
-      op, h('button', { onclick: stopRebuild, title: 'Stop (Esc); the template stays' }, 'Done')),
+      op, h('button', { onclick: stopRebuild, title: 'Close (Esc or U): the template and what you made stay; U opens it again' }, 'Close')),
     h('div', { class: 'mp-filter' }, h('span', { text: 'Template:' }), mode('bed', 'Face on bed', 'Then click the face to lie on the bed'), mode('along', 'Along X / Y', 'Then click an upright face: the template turns until it is square to X or Y'),
       shift('centre', 'Centre', 'The middle of its box over the origin, the lowest point at Z = 0'), shift('corner', 'Corner', 'A corner of its box at the origin')),
     h('div', { class: 'mp-now' }), card() || '',
