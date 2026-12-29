@@ -374,6 +374,8 @@ textarea.manual::selection { background: rgba(121, 192, 255, .35); color: transp
 #rebuild-panel .rb-row .grow { flex: 1; }
 #rebuild-panel .rb-row select { min-width: 0; max-width: 11em; width: auto; flex: 0 1 auto; }
 #rebuild-panel .rb-foot select { width: 6em; }
+#rebuild-panel .rb-row input[type=text] { width: 11em; }
+#rebuild-panel .rb-row input[type=number] { width: 5.5em; }
 #rebuild-panel .mp-filter { flex-wrap: nowrap; white-space: nowrap; }
 #rebuild-panel .mp-filter button { padding: 1px 6px; }
 #rebuild-panel .rb-nums { display: grid; grid-template-columns: auto auto 1fr; gap: 1px 10px; margin: 4px 0; font-family: var(--mono); }

@@ -7,7 +7,8 @@
 
 import * as G from './geometry.js';
 import * as M from './model.js';
-import { num } from './expr.js';
+import { DEFAULT_RES } from './curves.js';
+import { num, parse } from './expr.js';
 import { add, cross, dot, inside, len, mul, planeAxes, shoot, sub, unit } from './recognise.js';
 
 const DEG = Math.PI / 180;
@@ -30,7 +31,7 @@ export function snapValue(v, step = 0.1, near = NEAR) {
 const snapper = (R, step) => (v) => snapValue(v, step, Math.max(NEAR, 3 * R.tol));
 
 /** A direction that is (nearly) an axis of the world becomes that axis. */
-const straight = (d, tol = 0.1) => {
+export const straight = (d, tol = 0.1) => {
   const k = [0, 1, 2].find((i) => Math.abs(d[i]) > Math.cos(tol * DEG));
   if (k === undefined) return d;
   const o = [0, 0, 0]; o[k] = Math.sign(d[k]);
@@ -135,7 +136,12 @@ export function boxFrom(R, faces, cut, step = 0.1) {
         const m = unit(s.tris.reduce((x, t) => add(x, R.N[t], R.A[t]), [0, 0, 0]));
         for (const k of [0, 1]) {
           const q = dot(m, ax[k]), [a, b] = reach(R, O, ax[k]);
-          if (q > 0.6) lo[k] = Math.min(lo[k], a); else if (q < -0.6) hi[k] = Math.max(hi[k], b);
+          const to = q > 0.6 ? a : q < -0.6 ? b : null, was = q > 0 ? lo[k] : hi[k], wide = hi[k] - lo[k];
+          if (to === null || (q > 0 ? to >= was : to <= was) || Math.abs(to - was) > 0.5 * wide) continue;
+          // (all of it in the material: not across a pocket further on)
+          const e = [0.1, 0.5, 0.9], full = e.every((x) => e.every((y) => e.every((v) => inside(R, add(add(mul(ax[k], was + (to - was) * x), ax[1 - k], lo[1 - k] + (hi[1 - k] - lo[1 - k]) * y), n, z - d * v)))));
+          if (!full) continue;
+          if (q > 0) lo[k] = to; else hi[k] = to;
         }
       });
     }
@@ -386,16 +392,21 @@ export function placement(pr) {
   } else if (pr.shape === 'cylinder') {
     X = basisFor(pr.axis);
     if (pr.turn) { const c = Math.cos(pr.turn * DEG), s = Math.sin(pr.turn * DEG); X = [add(mul(X[0], c), X[1], s), add(mul(X[1], c), X[0], -s), X[2]]; }
-  } else X = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  } else if (pr.shape === 'prism') {
+    X = pr.X;
+    at = add(add(mul(X[0], pr.zero[0]), X[1], pr.zero[1]), X[2], pr.lo);
+  } else if (pr.shape === 'revolve') X = pr.X;
+  else X = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
   const r = G.eulerFromMatrix(matrix(X, [0, 0, 0])).map((v) => { const t = tidy(v, 3); return t === -180 ? 180 : t; });
   return { r, t: at.map((v) => tidy(v, 4)), world: matrix(X, at) };
 }
 
 /**
  * The node of a proposal. `lib(name)`: { file, like } of a module of the include files,
- * or null; `rounded`: use the rounded shapes for the roundings found.
+ * or null; `rounded`: use the rounded shapes for the roundings found; `name`: of the
+ * profile of an outline (one with the same points is used again).
  */
-export function nodeFrom(p, pr, { lib = () => null, rounded = true } = {}) {
+export function nodeFrom(p, pr, { lib = () => null, rounded = true, name = 'outline' } = {}) {
   const { r, t } = placement(pr);
   const call = (module, args, name) => {
     const f = lib(module), n = M.makeNode(p, 'libcall');
@@ -415,10 +426,18 @@ export function nodeFrom(p, pr, { lib = () => null, rounded = true } = {}) {
       n = call('rcylinder', { h: v(pr.h), d: v(pr.d), rounding: arg, center: 'true' }, pr.cut ? 'Rounded hole' : 'Rounded cylinder');
     } else {
       n = M.makeNode(p, 'cylinder');
-      Object.assign(n, { h: num(pr.h), r: num(pr.d), r1: num(pr.d), r2: num(pr.d), diameter: true });
+      // across flats: the size one means, with the way to the corners
+      const d = pr.flats ? parse(`${tidy(pr.flats)} / cos(${tidy(180 / pr.sides, 4)})`) : num(pr.d);
+      Object.assign(n, { h: num(pr.h), r: d, r1: d, r2: d, diameter: true });
       if (pr.cut) n.name = pr.sides ? (pr.sides === 6 ? 'Nut pocket' : 'Prism hole') : `Hole ${v(pr.d)}`;
       if (pr.sides) { n.regular = true; n.fn = num(pr.sides); if (!pr.cut) n.name = 'Regular prism'; }
     }
+  } else if (pr.shape === 'prism' || pr.shape === 'revolve') {
+    n = M.makeNode(p, pr.shape);
+    delete n.points;
+    n.profile = profileFor(p, pr, name);
+    if (pr.shape === 'prism') { n.h = num(pr.h); n.center = false; }
+    n.name = pr.shape === 'revolve' ? 'Turned part' : pr.cut ? 'Cut outline' : 'Outline';
   } else {
     if (!lib(pr.shape)) return null;
     n = call(pr.shape, { l: v(pr.l), r: v(pr.r), axis: `"${pr.axisName}"`, q: `[${pr.q.join(', ')}]`, center: 'true' }, pr.shape === 'fillet' ? 'Fillet' : 'Rounded edge');
@@ -426,6 +445,23 @@ export function nodeFrom(p, pr, { lib = () => null, rounded = true } = {}) {
   n.translate = t.map(num);
   n.rotate = r.map(num);
   return n;
+}
+
+/** The profile with these points already in the project, or null. */
+export function sameProfile(p, pr) {
+  const text = (l) => l.map((q) => [typeof q[0] === 'number' ? q[0] : q[0].v, typeof q[1] === 'number' ? q[1] : q[1].v, q[2] || ''].join()).join(' ');
+  const all = (a, b) => [a, ...b].map(text).join('|'), want = all(pr.points, pr.holes);
+  return (p.profiles || []).find((x) => [x.points, ...(x.holes || []).map((q) => q.points)].flat().every((q) => q[0].t === 'num' && q[1].t === 'num') && all(x.points, (x.holes || []).map((q) => q.points)) === want) || null;
+}
+
+function profileFor(p, pr, name) {
+  const old = sameProfile(p, pr);
+  if (old) return old.name;
+  const list = (l) => l.map((q) => [num(q[0]), num(q[1]), ...(q[2] ? [q[2]] : [])]);
+  const x = M.addProfile(p, M.validateProfileName(p, name) ? M.freeName(p, 'outline') : name, list(pr.points));
+  if (pr.holes.length) x.holes = pr.holes.map((l) => ({ points: list(l) }));
+  if (M.isCurved(x)) x.res = { ...DEFAULT_RES };
+  return x.name;
 }
 
 /** An STL drawn to be rebuilt over: % import(…), never part of the model. */
@@ -438,8 +474,38 @@ export function bodyOf(p, id = null) {
   return top.find((n) => own && n.id === own.id) || top[top.length - 1] || null;
 }
 
-/** Put a node with the body: joined to its solids, or subtracted. Returns the body. */
-export function place(p, node, body, cut) {
+/** Points spread through the solid of a proposal, in the world. */
+function samples(pr, n = 6) {
+  const m = placement(pr).world, h = (a, b, i) => a + ((b - a) * (i + 0.5)) / n, out = [];
+  const half = pr.shape === 'cube' ? pr.hi.map((v, k) => (v - pr.lo[k]) / 2) : [pr.d / 2, pr.d / 2, pr.h / 2];
+  let lo = half.map((v) => -v), hi = half;
+  if (pr.shape === 'prism') { lo = [0, 0, 0]; hi = [Math.max(...pr.points.map((q) => q[0])), Math.max(...pr.points.map((q) => q[1])), pr.h]; }
+  if (pr.shape === 'revolve') { const r = Math.max(...pr.points.map((q) => q[0])); lo = [-r, -r, 0]; hi = [r, r, Math.max(...pr.points.map((q) => q[1]))]; }
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) for (let k = 0; k < n; k++) out.push(G.applyPoint(m, [h(lo[0], hi[0], i), h(lo[1], hi[1], j), h(lo[2], hi[2], k)]));
+  return out;
+}
+
+/**
+ * Would the cuts already made take away material this solid is for (a lip inside a
+ * pocket)? Then it is joined after them. `cuts`: things with inside(point).
+ */
+export function afterCuts(R, pr, cuts) {
+  if (pr.cut || !cuts.length || !['cube', 'cylinder', 'prism', 'revolve'].includes(pr.shape)) return false;
+  let lost = 0, all = 0;
+  for (const q of samples(pr)) {
+    const gone = cuts.some((c) => c.inside(q));
+    if (!inside(R, q)) continue;
+    all++;
+    if (gone) lost++;
+  }
+  return lost > 0.02 * all;
+}
+
+/**
+ * Put a node with the body: joined to its solids, or subtracted; `after`: joined to the
+ * result of the cuts. Returns the body.
+ */
+export function place(p, node, body, cut, after = false) {
   if (!body) { p.root.push(node); return node; }
   if (cut) {
     if (body.type === 'difference') { body.children.push(node); return body; }
@@ -447,7 +513,7 @@ export function place(p, node, body, cut) {
     d.children.push(node);
     return d;
   }
-  if (body.type !== 'difference') {
+  if (body.type !== 'difference' || after) {
     if (body.type === 'union') { body.children.push(node); return body; }
     const u = M.wrap(p, [body.id], 'union');
     u.children.push(node);
@@ -461,11 +527,11 @@ export function place(p, node, body, cut) {
 }
 
 /** The axes (a world matrix) of the list place() will put a node in. `worldOf`: of a node. */
-export function frameFor(body, cut, worldOf) {
+export function frameFor(body, cut, worldOf, after = false) {
   if (!body) return G.identity();
   if (cut) return body.type === 'difference' ? worldOf(body) : G.identity();
   if (body.type === 'union') return worldOf(body);
-  if (body.type !== 'difference') return G.identity();
+  if (body.type !== 'difference' || after) return G.identity();
   const base = body.children.find(M.isOperand);
   return base && base.type === 'union' ? worldOf(base) : worldOf(body);
 }

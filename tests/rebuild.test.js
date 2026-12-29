@@ -227,3 +227,113 @@ test('pieces go into the axes of the object they join', () => {
   const got = M.evaluateScene(p).nodes.get(n.id).world;
   [10, 5, 2].forEach((v, k) => close(got[12 + k], v, 1e-3));
 });
+
+// ---------------------------------------------------------------- outlines (v004.4-dev2)
+
+const Ol = await import('../web/js/core/outline.js');
+const xy = (o) => o.points.map((p) => p.slice(0, 2));
+const kinds = (o) => o.points.map((p) => p[2] || '');
+
+test('a hexagon crossed by a slot: its outline, or the hexagon alone', async () => {
+  const p = M.newProject(), at = (n, v, set) => Object.assign(n, { translate: v.map(num) }, set);
+  const d = M.makeNode(p, 'difference');
+  d.children = [at(M.makeNode(p, 'cube'), [0, 0, 3.5], { size: [30, 12, 7].map(num) })];
+  for (const x of [-8, 8]) {
+    d.children.push(at(M.makeNode(p, 'cylinder'), [x, 0, 6.3], { r: num(6 / Math.cos(Math.PI / 6)), diameter: true, h: num(4), fn: num(6), regular: true }));
+    d.children.push(at(M.makeNode(p, 'cube'), [x, 0, 6.3], { size: [7, 2, 4].map(num) }));
+  }
+  p.root = [d];
+  const src = asStl(await meshOf(p)), R = recognise(src), floors = R.surfaces.filter((s) => s.kind === 'flat' && s.n[2] > 0.99 && Math.abs(s.d - 4.3) < 0.01);
+  assert.equal(floors.length, 2);
+  const [a, b] = floors.map((s) => Ol.outlineFrom(R, [s], true));
+  assert.equal(a.points.length, 12);
+  assert.deepEqual(a.points, b.points); // the same corner first: one profile for both
+  assert.ok(!Ol.isRectangle(a));
+  const hex = Ol.regularFrom(a);
+  assert.deepEqual([hex.sides, hex.flats, hex.turn, hex.lo], [6, 6, 0, 4.3]);
+  const q = M.newProject();
+  assert.match(generate({ ...q, root: [Rb.nodeFrom(q, hex)] }).text, /d = 6 \/ cos\(30\)/);
+  // the part from two outlines
+  let body = null;
+  for (const pr of [Ol.outlineFrom(R, [flat(R, [0, 0, 1], 7)], false), a, b]) body = Rb.place(q, Rb.nodeFrom(q, pr), body, pr.cut);
+  assert.deepEqual(q.profiles.map((x) => x.name), ['outline', 'outline_2']);
+  const scene = M.evaluateScene(q, { wasm });
+  scene.csg = computeCsg(scene, wasm);
+  const r = compare(worldTris(src), modelTris(solidsOf(scene), wasm), 0.05);
+  assert.equal(r.missing.length + r.extra.length, 0);
+  const text = generate(q).text;
+  assert.equal(generate(importScad(text).project).text, text);
+});
+
+test('roundings of an outline become rounded points; holes', async () => {
+  const p = M.newProject(), n = M.makeNode(p, 'prism');
+  M.addProfile(p, 'plate', [[0, 0, 'r4'], [40, 0, 'r4'], [40, 10, 'r2'], [15, 10, 'r3'], [15, 30], [0, 30]].map(([x, y, k]) => [num(x), num(y), ...(k ? [k] : [])]));
+  // a round hole, a slot with round ends, a square one
+  p.profiles[0].holes = [[[5, 3, 'r2'], [9, 3, 'r2'], [9, 7, 'r2'], [5, 7, 'r2']], [[20, 3, 'r2'], [32, 3, 'r2'], [32, 7, 'r2'], [20, 7, 'r2']], [[4, 18], [9, 18], [9, 23], [4, 23]]].map((l) => ({ points: l.map(([x, y, k]) => [num(x), num(y), ...(k ? [k] : [])]) }));
+  p.profiles[0].res = { step: 0.5, angle: 8 };
+  delete n.points; Object.assign(n, { profile: 'plate', h: num(5), center: false, translate: [3, -2, 1].map(num) }); p.root = [n];
+  const src = asStl(M.evaluateScene(p, { wasm: await manifold() }).instances[0]), R = recognise(src);
+  const o = Ol.outlineFrom(R, [flat(R, [0, 0, 1], 6)], false);
+  assert.deepEqual(xy(o), [[0, 0], [40, 0], [40, 10], [15, 10], [15, 30], [0, 30]]);
+  assert.deepEqual(kinds(o), ['r4', 'r4', 'r2', 'r3', '', '']);
+  assert.equal(o.holes.length, 2);  // the round one is left for a cylinder
+  assert.match(o.notes.join(), /1 hole left out/);
+  const slot = o.holes.find((h) => h[0][2]);
+  assert.deepEqual(slot.map((q) => q[2]), ['r2', 'r2', 'r2', 'r2']);
+  assert.equal(Ol.outlineFrom(R, [flat(R, [0, 0, 1], 6)], false, 0.1, { holes: 'all' }).holes.length, 3);
+  assert.equal(Ol.outlineFrom(R, [flat(R, [0, 0, 1], 6)], false, 0.1, { holes: 'none' }).holes.length, 0);
+  // seen from below and from the side it is the same solid
+  for (const s of [flat(R, [0, 0, 1], 6), flat(R, [0, 0, -1], -1)]) {
+    const q = M.newProject(), pr = Ol.outlineFrom(R, [s], false, 0.1, { holes: 'all' });
+    q.root = [Rb.nodeFrom(q, pr)];
+    const r = compare(worldTris(src), modelTris(solidsOf(M.evaluateScene(q, { wasm })), wasm), 0.1);
+    assert.equal(r.missing.length + r.extra.length, 0);
+  }
+  const turned = recognise(src, G.rotationXYZ([0, 90, 30])), top = turned.surfaces.filter((s) => s.kind === 'flat').sort((a, b) => b.area - a.area)[0];
+  const q = M.newProject(), pr = Ol.outlineFrom(turned, [top], false, 0.1, { holes: 'all' });
+  q.root = [Rb.nodeFrom(q, pr)];
+  const r = compare(worldTris(src, G.rotationXYZ([0, 90, 30])), modelTris(solidsOf(M.evaluateScene(q, { wasm })), wasm), 0.1);
+  assert.equal(r.missing.length + r.extra.length, 0);
+});
+
+test('a turned part: its section through the axis', async () => {
+  const p = M.newProject(), n = M.makeNode(p, 'revolve');
+  p.fn = num(60);
+  n.points = [[4, 0], [15, 0], [15, 3], [12, 6], [12, 14], [8, 14], [8, 25], [4, 25]].map((q) => q.map(num));
+  const src = asStl(M.evaluateScene({ ...p, root: [n] }).instances[0]), W = G.multiply(G.translation([3, 4, 5]), G.rotationXYZ([90, 0, 0]));
+  const R = recognise(src, W), s = R.surfaces.filter((x) => x.kind === 'round').sort((a, b) => b.area - a.area)[0], o = Ol.turnedFrom(R, s);
+  assert.equal(o.points.length, 8);
+  assert.deepEqual([...xy(o)].map((q) => q[0]).sort((a, b) => a - b), [4, 4, 8, 8, 12, 12, 15, 15]);
+  const q = M.newProject(); q.fn = num(60);
+  q.root = [Rb.nodeFrom(q, o)];
+  const r = compare(worldTris(src, W), modelTris(solidsOf(M.evaluateScene(q, { wasm })), wasm), 0.1);
+  assert.equal(r.missing.length + r.extra.length, 0);
+  // a boss on a plate is not a turned part, a plain cylinder needs no profile
+  const plate = recognise(asStl(await meshOf(part())));
+  for (const x of plate.surfaces.filter((y) => y.kind === 'round')) assert.equal(Ol.turnedFrom(plate, x), null);
+});
+
+test('a lip inside a pocket is joined after the cut', async () => {
+  const p = M.newProject(), box = (s, at) => Object.assign(M.makeNode(p, 'cube'), { size: s.map(num), center: false, translate: at.map(num) });
+  const d = M.makeNode(p, 'difference'), u = M.makeNode(p, 'union');
+  d.children = [box([40, 20, 8], [0, 0, 0]), box([30, 10, 6], [5, 5, 3])]; u.children = [d, box([4, 10, 2], [5, 5, 5])];
+  p.root = [u];
+  await manifold();
+  const s0 = M.evaluateScene(p); s0.csg = computeCsg(s0, wasm);
+  const T = modelTris(solidsOf(s0), wasm), src = { positions: Float32Array.from(T.flat(2)), indices: T.flatMap((_, i) => [i * 3, i * 3 + 1, i * 3 + 2]) }, R = recognise(src);
+  const q = M.newProject(), { Tree } = await import('../web/js/core/compare.js');
+  let body = Rb.place(q, Rb.nodeFrom(q, Rb.boxFrom(R, [flat(R, [0, 0, 1], 8), flat(R, [0, 0, -1], 0)], false)), null, false);
+  const pocket = Rb.boxFrom(R, [flat(R, [0, 0, 1], 3)], true);
+  pocket.lo[0] = 5;
+  body = Rb.place(q, Rb.nodeFrom(q, pocket), body, true);
+  const lip = Rb.boxFrom(R, [flat(R, [0, 0, 1], 7)], false), cuts = M.evaluateScene(q).instances.filter((i) => i.role === 'subtract').map((i) => new Tree(worldTris(i.mesh, i.world)));
+  assert.equal(Rb.afterCuts(R, lip, cuts), true);
+  assert.equal(Rb.afterCuts(R, Rb.boxFrom(R, [flat(R, [1, 0, 0], 40)], false), []), false);
+  body = Rb.place(q, Rb.nodeFrom(q, lip), body, false, true);
+  assert.equal(body.type, 'union');
+  assert.deepEqual(body.children.map((x) => x.type), ['difference', 'cube']);
+  // seen from its side the lip is a small face of a large section: its own border
+  assert.ok(Ol.isRectangle(Ol.outlineFrom(R, [flat(R, [1, 0, 0], 9)], false)));
+  // the next cut goes through both
+  assert.equal(Rb.place(q, M.makeNode(q, 'cylinder'), body, true).children[0], body);
+});

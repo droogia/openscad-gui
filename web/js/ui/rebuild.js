@@ -10,7 +10,8 @@ import { num } from '../core/expr.js';
 import { meshKey } from '../core/meshkey.js';
 import { recognise, surfaceOf, trisOf } from '../core/recognise.js';
 import * as Rb from '../core/rebuild.js';
-import { compareSteps, modelTris, solidsOf, worldTris } from '../core/compare.js';
+import * as Ol from '../core/outline.js';
+import { compareSteps, modelTris, solidsOf, Tree, worldTris } from '../core/compare.js';
 import { importMesh } from './imports.js';
 import { likeOf } from './libraries.js';
 import { setPref, syncToolButtons } from './layout.js';
@@ -20,7 +21,7 @@ import { crossMark } from './viewport.js';
 import { $, app } from './state.js';
 
 const HOT = '#39ff14', SOLID = '#39ff14', CUT = '#ff6a6a';
-const S = { id: null, R: null, key: '', mode: null, faces: [], hover: null, pr: null, kind: null, cut: false, rounded: true, into: null, more: false, busy: '', cmp: null, cmpKey: '', worst: false };
+const S = { id: null, R: null, key: '', mode: null, faces: [], hover: null, pr: null, kind: null, cut: false, rounded: true, holes: 'free', level: null, name: '', kinds: [], into: null, more: false, busy: '', cmp: null, cmpKey: '', worst: false };
 const f = (v) => String(+v.toFixed(3) + 0);
 const on = () => app.viewport.measureState?.tool === 'rebuild';
 const measureTool = { it: null };
@@ -149,12 +150,12 @@ const tool = {
     const more = (S.more || e.ctrlKey || e.shiftKey || e.metaKey) && S.faces.length && S.faces[0].kind === 'flat' && u.s.kind === 'flat';
     if (more) { if (!S.faces.includes(u.s)) S.faces.push(u.s); S.more = false; } else {
       if (wall) u.s = wall;
-      const kinds = Rb.kindsOf(S.R, u.s);
+      const cut = u.s.kind === 'round' ? u.s.hole : Rb.looksCut(u.s), kinds = kindsFor(u.s, cut);
+      S.level = null; S.name = '';
       if (!kinds.length) { app.message('info', 'Rebuild: that is a curved surface (a sphere, a cone or a rounding along a curve); only flat faces and round walls can be used for now.'); return; }
-      S.faces = [u.s]; S.more = false;
+      S.faces = [u.s]; S.more = false; S.kinds = kinds;
       S.kind = kinds[0];
-      S.cut = u.s.kind === 'round' ? (S.kind === 'edge' ? !u.s.hole : u.s.hole) : Rb.looksCut(u.s);
-      S.at = u.p;
+      S.cut = u.s.kind === 'round' ? (S.kind === 'edge' ? !u.s.hole : u.s.hole) : cut;
     }
     propose();
     panel();
@@ -166,6 +167,18 @@ const tool = {
   },
 };
 
+/** What a surface can become, the likeliest first. */
+function kindsFor(s, cut) {
+  const kinds = Rb.kindsOf(S.R, s);
+  try {
+    if (s.kind === 'flat') {
+      const o = Ol.outlineFrom(S.R, [s], cut, step());
+      if (o) { if (Ol.isRectangle(o)) kinds.push('outline'); else kinds.unshift('outline'); const reg = Ol.regularFrom(o, step()); if (reg) { kinds.splice(1, 0, 'regular'); S.sides = reg.sides; } }
+    } else if (s.kind === 'round' && Ol.turnedFrom(S.R, s, step())) kinds.push('turned');
+  } catch (e) { app.message('warning', `Rebuild: no outline there (${e.message || e}).`); }
+  return kinds;
+}
+
 function clearPick() { S.faces = []; S.pr = null; S.kind = null; S.more = false; }
 
 function propose() {
@@ -173,6 +186,10 @@ function propose() {
   S.pr = null;
   if (!s || !S.R) return;
   try {
+    const outline = () => Ol.outlineFrom(S.R, S.faces, S.cut, step(), { level: S.level, holes: S.holes });
+    if (S.kind === 'outline') { S.pr = outline(); if (!S.pr && S.level !== null) { app.message('info', 'Rebuild: at that height the cut does not go around the face you clicked.'); S.level = null; S.pr = outline(); } return; }
+    if (S.kind === 'regular') { const o = outline(); S.pr = o && Ol.regularFrom(o, step()); return; }
+    if (S.kind === 'turned') { S.pr = Ol.turnedFrom(S.R, s, step()); return; }
     S.pr = s.kind === 'flat' ? Rb.boxFrom(S.R, S.faces, S.cut, step()) : S.kind === 'edge' ? Rb.edgeFrom(S.R, s, step()) : Rb.cylinderFrom(S.R, s, S.cut, step());
   } catch (e) { app.message('error', `Rebuild: ${e.message || e}`); }
 }
@@ -184,18 +201,31 @@ function body() {
   return (S.into != null && Rb.bodyOf(app.project, S.into)?.id === S.into) ? M.find(app.project, S.into).node : Rb.bodyOf(app.project, app.primary);
 }
 
+/** Would the cuts of the object take the new solid away? (then it is joined after them) */
+function joinAfter() {
+  const b = body(), pr = S.pr;
+  if (!pr || pr.cut || !b || b.type !== 'difference') return false;
+  const cuts = app.scene.instances.filter((i) => {
+    if (!i.mesh || !i.visible || i.placeholder || i.role !== 'subtract') return false;
+    for (let u = i.up; u; u = u.up) if (u.node.id === b.id) return true;
+    return false;
+  }).map((i) => new Tree(worldTris(i.mesh, i.world)));
+  return Rb.afterCuts(S.R, pr, cuts);
+}
+
 function make() {
   const pr = S.pr, into = body();
   if (!pr) return;
-  if (pr.shape !== 'cube' && pr.shape !== 'cylinder' && !lib(pr.shape)) { app.message('warning', `Rebuild: ${pr.shape}() is not in the include files (Library → Include files…: rounded.scad).`); return; }
+  if ((pr.shape === 'fillet' || pr.shape === 'round_edge') && !lib(pr.shape)) { app.message('warning', `Rebuild: ${pr.shape}() is not in the include files (Library → Include files…: rounded.scad).`); return; }
   if (pr.cut && !into) { app.message('info', 'Rebuild: there is nothing to cut yet. Make a solid first (or choose Solid).'); return; }
   let made, top;
+  const after = joinAfter();
   const worldOf = (n) => app.scene.nodes.get(n.id)?.world || G.identity();
   const done = app.commit(pr.cut ? 'Rebuild: cut' : 'Rebuild: solid', (p) => {
-    made = Rb.nodeFrom(p, pr, { lib, rounded: S.rounded });
+    made = Rb.nodeFrom(p, pr, { lib, rounded: S.rounded, name: S.name || undefined });
     const b = into && M.find(p, into.id).node;
-    Rb.intoFrame(made, pr, Rb.frameFor(b, pr.cut, worldOf));
-    top = Rb.place(p, made, b, pr.cut);
+    Rb.intoFrame(made, pr, Rb.frameFor(b, pr.cut, worldOf, after));
+    top = Rb.place(p, made, b, pr.cut, after);
   });
   if (!done) return;
   S.into = top.id;
@@ -282,7 +312,14 @@ function paint(g, px) {
 function outline(g, px, pr) {
   const m = Rb.placement(pr).world, at = (p) => px(G.applyPoint(m, p)), lines = [];
   const ring = (r, z, n = 48, turned = 0) => Array.from({ length: n + 1 }, (_, k) => { const a = turned + (k * 2 * Math.PI) / n; return [r * Math.cos(a), r * Math.sin(a), z]; });
-  if (pr.shape === 'cube') {
+  if (pr.shape === 'prism') {
+    for (const l of Ol.pathsOf(pr)) { for (const z of [0, pr.h]) lines.push([...l, l[0]].map((p) => [p[0], p[1], z])); }
+    pr.points.length < 40 && Ol.pathsOf({ points: pr.points.map((p) => [p[0], p[1]]), holes: [] })[0].forEach((p, i) => { if (!pr.points[i][2]) lines.push([[p[0], p[1], 0], [p[0], p[1], pr.h]]); });
+  } else if (pr.shape === 'revolve') {
+    const [l] = Ol.pathsOf(pr);
+    for (let k = 0; k < 4; k++) { const a = (k * Math.PI) / 2, c = Math.round(Math.cos(a)), s = Math.round(Math.sin(a)); lines.push([...l, l[0]].map((p) => [p[0] * c, p[0] * s, p[1]])); }
+    for (const p of pr.points) if (!p[2] && p[0] > 0) lines.push(ring(p[0], p[1]));
+  } else if (pr.shape === 'cube') {
     const s = pr.hi.map((v, k) => (v - pr.lo[k]) / 2), c = (x, y, z) => [x * s[0], y * s[1], z * s[2]];
     for (const z of [-1, 1]) lines.push([c(-1, -1, z), c(1, -1, z), c(1, 1, z), c(-1, 1, z), c(-1, -1, z)]);
     for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) lines.push([c(x, y, -1), c(x, y, 1)]);
@@ -306,6 +343,8 @@ function outline(g, px, pr) {
 
 // ---------------------------------------------------------------- the panel
 
+const TITLES = { cube: 'A box around the face', outline: 'The exact outline of the face, extruded: a prism with a profile', regular: 'Only the regular part of the outline: a prism with equal sides, by its size across flats', turned: 'The section through the axis, turned: a revolved profile', cylinder: 'Only this wall', edge: 'fillet() or round_edge() of rounded.scad' };
+
 function describe(s) {
   const w = Rb.wallOf(S.R, s);
   if (w) return `End of ${describe(w).replace(/^./, (c) => c.toLowerCase())}`;
@@ -328,17 +367,18 @@ function card() {
   const pr = S.pr, s = S.faces[0];
   if (!s) return null;
   if (!pr) return h('div', { class: 'rb-card' }, 'Nothing can be made from this one alone.', h('button', { onclick: () => { clearPick(); panel(); } }, '✕'));
-  const kinds = Rb.kindsOf(S.R, s), box = h('div', { class: 'rb-card' });
+  const kinds = S.kinds, box = h('div', { class: 'rb-card' });
   const flip = (cut) => { S.cut = cut; propose(); panel(); };
   const button = (text, is, act, title) => h('button', { class: is ? 'on' : '', onclick: act, title }, text);
-  const names = { cylinder: s.sides ? 'Regular prism' : 'Cylinder', edge: s.hole ? 'Fillet' : 'Rounded edge' };
+  const sided = { 5: 'Pentagon', 6: 'Hexagon', 7: '7 sides', 8: 'Octagon' };
+  const names = { cube: 'Cube', outline: 'Outline', regular: sided[S.sides], turned: 'Turned', cylinder: s.sides ? 'Regular prism' : 'Cylinder', edge: s.hole ? 'Fillet' : 'Rounded edge' };
   box.append(h('div', { class: 'rb-row' },
-    ...(kinds.length > 1 ? kinds.map((k) => button(names[k], S.kind === k, () => { S.kind = k; S.cut = k === 'edge' ? !s.hole : s.hole; propose(); panel(); })) : [h('b', { text: s.kind === 'flat' ? 'Cube' : names[kinds[0]] })]),
+    ...(kinds.length > 1 ? kinds.map((k) => button(names[k], S.kind === k, () => { S.kind = k; if (s.kind === 'round') S.cut = k === 'edge' ? !s.hole : k === 'turned' ? false : s.hole; propose(); panel(); }, TITLES[k])) : [h('b', { text: names[kinds[0]] })]),
     h('span', { class: 'grow' }),
-    ...(S.kind === 'edge' ? [h('span', { text: pr.cut ? 'cut' : 'solid' })] : [button('Solid', !S.cut, () => flip(false), 'Material: joined to the object'), button('Cut', S.cut, () => flip(true), 'A hole or a pocket: subtracted from the object')])));
+    ...(S.kind === 'edge' || S.kind === 'turned' ? [h('span', { text: pr.cut ? 'cut' : 'solid' })] : [button('Solid', !S.cut, () => flip(false), 'Material: joined to the object'), button('Cut', S.cut, () => flip(true), 'A hole or a pocket: subtracted from the object')])));
   box.append(h('div', { class: 'rb-nums' }, ...pr.numbers.flatMap((x) => {
     const d = Math.abs(x.measured - x.value);
-    return [h('span', { text: x.label }), h('b', { text: f(x.value) }), h('i', { class: d > 0.03 ? 'far' : '', title: 'As measured on the STL', text: d < 5e-4 ? '' : f(x.measured) })];
+    return [h('span', { text: x.label }), h('b', { text: f(x.value) }), h('i', { class: d > 0.05 ? 'far' : '', title: 'As measured on the STL', text: d < 5e-4 ? '' : f(x.measured) })];
   })));
   const ro = pr.rounding, mod = pr.shape === 'cube' ? 'rcube' : 'rcylinder';
   if (ro) {
@@ -347,8 +387,21 @@ function card() {
     else box.append(h('div', { class: 'rb-note', text: `It has rounded edges (${what}): with rounded.scad in Library → Include files… it could be an ${mod}().` }));
     if (ro.other?.length) box.append(h('div', { class: 'rb-note', text: `Other edges have another radius (${[...new Set(ro.other.map(f))].join(', ')}): click them afterwards.` }));
   }
+  if (pr.points) {
+    const old = Rb.sameProfile(app.project, pr);
+    const name = h('input', { type: 'text', value: S.name || M.freeName(app.project, pr.shape === 'revolve' ? 'turned' : 'outline'), spellcheck: 'false', title: 'The name of the new profile; edit its points in the Profile tab',
+      onchange: () => { const v = name.value.trim(), err = M.validateProfileName(app.project, v); if (err) { app.message('warning', `Rebuild: ${err}.`); name.value = S.name || M.freeName(app.project, 'outline'); } else S.name = v; } });
+    if (!S.name) S.name = name.value;
+    box.append(h('div', { class: 'rb-row' }, h('span', { text: 'Profile' }), old ? h('span', { title: 'The same outline is already in the project: changing it changes every object that uses it' }, h('b', { text: old.name }), ' (the same outline, shared)') : name));
+  }
+  if (pr.shape === 'prism') {
+    const lv = h('input', { type: 'number', step: 0.1, value: pr.level, title: 'Where the STL is cut to read the outline: just inside the face at first', onchange: () => { S.level = lv.value === '' ? null : +lv.value; propose(); panel(); } });
+    const hs = h('select', { title: 'Holes that go all the way through, as holes of the profile', onchange: () => { S.holes = hs.value; propose(); panel(); } }, ...[['none', 'none'], ['free', 'not round'], ['all', 'all']].map(([v, t]) => h('option', { value: v, selected: S.holes === v ? 'selected' : null }, t)));
+    box.append(h('div', { class: 'rb-row' }, h('span', { text: 'Cut at' }), lv, ...(pr.holesFound ? [h('span', { text: 'Holes in it' }), hs] : [])));
+  }
   for (const t of pr.notes) box.append(h('div', { class: 'rb-note', text: t }));
-  if (s.kind === 'flat') box.append(h('div', { class: 'rb-row' }, h('button', { class: S.more ? 'on' : '', title: 'Click another flat face to set the side it is on (or Ctrl + click it)', onclick: () => { S.more = !S.more; panel(); } }, 'Set a side from a face…')));
+  if (s.kind === 'flat' && S.kind !== 'regular') box.append(h('div', { class: 'rb-row' }, h('button', { class: S.more ? 'on' : '', title: 'Click another flat face to set the side it is on (or Ctrl + click it)', onclick: () => { S.more = !S.more; panel(); } }, 'Set a side from a face…')));
+  if (joinAfter()) box.append(h('div', { class: 'rb-note', text: 'It stands where something was cut: it is joined after the cuts' }));
   const b = body(), tops = app.project.root.filter((n) => !Rb.isTemplate(n) && n.modifier !== '%' && n.visible);
   const into = h('select', { title: 'The object it goes with', onchange: () => { S.into = into.value === 'new' ? 'new' : +into.value; panel(); } },
     ...tops.map((n) => h('option', { value: n.id, selected: b && b.id === n.id ? 'selected' : null }, n.name)), pr.cut ? null : h('option', { value: 'new', selected: !b ? 'selected' : null }, 'a new object'));
