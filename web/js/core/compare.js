@@ -5,7 +5,9 @@
 
 import * as G from './geometry.js';
 import { add, cross, dot, len, sub, unit } from './recognise.js';
-import { nearTri } from './measure.js';
+import { Tree } from './tree.js';
+
+export { Tree };
 
 /** Triangles of a mesh in the world: [[a, b, c]…], the empty ones left out. */
 export function worldTris(mesh, world = G.identity()) {
@@ -24,79 +26,6 @@ export const volume = (T) => Math.abs(T.reduce((s, [a, b, c]) => s + dot(a, cros
 
 const areaOf = ([a, b, c]) => len(cross(sub(b, a), sub(c, a))) / 2;
 
-/** Boxes in boxes over the triangles, for the nearest point and for lines. */
-export class Tree {
-  /** `most`: triangles longer than this are split (long thin ones would fill every box). */
-  constructor(list, most = Infinity) {
-    const T = [], todo = [...list];
-    while (todo.length) {
-      const t = todo.pop(), l = [len(sub(t[1], t[0])), len(sub(t[2], t[1])), len(sub(t[0], t[2]))], k = l.indexOf(Math.max(...l));
-      if (!(l[k] > most)) { T.push(t); continue; }
-      const p = t[k], q = t[(k + 1) % 3], r = t[(k + 2) % 3], h = [0, 1, 2].map((i) => (p[i] + q[i]) / 2);
-      todo.push([p, h, r], [h, q, r]);
-    }
-    this.T = T;
-    const box = (l) => {
-      const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-      for (const i of l) for (const p of T[i]) for (let k = 0; k < 3; k++) { if (p[k] < lo[k]) lo[k] = p[k]; if (p[k] > hi[k]) hi[k] = p[k]; }
-      return { lo, hi };
-    };
-    const mid = T.map((t) => [0, 1, 2].map((k) => (t[0][k] + t[1][k] + t[2][k]) / 3));
-    const build = (l) => {
-      const n = box(l);
-      if (l.length <= 6) { n.list = l; return n; }
-      const k = [0, 1, 2].reduce((a, b) => (n.hi[b] - n.lo[b] > n.hi[a] - n.lo[a] ? b : a), 0);
-      l.sort((a, b) => mid[a][k] - mid[b][k]);
-      n.a = build(l.slice(0, l.length >> 1)); n.b = build(l.slice(l.length >> 1));
-      return n;
-    };
-    this.root = T.length ? build(T.map((_, i) => i)) : null;
-  }
-
-  /** The distance from p to the nearest triangle; any that is not above `enough` will do. */
-  distance(p, enough = 0) {
-    if (!this.root) return Infinity;
-    let best = Infinity;
-    const stop = enough * enough, gap = (n) => { let s = 0; for (let k = 0; k < 3; k++) { const d = p[k] < n.lo[k] ? n.lo[k] - p[k] : p[k] > n.hi[k] ? p[k] - n.hi[k] : 0; s += d * d; } return s; };
-    const go = (n) => {
-      if (n.list) {
-        for (const i of n.list) { const w = sub(nearTri(p, this.T[i]), p), d = dot(w, w); if (d < best) { best = d; if (best <= stop) return; } }
-        return;
-      }
-      const x = gap(n.a), y = gap(n.b), [f, g, u, v] = x <= y ? [n.a, n.b, x, y] : [n.b, n.a, y, x];
-      if (u < best && best > stop) go(f);
-      if (v < best && best > stop) go(g);
-    };
-    go(this.root);
-    return Math.sqrt(best);
-  }
-
-  /** Is p in the solid? */
-  inside(p) {
-    if (!this.root) return false;
-    let yes = 0;
-    for (const d of [[0.3642, 0.4811, 0.7974], [-0.6123, 0.3331, 0.7171], [0.2117, -0.8307, 0.5149]]) {
-      let best = Infinity, out = false;
-      const go = (n) => {
-        let t0 = 0, t1 = best;
-        for (let k = 0; k < 3; k++) { let a = (n.lo[k] - 1e-9 - p[k]) / d[k], b = (n.hi[k] + 1e-9 - p[k]) / d[k]; if (a > b) [a, b] = [b, a]; if (a > t0) t0 = a; if (b < t1) t1 = b; }
-        if (t0 > t1) return;
-        if (!n.list) { go(n.a); go(n.b); return; }
-        for (const i of n.list) {
-          const [A, B, C] = this.T[i], e = sub(B, A), f = sub(C, A), h = cross(d, f), a = dot(e, h);
-          if (Math.abs(a) < 1e-14) continue;
-          const s = sub(p, A), u = dot(s, h) / a, q = cross(s, e), v = dot(d, q) / a, t = dot(f, q) / a;
-          if (u < 0 || v < 0 || u + v > 1 || t <= 1e-9 || t >= best) continue;
-          best = t; out = a < 0; // (the line leaves through the back of the triangle)
-        }
-      };
-      go(this.root);
-      if (best < Infinity && out) yes++;
-    }
-    return yes >= 2;
-  }
-}
-
 /**
  * `T`: the template's triangles, `X`: the model's. Returns { missing, extra: positions of
  * the triangles to colour (a flat list), worst: { d, p, missing }, share: how much of the
@@ -109,34 +38,53 @@ export function* compareSteps(T, X, tol = 0.1) {
   const A = T.reduce((s, t) => s + areaOf(t), 0);
   // small enough for a 3 mm hole, large enough for a quick answer
   const cell = Math.max(Math.min(len(sub(hi, lo)) / 150, 1), Math.sqrt((2 * A) / 40000), 0.15);
-  const t1 = new Tree(T, cell * 8), t2 = new Tree(X, cell * 8);
+  const size = cell * 1.8, fine = Math.max(size / 5, 0.15); // the longest side of the pieces looked at; along a border
+  const t1 = new Tree(T, cell * 8), t2 = new Tree(X, cell * 8), total = A + X.reduce((s, t) => s + areaOf(t), 0);
+  let doneArea = 0;
   yield 0;
   const missing = [], extra = [], worst = { d: 0, p: null, missing: true };
   let done = 0;
   let count = 0;
   const pass = function* pass(list, other, ofTemplate) {
-    const emit = (t, m) => {
-      const isMissing = X.length ? other.inside(m) !== ofTemplate : true;
-      const n = unit(cross(sub(t[1], t[0]), sub(t[2], t[0])));
-      for (const p of t) (isMissing ? missing : extra).push(...add(p, n, 0.01));
-      if (X.length) for (const p of t) { const d = other.distance(p, worst.d); if (d > worst.d) { worst.d = d; worst.p = p; worst.missing = isMissing; } }
+    const emit = (P, m) => { // a piece of a triangle that is too far away: 3 or 4 corners
+      const isMissing = X.length ? other.inside(m) !== ofTemplate : true, to = isMissing ? missing : extra;
+      const n = unit(cross(sub(P[1], P[0]), sub(P[2], P[0])));
+      for (let i = 2; i < P.length; i++) for (const p of [P[0], P[i - 1], P[i]]) to.push(p[0] + n[0] * 0.01, p[1] + n[1] * 0.01, p[2] + n[2] * 0.01);
+      if (ofTemplate) for (let i = 2; i < P.length; i++) done -= areaOf([P[0], P[i - 1], P[i]]);
+      if (X.length) for (const p of P) { const d = other.distance(p, worst.d); if (d > worst.d) { worst.d = d; worst.p = p; worst.missing = isMissing; } }
     };
-    const go = (t) => {
-      const [a, b, c] = t, m = [0, 1, 2].map((k) => (a[k] + b[k] + c[k]) / 3);
-      const R = Math.sqrt(Math.max(...t.map((p) => { const w = sub(p, m); return dot(w, w); })));
-      if (R <= cell || R < tol / 2) {
-        if (X.length && other.distance(m, tol) <= tol) return;
-        if (ofTemplate) done -= areaOf(t);
-        emit(t, m);
-        return;
+    const todo = [];
+    for (const t0 of list) {
+      todo.push(t0);
+      while (todo.length) {
+        if (++count % 400 === 0) yield doneArea / total;
+        const t = todo.pop(), [a, b, c] = t, m = [0, 1, 2].map((k) => (a[k] + b[k] + c[k]) / 3);
+        const l0 = len(sub(b, a)), l1 = len(sub(c, b)), l2 = len(sub(a, c)), most = Math.max(l0, l1, l2);
+        cut: if (most <= size) {
+          if (!X.length) { doneArea += areaOf(t); emit(t, m); continue; }
+          // the line between near and far runs through it: cut it there, not around it
+          const far = t.map((p) => other.distance(p, tol / 4) - tol), up = far.map((d) => d > 0), k = up.filter(Boolean).length;
+          if (k && most > fine && Math.min(...far.map(Math.abs)) < most) break cut; // the border is near: smaller pieces
+          doneArea += areaOf(t);
+          if (k === 0) { if (most > tol && other.distance(m, tol) > tol) emit(t, m); continue; }
+          if (k === 3) { emit(t, m); continue; }
+          const P = [];
+          for (let i = 0; i < 3; i++) {
+            const j = (i + 1) % 3;
+            if (up[i]) P.push(t[i]);
+            if (up[i] !== up[j]) {
+              let x = up[i] ? t[j] : t[i], y = up[i] ? t[i] : t[j]; // near, far: halve until it is found
+              for (let s = 0; s < 6; s++) { const h = [(x[0] + y[0]) / 2, (x[1] + y[1]) / 2, (x[2] + y[2]) / 2]; if (other.distance(h, tol / 4) > tol) y = h; else x = h; }
+              P.push(y);
+            }
+          }
+          const c1 = [0, 1, 2].map((q) => P.reduce((s, p) => s + p[q], 0) / P.length);
+          emit(P, c1);
+          continue;
+        }
+        const [p, q, r] = most === l0 ? [a, b, c] : most === l1 ? [b, c, a] : [c, a, b], h = [0, 1, 2].map((i) => (p[i] + q[i]) / 2);
+        todo.push([p, h, r], [h, q, r]);
       }
-      const l = [len(sub(b, a)), len(sub(c, b)), len(sub(a, c))], k = l.indexOf(Math.max(...l));
-      const [p, q, r] = k === 0 ? [a, b, c] : k === 1 ? [b, c, a] : [c, a, b], h = [0, 1, 2].map((i) => (p[i] + q[i]) / 2);
-      go([p, h, r]); go([h, q, r]);
-    };
-    for (const t of list) {
-      go(t);
-      if (++count % 8 === 0) yield count / (T.length + X.length);
     }
   };
   done = A;

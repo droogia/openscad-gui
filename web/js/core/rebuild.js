@@ -350,6 +350,12 @@ export function edgeFrom(R, s, step = 0.1) {
   };
 }
 
+/** Two flat faces that look at each other: walls of a pocket, not sides of a solid. */
+export function facing(R, a, b) {
+  const mid = (s) => { let w = 0, c = [0, 0, 0]; for (const t of s.tris) for (const v of R.T[t]) { c = add(c, R.V[v], R.A[t]); w += R.A[t]; } return mul(c, 1 / (w || 1)); };
+  return dot(a.n, mid(b)) > a.d + 1e-3 && dot(b.n, mid(a)) > b.d + 1e-3;
+}
+
 /** The round wall that ends at a flat face (the top of a boss, the floor of a hole), or null. */
 export function wallOf(R, s) {
   if (s.kind !== 'flat') return null;

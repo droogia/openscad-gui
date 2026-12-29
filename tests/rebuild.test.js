@@ -337,3 +337,97 @@ test('a lip inside a pocket is joined after the cut', async () => {
   // the next cut goes through both
   assert.equal(Rb.place(q, M.makeNode(q, 'cylinder'), body, true).children[0], body);
 });
+
+// ---------------------------------------------------------------- traced files, whole holes (v004.4-dev3)
+
+const { fitLoop } = await import('../web/js/core/fit.js');
+const { lighten } = await import('../web/js/core/simplify.js');
+const { Tree } = await import('../web/js/core/tree.js');
+
+/** A loop as a tracing program leaves it: many short steps, a little off. */
+function traced(corners, r, off = 0.02) {
+  const out = [], N = corners.length;
+  corners.forEach((p, i) => {
+    const a = corners[(i + N - 1) % N], b = corners[(i + 1) % N], to = (q) => { const l = Math.hypot(q[0] - p[0], q[1] - p[1]); return [(q[0] - p[0]) / l, (q[1] - p[1]) / l]; };
+    const u = to(a), v = to(b), half = Math.acos(u[0] * v[0] + u[1] * v[1]) / 2, t = r / Math.tan(half), m = [u[0] + v[0], u[1] + v[1]], l = Math.hypot(...m), c = [p[0] + (m[0] / l) * (r / Math.sin(half)), p[1] + (m[1] / l) * (r / Math.sin(half))];
+    const s = Math.atan2(p[1] + u[1] * t - c[1], p[0] + u[0] * t - c[0]);
+    let e = Math.atan2(p[1] + v[1] * t - c[1], p[0] + v[0] * t - c[0]) - s;
+    e = Math.atan2(Math.sin(e), Math.cos(e));
+    for (let k = 0; k <= 30; k++) { const w = r + off * Math.sin(k * 0.9); out.push([c[0] + w * Math.cos(s + (e * k) / 30), c[1] + w * Math.sin(s + (e * k) / 30)]); }
+    const q = corners[(i + 1) % N], L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    for (let k = 1; k < 20; k++) { const d = t + ((L - 2 * t) * k) / 20; out.push([p[0] + v[0] * d + v[1] * off * Math.sin(k / 6), p[1] + v[1] * d - v[0] * off * Math.sin(k / 6)]); }
+  });
+  return out;
+}
+
+test('a traced loop is read as lines and arcs, or a circle', () => {
+  const f = fitLoop(traced([[0, 0], [40, 0], [42, 11.5], [-2, 11.5]], 2.2), 0.05);
+  assert.deepEqual(f.parts.map((p) => p.kind).join(), 'line,arc,line,arc,line,arc,line,arc');
+  for (const p of f.parts) if (p.kind === 'arc') close(p.r, 2.2, 0.15);
+  const c = fitLoop(Array.from({ length: 200 }, (_, k) => { const a = (k * Math.PI) / 100, r = 1.5 + 0.02 * Math.sin(3 * a); return [7 + r * Math.cos(a), 3 + r * Math.sin(a)]; }), 0.05);
+  close(c.circle.r, 1.5, 0.01);
+  close(c.circle.c[0], 7, 0.01);
+});
+
+/** A 100×40×2 panel in ten slices, as tracing and slicing leave it, with a connector's hole, a round and a square one. */
+async function panel() {
+  const w = await manifold(), at = (P, x, y) => P.map((p) => [p[0] + x, p[1] + y]);
+  const ring = Array.from({ length: 280 }, (_, k) => { const a = (k * Math.PI) / 140, r = 1.46 + 0.015 * Math.cos(4 * a); return [r * Math.cos(a), r * Math.sin(a)]; });
+  const cs = new w.CrossSection([[[-50, -20], [50, -20], [50, 20], [-50, 20]], ...[at(traced([[0, 0], [40, 0], [42, 11.5], [-2, 11.5]], 2.2), -10, 0), at(ring, -30, 5), [[-40, -15], [-25, -15], [-25, -5], [-40, -5]]].map((l) => [...l].reverse())], 'NonZero');
+  const s = cs.extrude(2, 10), g = s.getMesh();
+  return { positions: Array.from(g.vertProperties), indices: Array.from(g.triVerts) };
+}
+
+test('an oversampled STL is lightened, a well-made one is left as it is', async () => {
+  const m = await panel(), l = lighten(m, wasm);
+  assert.ok(l.now < l.was / 6, `${l.was} → ${l.now}`);
+  assert.ok(l.off > 0.002 && l.off < 0.03, String(l.off));
+  const t = new Tree(worldTris(l.mesh));
+  for (const [p] of worldTris(m)) assert.ok(t.distance(p) <= l.off + 1e-6);
+  assert.equal(lighten(asStl(await meshOf(part())), wasm), null);
+});
+
+test('a click on any wall of a hole gives the hole', async () => {
+  const src = await panel(), light = lighten(src, wasm).mesh;
+  for (const W of [G.identity(), G.multiply(G.translation([5, 6, 7]), G.rotationXYZ([90, 0, 0]))]) {
+    const R = recognise(light, W), found = new Map();
+    let outside = 0;
+    for (const s of R.surfaces) {
+      if (s.area > 1000) continue;
+      const v = R.T[s.tris.reduce((a, b) => (R.A[b] > R.A[a] ? b : a))].map((i) => R.V[i]), p = [0, 1, 2].map((k) => (v[0][k] + v[1][k] + v[2][k]) / 3), H = Ol.holeAt(R, s, p);
+      if (H) found.set(H, Ol.holeFrom(R, H)); else outside++;
+    }
+    assert.equal(outside, 4); // the panel's own sides
+    const by = [...found.values()].sort((a, b) => a.shape.localeCompare(b.shape));
+    assert.deepEqual(by.map((x) => x.shape), ['cube', 'cylinder', 'prism']);
+    assert.deepEqual(by[0].hi.map((v, k) => +(v - by[0].lo[k]).toFixed(3)).sort((a, b) => a - b), [4, 10, 15]); // 2 deep, 1 more at each end
+    assert.equal(by[1].d, 2.9);
+    assert.equal(by[2].points.length, 4);
+    // the panel rebuilt with them
+    const p = M.newProject(); p.fn = num(60);
+    const face = R.surfaces.filter((s) => s.kind === 'flat').sort((a, b) => b.area - a.area)[0];
+    let body = Rb.place(p, Rb.nodeFrom(p, Rb.boxFrom(R, [face], false)), null, false);
+    for (const h of by) body = Rb.place(p, Rb.nodeFrom(p, h), body, true);
+    const scene = M.evaluateScene(p, { wasm });
+    scene.csg = computeCsg(scene, wasm);
+    const r = compare(worldTris(src, W), modelTris(solidsOf(scene), wasm), 0.12);
+    assert.equal(r.missing.length + r.extra.length, 0);
+  }
+});
+
+test('the border of a difference is a clean line', () => {
+  const plate = worldTris(G.cubeMesh([60, 40, 2], true));
+  const holed = [...worldTris(G.cubeMesh([20, 40, 2], true), G.translation([-20, 0, 0])), ...worldTris(G.cubeMesh([20, 40, 2], true), G.translation([20, 0, 0]))]; // (a 20 mm gap in the middle)
+  const r = compare(holed, plate, 0.1), top = [];
+  for (let i = 0; i < r.extra.length; i += 3) if (r.extra[i + 2] > 1) top.push(Math.abs(r.extra[i]));
+  assert.ok(top.length);
+  close(Math.max(...top), 9.9, 0.02); // straight, at the tolerance from the edge
+  assert.ok(!r.missing.length);
+});
+
+test('walls that look at each other belong to a pocket', async () => {
+  const R = recognise(lighten(await panel(), wasm).mesh);
+  const [a, b, c] = [flat(R, [1, 0, 0], -40), flat(R, [-1, 0, 0], 25), flat(R, [0, 0, 1], 2)];
+  assert.equal(Rb.facing(R, a, b), true);
+  assert.equal(Rb.facing(R, a, c), false);
+});

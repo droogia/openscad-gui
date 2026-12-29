@@ -12,6 +12,7 @@
 //     of: the surface of each triangle (-1: none)
 
 import * as G from './geometry.js';
+import { Tree } from './tree.js';
 
 export const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 export const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
@@ -158,7 +159,7 @@ function refine(P, c0, d0, r0) {
 
 // ---------------------------------------------------------------- the surfaces
 
-function segment(J, e) {
+function segment(J, e, tick) {
   const { V, T, N, A, H, near } = J, n = T.length;
   const of = new Int32Array(n).fill(-1), surfaces = [];
   const loose = (t) => Math.min(Math.PI / 2, Math.atan2(2 * e, H[t])); // how wrong the direction of t can be
@@ -355,7 +356,9 @@ function segment(J, e) {
 
   const put = (s) => { const k = surfaces.length; surfaces.push(s); for (const t of s.tris) of[t] = k; };
 
+  let looked = 0;
   for (const t of order) {
+    if (++looked % 500 === 0) tick(looked / n);
     if (of[t] >= 0 || H[t] < 4 * e) continue;
     const P = plane(t);
     // how its border goes on: smoothly into other small facets, or not
@@ -509,11 +512,11 @@ function roughness(J) {
   return Math.min(0.03, Math.max(5e-4, 3 * off[Math.floor(off.length * 0.8)]));
 }
 
-/** Read a mesh (`tol`: how far a point may be from its surface; null: from the file itself). */
-export function recognise(mesh, world = G.identity(), tol = null) {
+/** Read a mesh (`tol`: how far a point may be from its surface; null: from the file itself; `tick`: told the part done). */
+export function recognise(mesh, world = G.identity(), tol = null, tick = () => {}) {
   const J = join(mesh, world);
   const whole = J.A.reduce((s, a) => s + a, 0) || 1;
-  const e = tol || roughness(J), best = segment(J, e);
+  const e = tol || roughness(J), best = segment(J, e, tick);
   best.tol = e;
   best.share = best.surfaces.reduce((s, x) => s + (x.kind === 'curved' ? 0 : x.area), 0) / whole;
   const box = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
@@ -534,24 +537,15 @@ export const trisOf = (R, s) => s.tris.map((t) => R.T[t].map((v) => R.V[v]));
  * Where a line from p along d meets the mesh: [{ t, out, tri }] nearest first; out: it
  * leaves the solid there.
  */
-export function shoot(R, p, d) {
-  const hits = [];
-  for (let t = 0; t < R.T.length; t++) {
-    const n = R.N[t], q = dot(n, d);
-    if (Math.abs(q) < 1e-9) continue;
-    const [a, b, c] = R.T[t], A = R.V[a], s = dot(sub(A, p), n) / q;
-    if (s <= 1e-9) continue;
-    const x = add(p, d, s), B = R.V[b], C = R.V[c];
-    if (dot(cross(sub(B, A), sub(x, A)), n) < 0 || dot(cross(sub(C, B), sub(x, B)), n) < 0 || dot(cross(sub(A, C), sub(x, C)), n) < 0) continue;
-    hits.push({ t: s, out: q > 0, tri: t });
-  }
-  return hits.sort((x, y) => x.t - y.t);
-}
+export const shoot = (R, p, d) => treeOf(R).shoot(p, d);
 
-/** Is a point in the material? (two of three lines agree, for files with small faults) */
-export function inside(R, p) {
-  if (p.some((v, k) => v < R.box.min[k] || v > R.box.max[k])) return false;
-  let yes = 0;
-  for (const d of [[0.36, 0.48, 0.8], [-0.61, 0.33, 0.72], [0.21, -0.83, 0.52]]) { const h = shoot(R, p, d)[0]; if (h && h.out) yes++; }
-  return yes >= 2;
+/** Is a point in the material? */
+export const inside = (R, p) => treeOf(R).inside(p);
+
+const trees = new WeakMap();
+/** The search tree of a template, made when it is first asked for. */
+export function treeOf(R) {
+  let t = trees.get(R);
+  if (!t) { t = new Tree(R.T.map((v) => [R.V[v[0]], R.V[v[1]], R.V[v[2]]])); trees.set(R, t); }
+  return t;
 }

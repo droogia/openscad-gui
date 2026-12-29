@@ -13,6 +13,7 @@ import * as Rb from '../core/rebuild.js';
 import * as Ol from '../core/outline.js';
 import { compareSteps, modelTris, solidsOf, Tree, worldTris } from '../core/compare.js';
 import { importMesh } from './imports.js';
+import { background, busy, painted } from './busy.js';
 import { likeOf } from './libraries.js';
 import { setPref, syncToolButtons } from './layout.js';
 import { undo } from './app.js';
@@ -89,7 +90,7 @@ export async function addTemplate() {
   if (!app.commit('Add STL template', (p) => { node = M.makeNode(p, 'import'); node.name = 'Template'; node.modifier = '%'; p.root.push(node); })) return;
   const n = M.find(app.project, node.id).node;
   if (!(await app.chooseImport(n))) { undo(); return; }
-  for (let k = 0; k < 100; k++) { // read in the background
+  for (let k = 0; k < 1200; k++) { // read in the background
     const m = importMesh(M.find(app.project, node.id)?.node || {});
     if (m && m.error) { app.message('error', `Template: ${m.error}`); return; }
     if (m) break;
@@ -111,14 +112,19 @@ function read() {
   const k = keyOf(i);
   if (k === S.key && S.R) { panel(); compareSoon(); return; }
   S.R = null; S.key = k; S.hover = null; clearPick();
-  S.busy = 'Reading the STL…';
+  S.busy = 'Reading the surfaces of the STL…';
+  busy('read', S.busy);
   panel();
-  setTimeout(() => {
+  const here = async () => { await painted(); return recognise(i.mesh, i.world); };
+  const job = background({ do: 'read', mesh: { positions: Array.from(i.mesh.positions), indices: Array.from(i.mesh.indices) }, world: i.world }, (part) => { if (S.key === k) busy('read', S.busy, part); });
+  (job ? job.catch((e) => { if (e.broken) return here(); throw e; }) : here()).then((R) => {
     if (S.key !== k) return;
-    try { S.R = recognise(i.mesh, i.world); S.busy = ''; } catch (e) { S.busy = `The STL could not be read: ${e.message || e}`; }
-    panel();
-    compareSoon();
-  }, 30);
+    S.R = R; S.busy = '';
+  }).catch((e) => { if (S.key === k) S.busy = `The STL could not be read: ${e.message || e}`; }).finally(() => {
+    if (S.key !== k) return;
+    busy('read');
+    if (on()) { panel(); compareSoon(); }
+  });
 }
 
 /** The model changed. */
@@ -139,7 +145,7 @@ const under = () => {
 };
 
 const tool = {
-  hover() { S.hover = under(); app.viewport.renderer.domElement.style.cursor = S.hover ? 'pointer' : 'crosshair'; now(); },
+  hover() { S.hover = under(); if (S.hover) S.hover.all = holeHere(S.hover); app.viewport.renderer.domElement.style.cursor = S.hover ? 'pointer' : 'crosshair'; now(); },
   leave() { S.hover = null; now(); },
   click(e) {
     if (e.button !== 0) return;
@@ -148,14 +154,23 @@ const tool = {
     if (S.mode) { setUp(u.s); return; }
     const wall = Rb.wallOf(S.R, u.s); // the round top of a boss means the boss
     const more = (S.more || e.ctrlKey || e.shiftKey || e.metaKey) && S.faces.length && S.faces[0].kind === 'flat' && u.s.kind === 'flat';
-    if (more) { if (!S.faces.includes(u.s)) S.faces.push(u.s); S.more = false; } else {
+    if (more) {
+      if (!S.faces.includes(u.s)) S.faces.push(u.s);
+      S.more = false;
+      if (S.kind === 'hole' || S.kind === 'regular') S.kind = 'cube';
+      if (S.faces.slice(0, -1).some((x) => Rb.facing(S.R, x, u.s))) S.cut = true; // walls of a pocket
+    } else {
       if (wall) u.s = wall;
       const cut = u.s.kind === 'round' ? u.s.hole : Rb.looksCut(u.s), kinds = kindsFor(u.s, cut);
       S.level = null; S.name = '';
+      const hole = holeOf(u);
+      S.hole = hole;
+      // first, unless there is nothing left to cut there: then it is the wall of what is missing
+      if (hole) kinds.splice(!toCut(hole) ? kinds.length : u.s.kind === 'round' && u.s.full ? 1 : 0, 0, 'hole');
       if (!kinds.length) { app.message('info', 'Rebuild: that is a curved surface (a sphere, a cone or a rounding along a curve); only flat faces and round walls can be used for now.'); return; }
       S.faces = [u.s]; S.more = false; S.kinds = kinds;
       S.kind = kinds[0];
-      S.cut = u.s.kind === 'round' ? (S.kind === 'edge' ? !u.s.hole : u.s.hole) : cut;
+      S.cut = u.s.kind === 'round' ? (S.kind === 'edge' ? !u.s.hole : u.s.hole) : S.kind === 'hole' || cut;
     }
     propose();
     panel();
@@ -179,7 +194,35 @@ function kindsFor(s, cut) {
   return kinds;
 }
 
-function clearPick() { S.faces = []; S.pr = null; S.kind = null; S.more = false; }
+/** The surfaces of the hole a wall belongs to: they light up, and are clicked, as one. */
+const holeOf = (u) => { try { return Ol.holeAt(S.R, u.s, u.p); } catch { return null; } };
+const holeHere = (u) => { const x = holeOf(u); return x && toCut(x) ? x.on : null; };
+
+const cutsOf = new WeakMap(); // scene → { id: of the object, trees }
+
+/** What is already cut from the object being built: a tree for each piece. */
+function cuts() {
+  const b = body();
+  if (!b) return [];
+  const known = cutsOf.get(app.scene);
+  if (known && known.id === b.id) return known.trees;
+  const trees = app.scene.instances.filter((i) => {
+    if (!i.mesh || !i.visible || i.placeholder || i.role !== 'subtract') return false;
+    for (let u = i.up; u; u = u.up) if (u.node.id === b.id) return true;
+    return false;
+  }).map((i) => new Tree(worldTris(i.mesh, i.world)));
+  cutsOf.set(app.scene, { id: b.id, trees });
+  return trees;
+}
+
+/** Is there still something to cut in that hole? */
+function toCut(hole) {
+  if (!body()) return false;
+  hole.mid ||= Ol.middleOf(hole);
+  return !cuts().some((t) => t.inside(hole.mid));
+}
+
+function clearPick() { S.hole = null; S.faces = []; S.pr = null; S.kind = null; S.more = false; }
 
 function propose() {
   const [s] = S.faces;
@@ -188,6 +231,7 @@ function propose() {
   try {
     const outline = () => Ol.outlineFrom(S.R, S.faces, S.cut, step(), { level: S.level, holes: S.holes });
     if (S.kind === 'outline') { S.pr = outline(); if (!S.pr && S.level !== null) { app.message('info', 'Rebuild: at that height the cut does not go around the face you clicked.'); S.level = null; S.pr = outline(); } return; }
+    if (S.kind === 'hole') { S.pr = Ol.holeFrom(S.R, S.hole, step()); if (S.pr.shape === 'cube' && S.pr.rounding && (!S.rounded || !lib('rcube'))) S.pr = Ol.holeFrom(S.R, S.hole, step(), { free: true }); return; }
     if (S.kind === 'regular') { const o = outline(); S.pr = o && Ol.regularFrom(o, step()); return; }
     if (S.kind === 'turned') { S.pr = Ol.turnedFrom(S.R, s, step()); return; }
     S.pr = s.kind === 'flat' ? Rb.boxFrom(S.R, S.faces, S.cut, step()) : S.kind === 'edge' ? Rb.edgeFrom(S.R, s, step()) : Rb.cylinderFrom(S.R, s, S.cut, step());
@@ -201,24 +245,23 @@ function body() {
   return (S.into != null && Rb.bodyOf(app.project, S.into)?.id === S.into) ? M.find(app.project, S.into).node : Rb.bodyOf(app.project, app.primary);
 }
 
+let slow = 0; // how long the last piece took (ms)
+
 /** Would the cuts of the object take the new solid away? (then it is joined after them) */
 function joinAfter() {
   const b = body(), pr = S.pr;
   if (!pr || pr.cut || !b || b.type !== 'difference') return false;
-  const cuts = app.scene.instances.filter((i) => {
-    if (!i.mesh || !i.visible || i.placeholder || i.role !== 'subtract') return false;
-    for (let u = i.up; u; u = u.up) if (u.node.id === b.id) return true;
-    return false;
-  }).map((i) => new Tree(worldTris(i.mesh, i.world)));
-  return Rb.afterCuts(S.R, pr, cuts);
+  return Rb.afterCuts(S.R, pr, cuts());
 }
 
-function make() {
+async function make() {
   const pr = S.pr, into = body();
   if (!pr) return;
   if ((pr.shape === 'fillet' || pr.shape === 'round_edge') && !lib(pr.shape)) { app.message('warning', `Rebuild: ${pr.shape}() is not in the include files (Library → Include files…: rounded.scad).`); return; }
   if (pr.cut && !into) { app.message('info', 'Rebuild: there is nothing to cut yet. Make a solid first (or choose Solid).'); return; }
   let made, top;
+  if (slow > 150) { busy('make', pr.cut ? 'Cutting…' : 'Adding…'); await painted(); }
+  const t0 = performance.now();
   const after = joinAfter();
   const worldOf = (n) => app.scene.nodes.get(n.id)?.world || G.identity();
   const done = app.commit(pr.cut ? 'Rebuild: cut' : 'Rebuild: solid', (p) => {
@@ -227,6 +270,8 @@ function make() {
     Rb.intoFrame(made, pr, Rb.frameFor(b, pr.cut, worldOf, after));
     top = Rb.place(p, made, b, pr.cut, after);
   });
+  busy('make');
+  slow = performance.now() - t0;
   if (!done) return;
   S.into = top.id;
   clearPick();
@@ -258,7 +303,7 @@ function turn(D, label) {
 
 // ---------------------------------------------------------------- comparing
 
-let running = 0, timer = 0;
+let running = 0, timer = 0, sent = null;
 function stopCompare() { running++; clearTimeout(timer); S.cmp = null; S.comparing = false; }
 
 function compareSoon() {
@@ -269,23 +314,33 @@ function compareSoon() {
   S.cmpKey = k;
   const me = ++running;
   clearTimeout(timer);
-  timer = setTimeout(() => {
+  S.comparing = true; S.part = 0; result();
+  timer = setTimeout(async () => {
     const i = infoOf();
     if (me !== running || !i) return;
-    S.comparing = true; result();
+    const show = (c) => {
+      if (me !== running || !c) return;
+      S.cmp = c; S.comparing = false; S.empty = !parts.length;
+      app.viewport.setMarks(S.empty ? null : c);
+      result();
+    };
+    const flat = (T) => { const o = new Float64Array(T.length * 9); T.forEach((t, a) => t.forEach((p, b) => p.forEach((v, c) => { o[a * 9 + b * 3 + c] = v; }))); return o; };
+    const X = flat(modelTris(parts, app.manifold)), T = sent === S.key ? undefined : flat(worldTris(i.mesh, i.world));
+    const job = background({ do: 'compare', key: S.key, T, X, tol }, (part) => { if (me === running) { S.part = part; result(); } });
+    if (job) {
+      sent = S.key;
+      try { show(await job); return; } catch (e) { sent = null; if (!e.broken) { S.comparing = false; app.message('error', `Compare: ${e.message}`); result(); return; } }
+    }
     const go = compareSteps(worldTris(i.mesh, i.world), modelTris(parts, app.manifold), tol);
-    const slice = () => { // a little at a time: the window stays alive
+    const slice = () => { // no worker: a little at a time
       if (me !== running) return;
       const t = performance.now();
       let r;
       do r = go.next(); while (!r.done && performance.now() - t < 14);
-      if (!r.done) { setTimeout(slice, 0); return; }
-      S.cmp = r.value; S.comparing = false; S.empty = !parts.length;
-      app.viewport.setMarks(S.empty ? null : r.value);
-      result();
+      if (r.done) show(r.value); else { S.part = r.value; setTimeout(slice, 0); }
     };
     slice();
-  }, 120);
+  }, 60);
 }
 
 // ---------------------------------------------------------------- the marks on the model
@@ -302,8 +357,8 @@ function paint(g, px) {
     }
     g.globalAlpha = alpha; g.fillStyle = color; g.fill(); g.globalAlpha = 1;
   };
-  for (const s of S.faces) fill(s, S.pr?.cut ? CUT : SOLID, 0.3);
-  if (S.hover && !S.faces.includes(S.hover.s)) fill(S.hover.s, HOT, 0.42);
+  for (const s of S.kind === 'hole' && S.hole ? S.hole.on : S.faces) fill(s, S.pr?.cut ? CUT : SOLID, 0.3);
+  if (S.hover && !S.faces.includes(S.hover.s)) for (const s of S.hover.all || [S.hover.s]) fill(s, HOT, 0.42);
   if (S.pr) outline(g, px, S.pr);
   if (S.worst && S.cmp?.worst.p) crossMark(g, px(S.cmp.worst.p), '#ffe14d', 9);
 }
@@ -343,7 +398,7 @@ function outline(g, px, pr) {
 
 // ---------------------------------------------------------------- the panel
 
-const TITLES = { cube: 'A box around the face', outline: 'The exact outline of the face, extruded: a prism with a profile', regular: 'Only the regular part of the outline: a prism with equal sides, by its size across flats', turned: 'The section through the axis, turned: a revolved profile', cylinder: 'Only this wall', edge: 'fillet() or round_edge() of rounded.scad' };
+const TITLES = { hole: 'All of the hole this wall belongs to: a cylinder, a cube with rounded edges, or a prism with its outline', cube: 'A box around the face', outline: 'The exact outline of the face, extruded: a prism with a profile', regular: 'Only the regular part of the outline: a prism with equal sides, by its size across flats', turned: 'The section through the axis, turned: a revolved profile', cylinder: 'Only this wall', edge: 'fillet() or round_edge() of rounded.scad' };
 
 function describe(s) {
   const w = Rb.wallOf(S.R, s);
@@ -359,8 +414,8 @@ function now() {
   const el = $('rebuild-panel').querySelector('.mp-now');
   if (!el) return;
   const ask1 = S.busy ? S.busy : S.mode === 'bed' ? 'Click the face that goes on the bed' : S.mode === 'along' ? 'Click an upright face (or a flat one): it turns along X or Y, the nearest'
-    : S.more ? 'Click the face that sets another side' : 'Click a face or a round wall of the template';
-  el.replaceChildren(S.hover ? h('b', { text: describe(S.hover.s) }) : ask1);
+    : S.more ? 'Click the face that sets another side' : S.pr && S.faces[0]?.kind === 'flat' && S.kind !== 'hole' ? 'Ctrl + click another face to set the side it is on' : 'Click a face or a round wall of the template';
+  el.replaceChildren(S.hover ? h('b', { text: S.hover.all && !(S.hover.s.kind === 'round' && S.hover.s.full) ? 'Hole (all of it)' : describe(S.hover.s) }) : ask1);
 }
 
 function card() {
@@ -371,11 +426,11 @@ function card() {
   const flip = (cut) => { S.cut = cut; propose(); panel(); };
   const button = (text, is, act, title) => h('button', { class: is ? 'on' : '', onclick: act, title }, text);
   const sided = { 5: 'Pentagon', 6: 'Hexagon', 7: '7 sides', 8: 'Octagon' };
-  const names = { cube: 'Cube', outline: 'Outline', regular: sided[S.sides], turned: 'Turned', cylinder: s.sides ? 'Regular prism' : 'Cylinder', edge: s.hole ? 'Fillet' : 'Rounded edge' };
+  const names = { hole: 'Hole', cube: 'Cube', outline: 'Outline', regular: sided[S.sides], turned: 'Turned', cylinder: s.sides ? 'Regular prism' : 'Cylinder', edge: s.hole ? 'Fillet' : 'Rounded edge' };
   box.append(h('div', { class: 'rb-row' },
-    ...(kinds.length > 1 ? kinds.map((k) => button(names[k], S.kind === k, () => { S.kind = k; if (s.kind === 'round') S.cut = k === 'edge' ? !s.hole : k === 'turned' ? false : s.hole; propose(); panel(); }, TITLES[k])) : [h('b', { text: names[kinds[0]] })]),
+    ...(kinds.length > 1 ? kinds.map((k) => button(names[k], S.kind === k, () => { S.kind = k; if (k === 'hole') S.cut = true; else if (s.kind === 'round') S.cut = k === 'edge' ? !s.hole : k === 'turned' ? false : s.hole; propose(); panel(); }, TITLES[k])) : [h('b', { text: names[kinds[0]] })]),
     h('span', { class: 'grow' }),
-    ...(S.kind === 'edge' || S.kind === 'turned' ? [h('span', { text: pr.cut ? 'cut' : 'solid' })] : [button('Solid', !S.cut, () => flip(false), 'Material: joined to the object'), button('Cut', S.cut, () => flip(true), 'A hole or a pocket: subtracted from the object')])));
+    ...(S.kind === 'edge' || S.kind === 'turned' || S.kind === 'hole' ? [h('span', { text: pr.cut ? 'cut' : 'solid' })] : [button('Solid', !S.cut, () => flip(false), 'Material: joined to the object'), button('Cut', S.cut, () => flip(true), 'A hole or a pocket: subtracted from the object')])));
   box.append(h('div', { class: 'rb-nums' }, ...pr.numbers.flatMap((x) => {
     const d = Math.abs(x.measured - x.value);
     return [h('span', { text: x.label }), h('b', { text: f(x.value) }), h('i', { class: d > 0.05 ? 'far' : '', title: 'As measured on the STL', text: d < 5e-4 ? '' : f(x.measured) })];
@@ -394,13 +449,13 @@ function card() {
     if (!S.name) S.name = name.value;
     box.append(h('div', { class: 'rb-row' }, h('span', { text: 'Profile' }), old ? h('span', { title: 'The same outline is already in the project: changing it changes every object that uses it' }, h('b', { text: old.name }), ' (the same outline, shared)') : name));
   }
-  if (pr.shape === 'prism') {
+  if (pr.shape === 'prism' && S.kind === 'outline') {
     const lv = h('input', { type: 'number', step: 0.1, value: pr.level, title: 'Where the STL is cut to read the outline: just inside the face at first', onchange: () => { S.level = lv.value === '' ? null : +lv.value; propose(); panel(); } });
     const hs = h('select', { title: 'Holes that go all the way through, as holes of the profile', onchange: () => { S.holes = hs.value; propose(); panel(); } }, ...[['none', 'none'], ['free', 'not round'], ['all', 'all']].map(([v, t]) => h('option', { value: v, selected: S.holes === v ? 'selected' : null }, t)));
     box.append(h('div', { class: 'rb-row' }, h('span', { text: 'Cut at' }), lv, ...(pr.holesFound ? [h('span', { text: 'Holes in it' }), hs] : [])));
   }
   for (const t of pr.notes) box.append(h('div', { class: 'rb-note', text: t }));
-  if (s.kind === 'flat' && S.kind !== 'regular') box.append(h('div', { class: 'rb-row' }, h('button', { class: S.more ? 'on' : '', title: 'Click another flat face to set the side it is on (or Ctrl + click it)', onclick: () => { S.more = !S.more; panel(); } }, 'Set a side from a face…')));
+  if (s.kind === 'flat' && S.kind !== 'regular' && S.kind !== 'hole') box.append(h('div', { class: 'rb-row' }, h('button', { class: S.more ? 'on' : '', title: 'Click another flat face to set the side it is on (or Ctrl + click it)', onclick: () => { S.more = !S.more; panel(); } }, 'Set a side from a face…')));
   if (joinAfter()) box.append(h('div', { class: 'rb-note', text: 'It stands where something was cut: it is joined after the cuts' }));
   const b = body(), tops = app.project.root.filter((n) => !Rb.isTemplate(n) && n.modifier !== '%' && n.visible);
   const into = h('select', { title: 'The object it goes with', onchange: () => { S.into = into.value === 'new' ? 'new' : +into.value; panel(); } },
@@ -441,11 +496,12 @@ function result() {
   if (!el) return;
   const c = S.cmp;
   if (!app.prefs.rebuildCompare || (!c && !S.comparing)) { el.replaceChildren(); return; }
-  if (!c || (S.comparing && S.empty)) { el.replaceChildren('Comparing…'); return; }
+  const turning = () => h('span', { class: 'rb-turning' }, h('span', { class: 'dial' }), `Comparing… ${Math.round((S.part || 0) * 100)}%`);
+  if (!c || (S.comparing && S.empty)) { el.replaceChildren(turning()); return; }
   if (S.empty) { el.replaceChildren('Nothing rebuilt yet.'); return; }
   const w = c.worst, v = c.volumes, same = !c.missing.length && !c.extra.length;
   el.replaceChildren(
-    h('div', {}, h('b', { text: `${(Math.floor(c.share * 1000) / 10).toFixed(1)}%` }), ' of its surface rebuilt', S.comparing ? ' …' : same ? ' — nothing differs' : ''),
+    h('div', {}, h('b', { text: `${(Math.floor(c.share * 1000) / 10).toFixed(1)}%` }), ' of its surface rebuilt', S.comparing ? turning() : same ? ' — nothing differs' : ''),
     same ? '' : h('div', {}, h('span', { class: 'rb-key miss' }), 'missing  ', h('span', { class: 'rb-key more' }), 'too much',
       h('button', { class: S.worst ? 'on' : '', title: 'Mark the place on the model', onclick: () => { S.worst = !S.worst; result(); app.viewport.paintOverlay(); } }, `largest ${f(w.d)} mm`)),
     h('div', { class: 'rb-vol', text: `Volume ${v[1].toFixed(1)} of ${v[0].toFixed(1)} mm³ (${v[1] >= v[0] ? '+' : '−'}${Math.abs(((v[1] - v[0]) / (v[0] || 1)) * 100).toFixed(1)}%)` }));

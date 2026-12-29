@@ -8,6 +8,7 @@
 import * as C from './curves.js';
 import * as G from './geometry.js';
 import { area, clipRight, pointInPolygon } from './polygon2d.js';
+import { circleOf, fitLoop } from './fit.js';
 import { add, cross, dot, inside, mul, planeAxes, sub } from './recognise.js';
 import { basisFor, boxFrom, snapValue, straight, worldAxis } from './rebuild.js';
 
@@ -81,17 +82,6 @@ const arcOf = (c, r, pts) => {
   return { kind: 'arc', c, r, from: Math.atan2(pts[0][1] - c[1], pts[0][0] - c[0]), span, a: pts[0], b: pts[pts.length - 1] };
 };
 
-/** The circle nearest to points (least squares): { c, r } or null. */
-function circle(P) {
-  const n = P.length, mx = P.reduce((q, p) => q + p[0], 0) / n, my = P.reduce((q, p) => q + p[1], 0) / n;
-  let xx = 0, xy = 0, yy = 0, xz = 0, yz = 0, zz = 0;
-  for (const p of P) { const x = p[0] - mx, y = p[1] - my, z = x * x + y * y; xx += x * x; xy += x * y; yy += y * y; xz += x * z; yz += y * z; zz += z; }
-  const D = xx * yy - xy * xy;
-  if (D < 1e-12 * (xx + yy) ** 2) return null;
-  const a = (xz * yy - yz * xy) / D / 2, b = (yz * xx - xz * xy) / D / 2;
-  return { c: [a + mx, b + my], r: Math.sqrt(zz / n + a * a + b * b) };
-}
-
 /** Points of a curve nobody told anything about: its arcs, and lines between the corners left. */
 function guess(all, tol) {
   const pts = thin(all, 1e-4, false); // (the triangles' diagonals leave points in the middle of a side)
@@ -108,8 +98,8 @@ function guess(all, tol) {
       if (Math.abs(g) < 0.4 * DEG || Math.abs(g) > 26 * DEG || Math.sign(g) !== Math.sign(turns[i] ?? 0)) break;
       if (long[j] > 3 * long[j - 1] || long[j - 1] > 3 * long[j]) { if (j - i < 4 || long[j] > long[j - 1]) break; } // a side that ends in a rounding is not part of it
       if (j - i < 3) continue;
-      const P = pts.slice(i, j + 2), q = circle(P);
-      if (!q || q.r > 500 || P.some((p) => Math.abs(Math.hypot(p[0] - q.c[0], p[1] - q.c[1]) - q.r) > tol)) break;
+      const P = pts.slice(i, j + 2), q = circleOf(P);
+      if (!q || q.r > 500 || q.off > tol) break;
       best = j + 1; C1 = q;
     }
     if (best) { flush(); out.push(arcOf(C1.c, C1.r, pts.slice(i, best + 1))); i = best; run = [pts[i]]; } else { i++; run.push(pts[i]); }
@@ -157,7 +147,7 @@ function elements(R, loop, h, [u, v, n]) {
 }
 
 /** Does a line run into the circle of an arc without a corner? */
-const touches = (L, A) => L.kind === 'line' && Math.abs(Math.abs(L.n[0] * A.c[0] + L.n[1] * A.c[1] - L.d) - A.r) < 0.02 + 0.005 * A.r;
+const touches = (L, A, loose = 0) => L.kind === 'line' && Math.abs(Math.abs(L.n[0] * A.c[0] + L.n[1] * A.c[1] - L.d) - A.r) < 0.02 + 0.005 * A.r + loose;
 
 /** The odd short side many programs leave between an arc and the line it runs into goes with the arc. */
 function mend(E) {
@@ -179,17 +169,18 @@ function mend(E) {
 }
 
 /** Lines and arcs → profile points [x, y, kind?]. `snap`: a coordinate, `snapR`: a radius. */
-function points(E0, snap, snapR) {
-  const E = mend([...E0]);
+/** (`loose`: how far apart lines and arcs fitted one by one can be where they meet) */
+function points(E0, snap, snapR, loose = 0) {
+  const E = loose ? E0 : mend([...E0]);
   const N = E.length, out = [], put = (p, r) => out.push(r ? [p[0], p[1], `r${r}`] : [p[0], p[1]]);
   if (N === 1 && E[0].kind === 'arc') { // a whole circle: four rounded corners
     const { c, r } = E[0], q = snapR(r), [x, y] = c.map(snap);
     return [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([i, j]) => [tidy(x + i * q), tidy(y + j * q), `r${q}`]);
   }
   const tangent = (A, L, end) => { // the arc runs into the line without a corner
-    if (!touches(L, A)) return false;
+    if (!touches(L, A, loose * 3)) return false; // (the whole is checked afterwards)
     const a = A.from + (end ? A.span : 0), s = Math.sign(A.span), d = [-Math.sin(a) * s, Math.cos(a) * s];
-    return Math.abs(d[0] * L.n[0] + d[1] * L.n[1]) < Math.sin(8 * DEG);
+    return Math.abs(d[0] * L.n[0] + d[1] * L.n[1]) < Math.sin((loose ? 25 : 8) * DEG);
   };
   for (let i = 0; i < N; i++) {
     const e = E[i], before = E[(i + N - 1) % N], after = E[(i + 1) % N];
@@ -202,7 +193,7 @@ function points(E0, snap, snapR) {
       if (!t1 && after.kind !== 'arc') put([e.b[0], e.b[1]].map(snap));
     } else if (after.kind === 'line') {
       const P = meet(e, after);
-      put((P && Math.hypot(P[0] - e.b[0], P[1] - e.b[1]) < 0.3 ? P : e.b).map(snap));
+      put((P && Math.hypot(P[0] - e.b[0], P[1] - e.b[1]) < 0.3 + 6 * loose ? P : e.b).map(snap));
     }
   }
   // no point twice, no plain point in the middle of a side
@@ -222,13 +213,46 @@ function fit(pts) {
   return pts.map((p) => (p[2] === 'r0' ? [p[0], p[1]] : p));
 }
 
+/** Points from their own corner, beginning at the lowest, the left one: equal outlines have equal points. */
+function zeroed(l, zero) {
+  const q = l.map((p) => [tidy(p[0] - zero[0]), tidy(p[1] - zero[1]), ...(p[2] ? [p[2]] : [])]);
+  const i = q.reduce((a, x, j) => (x[1] < q[a][1] - 1e-6 || (x[1] < q[a][1] + 1e-6 && x[0] < q[a][0]) ? j : a), 0);
+  return [...q.slice(i), ...q.slice(0, i)];
+}
+
 const bakeAll = (pts) => (pts.some((p) => p[2]) ? C.bake(pts).points : pts.map((p) => [p[0], p[1]]));
 
-/** A loop as profile points; the plain polygon when they would not say the same. */
-function toPoints(R, loop, h, axes, snap, snapR) {
+/** How far the corners of a loop are from another one, at most. */
+const apart = (P, Q) => P.reduce((m, p) => {
+  let d = Infinity;
+  for (let i = 0; i < Q.length; i++) {
+    const a = Q[i], b = Q[(i + 1) % Q.length], x = b[0] - a[0], y = b[1] - a[1], k = Math.max(0, Math.min(1, ((p[0] - a[0]) * x + (p[1] - a[1]) * y) / (x * x + y * y || 1)));
+    d = Math.min(d, Math.hypot(p[0] - a[0] - k * x, p[1] - a[1] - k * y));
+  }
+  return Math.max(m, d);
+}, 0);
+
+/**
+ * A loop as profile points. First as its surfaces say it (exact files); when that takes
+ * many points, as the lines and arcs it is meant to be, within `smooth`; else the polygon.
+ */
+function toPoints(R, loop, h, axes, step, smooth) {
+  const near = Math.max(0.004, 3 * R.tol), snap = (v) => snapValue(v, step, near), snapR = (r) => snapValue(r, step, Math.max(0.02, near));
   const E = elements(R, loop, h, axes), pts = fit(points(E, snap, snapR)), whole = Math.abs(area(loop.pts));
-  if (pts.length >= 3 && Math.abs(Math.abs(area(bakeAll(pts))) - whole) < 0.02 * whole + 0.05) return { E, pts };
-  return { E, pts: thin(loop.pts, Math.max(0.01, 2 * R.tol)).map((p) => p.map(snap)) };
+  const good = pts.length >= 3 && Math.abs(Math.abs(area(bakeAll(pts))) - whole) < 0.02 * whole + 0.05 && apart(loop.pts, bakeAll(pts)) < 0.03 + 0.01 * Math.sqrt(whole);
+  const exact = good && { E, pts };
+  if (smooth && (!good || pts.length > 6)) {
+    const f = fitLoop(loop.pts, smooth);
+    if (f) {
+      // roundings that differ by a hair are meant to be alike
+      if (f.parts) for (const a of f.parts) if (a.kind === 'arc' && !a.even) { const same = f.parts.filter((b) => b.kind === 'arc' && !b.even && Math.abs(b.r - a.r) < Math.max(0.15 * a.r, 2 * smooth)), r = same.reduce((q, b) => q + b.r, 0) / same.length; for (const b of same) { b.r = r; b.even = true; } }
+      const F = f.circle ? [{ kind: 'arc', c: f.circle.c, r: f.circle.r, from: 0, span: 2 * Math.PI, a: loop.pts[0], b: loop.pts[0] }] : f.parts;
+      const s1 = (v) => snapValue(v, step, Math.max(near, smooth)), q = f.circle || F.length > 1 ? fit(points(F, s1, s1, f.circle ? 0 : 2 * smooth)) : [];
+      const off = q.length >= 3 ? apart(loop.pts, bakeAll(q)) : Infinity;
+      if (off <= (f.circle ? 0.2 : 2.5 * smooth + 0.03) && (!good || q.length < pts.length)) return { E: F, pts: q, off, traced: true };
+    }
+  }
+  return exact || { E, pts: thin(loop.pts, Math.max(0.01, 2 * R.tol)).map((p) => p.map(snap)) };
 }
 
 /** A point well inside a polygon: the middle of its largest triangle. */
@@ -255,7 +279,7 @@ function around(loops, q) {
  * place along the direction it is extruded). `holes`: 'none', 'free' (all but the round
  * ones, better made as cylinders) or 'all'.
  */
-export function outlineFrom(R, faces, cut, step = 0.1, { level = null, holes = 'free' } = {}) {
+export function outlineFrom(R, faces, cut, step = 0.1, { level = null, holes = 'free', smooth = 0.05 } = {}) {
   const F = faces[0], box = boxFrom(R, [F, ...faces.slice(1).filter((s) => Math.abs(dot(s.n, F.n)) > 0.999)], cut, step);
   if (!box) return null;
   const n = straight(F.n), w = worldAxis(n), Z = w >= 0 ? [0, 1, 2].map((k) => (k === w ? 1 : 0)) : n, X = basisFor(Z), axes = [X[0], X[1], Z];
@@ -283,9 +307,7 @@ export function outlineFrom(R, faces, cut, step = 0.1, { level = null, holes = '
     if (!own && none) return null;
     if (none || (!cut && own && Math.abs(area(own.pts)) < 0.6 * area(got.out.pts))) got = { out: area(own.pts) < 0 ? reversed(own) : own, in: [] };
   }
-  const near = Math.max(0.004, 3 * R.tol);
-  const snap = (v) => snapValue(v, step, near), snapR = (r) => snapValue(r, step, Math.max(0.02, near));
-  const main = toPoints(R, got.out, h, axes, snap, snapR), notes = box.notes.filter((t) => t.includes('longer'));
+  const main = toPoints(R, got.out, h, axes, step, smooth), notes = box.notes.filter((t) => t.includes('longer'));
   // holes: only those that go all the way through what is made
   const at = (p, d) => add(add(mul(X[0], p[0]), X[1], p[1]), Z, d);
   const found = got.in.map((l) => {
@@ -293,7 +315,7 @@ export function outlineFrom(R, faces, cut, step = 0.1, { level = null, holes = '
     // empty all the way down, in the middle and all along its border (the space is on the right)
     const probe = [within(l.pts), ...l.pts.flatMap((a, i) => { if (i % few) return []; const L = lineOf(a, l.pts[(i + 1) % N]); return [[0, 1].map((k) => (L.a[k] + L.b[k]) / 2 + L.n[k] * 0.08)]; })];
     const through = cut || !probe.some((p) => Array.from({ length: 9 }, (_, i) => lo + e + ((hi - lo - 2 * e) * i) / 8).some((d) => inside(R, at(p, d))));
-    const t = toPoints(R, l, h, axes, snap, snapR);
+    const t = toPoints(R, l, h, axes, step, smooth);
     return { through, round: t.E.length === 1 && t.E[0].kind === 'arc', pts: t.pts };
   }).filter((x) => x.through);
   const used = holes === 'none' ? [] : found.filter((x) => holes === 'all' || !x.round);
@@ -301,12 +323,7 @@ export function outlineFrom(R, faces, cut, step = 0.1, { level = null, holes = '
   if (left) notes.push(`${left} hole${left > 1 ? 's' : ''} left out: click ${left > 1 ? 'them' : 'it'} to cut ${left > 1 ? 'them' : 'it'}`);
   // zero-based: the outline's own corner is the origin
   const zero = [0, 1].map((j) => tidy(Math.min(...bakeAll(main.pts).map((p) => p[j]))));
-  // (from the lowest corner, the left one: equal outlines have equal points)
-  const move = (l) => {
-    const q = l.map((p) => [tidy(p[0] - zero[0]), tidy(p[1] - zero[1]), ...(p[2] ? [p[2]] : [])]);
-    const i = q.reduce((a, x, j) => (x[1] < q[a][1] - 1e-6 || (x[1] < q[a][1] + 1e-6 && x[0] < q[a][0]) ? j : a), 0);
-    return [...q.slice(i), ...q.slice(0, i)];
-  };
+  const move = (l) => zeroed(l, zero);
   const pts = move(main.pts), flat = bakeAll(pts), size = [0, 1].map((j) => tidy(Math.max(...flat.map((p) => p[j]))));
   if (size.some((v) => v < 0.05) || hi - lo < 0.02 || pts.length < 3) return null; // a speck
   const raw = [0, 1].map((j) => { const v = got.out.pts.map((p) => p[j]); return Math.max(...v) - Math.min(...v); });
@@ -315,6 +332,88 @@ export function outlineFrom(R, faces, cut, step = 0.1, { level = null, holes = '
     numbers: [{ label: 'Width', measured: raw[0], value: size[0] }, { label: 'Depth', measured: raw[1], value: size[1] },
       { label: cut ? 'Deep' : 'Height', measured: box.numbers[k].measured, value: box.numbers[k].value }, { label: 'Points', measured: pts.length, value: pts.length }],
   };
+}
+
+/** The directions the wall of a hole can run along: square to the flat faces it ends at. */
+function alongs(R, s) {
+  const n = s.kind === 'flat' ? s.n : null, out = [];
+  const put = (d, w) => { const a = straight(d), o = out.find((x) => Math.abs(dot(x.a, a)) > 0.9995); if (o) o.w += w; else out.push({ a, w }); };
+  if (s.kind === 'round') put(s.axis, 1e9);
+  const seen = new Set([s]), todo = [s];
+  while (todo.length && seen.size < 60) { // (over the slices and pieces the wall may be in)
+    const q = todo.shift();
+    for (const i of q.edges.keys()) {
+      const o = R.surfaces[i];
+      if (o.kind === 'flat' && (!n || Math.abs(dot(o.n, n)) < 0.02)) put(o.n, o.area);
+      if (!seen.has(o) && o.area < 20 * s.area + 1 && q.near.has(i)) { seen.add(o); todo.push(o); }
+    }
+  }
+  return out.sort((a, b) => b.w - a.w).slice(0, 3).map((x) => x.a);
+}
+
+const holesOf = new WeakMap(); // R → Map(surface → what holeAt found)
+
+/** The hole whose wall was clicked at p: { loop, on: its surfaces, axes, lo, hi, k }; null: not one. */
+export function holeAt(R, s, p) {
+  let known = holesOf.get(R);
+  if (!known) { known = new Map(); holesOf.set(R, known); }
+  if (known.has(s)) return known.get(s);
+  let got = null;
+  for (const a of alongs(R, s)) {
+    const w = worldAxis(a), Z = w >= 0 ? [0, 1, 2].map((k) => (k === w ? 1 : 0)) : a, X = basisFor(Z), axes = [X[0], X[1], Z], q = [dot(p, X[0]), dot(p, X[1])];
+    let best = null, near = 0.1 + 3 * R.tol;
+    for (const l of section(R, dot(p, Z) + 1e-5, axes)) {
+      if (area(l.pts) > 0) continue; // material inside it: an outside wall
+      const d = apart([q], l.pts);
+      if (d < near) { near = d; best = l; }
+    }
+    if (!best) continue;
+    // from where to where: the ends most of its wall has
+    const ends = [new Map(), new Map()], on = new Set(best.on);
+    best.pts.forEach((c, i) => {
+      const b = best.pts[(i + 1) % best.pts.length], l = Math.hypot(b[0] - c[0], b[1] - c[1]), o = R.surfaces[best.on[i]];
+      if (!o.reach || o.reach.a !== Z.join()) { let lo = Infinity, hi = -Infinity; for (const t of o.tris) for (const v of R.T[t]) { const h = dot(R.V[v], Z); lo = Math.min(lo, h); hi = Math.max(hi, h); } o.reach = { a: Z.join(), lo, hi }; }
+      [o.reach.lo, o.reach.hi].forEach((h, j) => { const k = h.toFixed(2); ends[j].set(k, (ends[j].get(k) || 0) + l); });
+    });
+    const most = (m) => +[...m].reduce((x, y) => (y[1] > x[1] ? y : x))[0];
+    got = { loop: reversed(best), on: [...on].map((i) => R.surfaces[i]), X, axes, w, lo: most(ends[0]), hi: most(ends[1]), h: dot(p, Z) };
+    break;
+  }
+  for (const x of got ? got.on : [s]) known.set(x, got);
+  return got;
+}
+
+/** A point in the middle of a hole. */
+export const middleOf = (H) => { const m = within(H.loop.pts); return add(add(mul(H.X[0], m[0]), H.X[1], m[1]), H.X[2], (H.lo + H.hi) / 2); };
+
+/** What makes that hole: a cylinder, a (rounded) cube, or a prism with its outline (`free`: always that). */
+export function holeFrom(R, H, step = 0.1, { smooth = 0.05, free = false } = {}) {
+  const { X, axes, w } = H, Z = X[2], t = toPoints(R, H.loop, H.h, axes, step, smooth), notes = [];
+  const lo0 = w >= 0 ? snapValue(H.lo, step) : H.lo, hi0 = w >= 0 ? snapValue(H.hi, step) : H.lo + snapValue(H.hi - H.lo, step);
+  const mid = within(H.loop.pts), at = (d) => add(add(mul(X[0], mid[0]), X[1], mid[1]), Z, d);
+  const open = [!inside(R, at(H.lo - 0.05)), !inside(R, at(H.hi + 0.05))], lo = lo0 - (open[0] ? 1 : 0), hi = hi0 + (open[1] ? 1 : 0);
+  if (open[0] || open[1]) notes.push(`1 mm longer ${open[0] && open[1] ? 'at each end' : 'at the open end'}, for a clean cut`);
+  if (t.traced) notes.push(`a traced outline: read as ${t.E.length === 1 ? 'a circle' : 'lines and arcs'}, at most ${Math.max(0.01, t.off).toFixed(2)} mm off`);
+  const deep = { label: 'Depth', measured: H.hi - H.lo, value: tidy(hi0 - lo0) }, B = bakeAll(t.pts);
+  const low = [0, 1].map((j) => tidy(Math.min(...B.map((q) => q[j])))), top = [0, 1].map((j) => tidy(Math.max(...B.map((q) => q[j])))), P = H.loop.pts;
+  const raw = [0, 1].map((j) => Math.max(...P.map((q) => q[j])) - Math.min(...P.map((q) => q[j])));
+  if (!free && t.E.length === 1 && t.E[0].kind === 'arc') {
+    const e = t.E[0], near = Math.max(0.02, smooth), d = snapValue(2 * e.r, step, near), c = e.c.map((v) => snapValue(v, step, near));
+    const place = add(add(mul(X[0], c[0]), X[1], c[1]), Z, (lo + hi) / 2), numbers = [{ label: 'Ø', measured: 2 * e.r, value: d }, deep];
+    if (w >= 0) 'XYZ'.split('').forEach((a, k) => { if (k !== w) numbers.push({ label: a, measured: dot(add(mul(X[0], e.c[0]), X[1], e.c[1]), [0, 1, 2].map((q) => (q === k ? 1 : 0))), value: tidy(place[k]) }); });
+    return { shape: 'cylinder', cut: true, axis: Z, at: place, d, h: tidy(hi - lo), rounding: null, sides: 0, turn: 0, notes, numbers, lo, hi };
+  }
+  const o = { points: t.pts }, radii = [...new Set(t.pts.map((q) => q[2] || ''))];
+  const square = t.pts.length === 4 && isRectangle(o) && t.pts.every((q, i) => { const b = t.pts[(i + 1) % 4]; return Math.abs(b[0] - q[0]) < 1e-3 || Math.abs(b[1] - q[1]) < 1e-3; });
+  if (!free && square && w >= 0 && radii.length === 1) {
+    const a = add(add(mul(X[0], low[0]), X[1], low[1]), Z, lo), b = add(add(mul(X[0], top[0]), X[1], top[1]), Z, hi), L = a.map((v, k) => tidy(Math.min(v, b[k]))), G2 = a.map((v, k) => tidy(Math.max(v, b[k])));
+    const r = radii[0] ? +radii[0].slice(1) : 0, edges = [];
+    if (r) for (const i of [-1, 1]) for (const j of [-1, 1]) { const e = [0, 0, 0]; e[(w + 1) % 3] = i; e[(w + 2) % 3] = j; edges.push(e); }
+    const size = [0, 1, 2].map((k) => { const j = [0, 1].find((q) => Math.abs(X[q][k]) > 0.5); return j === undefined ? deep : { measured: raw[j], value: tidy(top[j] - low[j]) }; });
+    return { shape: 'cube', cut: true, ax: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], lo: L, hi: G2, rounding: r ? { r, edges, other: [] } : null, notes, numbers: size.map((x, k) => ({ ...x, label: 'XYZ'[k] })) };
+  }
+  return { shape: 'prism', cut: true, X, zero: low, lo, hi, h: tidy(hi - lo), level: tidy(H.h), points: zeroed(t.pts, low), holes: [], holesFound: 0, elements: t.E, notes,
+    numbers: [{ label: 'Width', measured: raw[0], value: tidy(top[0] - low[0]) }, { label: 'Depth', measured: raw[1], value: tidy(top[1] - low[1]) }, { ...deep, label: 'Deep' }, { label: 'Points', measured: t.pts.length, value: t.pts.length }] };
 }
 
 /** A plain rectangle (its corners may be rounded): a cube says it better. */

@@ -82,7 +82,7 @@ input[type=checkbox] { accent-color: var(--acid); width: 1.05em; height: 1.05em;
   font-family: var(--mono); color: var(--acid); text-shadow: 0 0 6px rgba(57, 255, 20, .6);
   letter-spacing: 1px; text-transform: uppercase; font-weight: bold; margin-right: 6px;
 }
-.brand i { font-size: .8em; text-transform: none; color: var(--acid-dim); text-shadow: none; }
+.brand i { white-space: nowrap; font-size: .8em; text-transform: none; color: var(--acid-dim); text-shadow: none; }
 .tb-group { display: flex; align-items: center; gap: 4px; }
 .tb-group.right { margin-left: auto; }
 .tb-label { color: var(--dim); font-size: .85em; text-transform: uppercase; letter-spacing: 1px; margin-right: 2px; }
@@ -663,3 +663,13 @@ input[type=color] { width: 4em; height: 1.9em; padding: 2px; background: none; b
 .modal > .form { min-height: 0; overflow: auto; padding-right: 4px; }
 .modal > :not(.form) { flex: none; }
 .modal .form .wide input[type=color] { flex: none; width: 5em; }
+
+/* a sign of life */
+.dial { display: inline-block; width: 1em; height: 1em; box-sizing: border-box; border: 3px solid rgba(127, 168, 255, .25); border-top-color: #7fa8ff; border-radius: 50%; animation: dial 0.9s linear infinite; will-change: transform; }
+@keyframes dial { to { transform: rotate(360deg); } }
+#busy { position: absolute; z-index: 6; top: 18%; left: 50%; transform: translateX(-50%); display: flex; gap: 14px; align-items: center; padding: 12px 20px; background: rgba(13, 17, 15, .93); border: 1px solid #4f74c8; border-radius: 6px; color: #d5e2ff; pointer-events: none; font-size: 1.1em; }
+#busy[hidden] { display: none; }
+#busy .dial { width: 2.2em; height: 2.2em; border-width: 5px; }
+body.busy #viewport canvas { cursor: progress !important; }
+.rb-turning { color: #b9d0ff; margin-left: 8px; }
+.rb-turning .dial { width: 1.05em; height: 1.05em; vertical-align: -.15em; margin-right: 6px; }

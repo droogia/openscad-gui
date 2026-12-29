@@ -10,6 +10,10 @@ import { app } from './state.js';
 import { num } from '../core/expr.js';
 import { vectorLoops } from '../core/vector-import.js';
 import { pngGrey, shrinkGrey } from '../core/png.js';
+import { lighten } from '../core/simplify.js';
+import { busy, painted } from './busy.js';
+
+const bytesOf = (b64) => { const s = atob(b64), out = new Uint8Array(s.length); for (let i = 0; i < out.length; i++) out[i] = s.charCodeAt(i); return out; };
 
 // ---------------------------------------------------------------- imported STL files
 
@@ -28,7 +32,16 @@ export function importMesh(n) {
   if (!abs) return { error: 'save the project first: the file is relative to the .scad file' };
   const c = importCache.get(abs);
   if (!c || c === 'loading') return null;
-  return c.mesh || { error: c.error };
+  if (!c.mesh) return { error: c.error };
+  // a template (% import) with far too many triangles: a lighter copy, here only
+  if (n.modifier === '%' && app.manifold) {
+    if (c.lite === undefined) {
+      c.lite = lighten(c.mesh, app.manifold);
+      if (c.lite) app.message('info', `Template: ${c.lite.was.toLocaleString('en')} triangles read as ${c.lite.now.toLocaleString('en')} (${c.lite.off >= 0.005 ? `at most ${c.lite.off.toFixed(2)} mm apart` : 'the same shape'}); the file is not changed.`);
+    }
+    if (c.lite) return c.lite.mesh;
+  }
+  return c.mesh;
 }
 
 export function loadImports() {
@@ -37,12 +50,14 @@ export function loadImports() {
     const abs = importAbs(node.file);
     if (!abs || importCache.has(abs) || !B.isDesktop) continue;
     importCache.set(abs, 'loading');
-    B.readBase64(abs).then((b64) => {
-      const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+    busy(abs, 'Loading the STL…');
+    B.readBase64(abs).then(async (b64) => {
+      await painted();
+      const bytes = bytesOf(b64);
       importCache.set(abs, { mesh: G.parseSTL(bytes) });
     }).catch((e) => {
       importCache.set(abs, { error: `${node.file}: ${e.message || e}` });
-    }).finally(() => app.refresh());
+    }).finally(() => { try { app.refresh(); } finally { busy(abs); } });
   }
 }
 
@@ -76,7 +91,7 @@ export function loadFiles() {
     if (!abs || fileCache.has(abs) || !B.isDesktop) continue;
     fileCache.set(abs, 'loading');
     B.readBase64(abs)
-      .then((b64) => decodeFile(node.type, node.file, Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0))))
+      .then((b64) => decodeFile(node.type, node.file, bytesOf(b64)))
       .then((data) => fileCache.set(abs, { data }))
       .catch((e) => fileCache.set(abs, { error: `${node.file}: ${e.message || e}` }))
       .finally(() => app.refresh());
@@ -95,7 +110,7 @@ app.chooseFile = async function chooseFile(n) {
       file = path;
       const dir = app.file.scadPath ? dirName(app.file.scadPath) : null;
       if (dir && path.startsWith(dir)) file = path.slice(dir.length); // relative to the project
-      data = await decodeFile(n.type, file, Uint8Array.from(atob(await B.readBase64(path)), (ch) => ch.charCodeAt(0)));
+      data = await decodeFile(n.type, file, bytesOf(await B.readBase64(path)));
       fileCache.set(importAbs(file), { data });
     } else {
       const f = await B.pickBinary(png ? '.png' : '.svg,.dxf');
