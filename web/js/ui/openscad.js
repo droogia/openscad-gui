@@ -189,6 +189,35 @@ export async function exportModel(opts = {}) {
   }
 }
 
+export const SLICERS = {
+  cura: { name: 'Cura', pref: 'curaPath', args: ['--single-instance'] }, // (a Cura started this way takes the next file too)
+  bambu: { name: 'Bambu Studio', pref: 'bambuPath', args: [] },
+};
+
+/** The program of a slicer: the one of the preferences, else the one found. */
+export const slicerExe = async (which) => app.prefs[SLICERS[which].pref] || (await B.findSlicer(which)) || '';
+
+/** Make the STL of the whole model and open it in a slicer. */
+export async function sendTo(which) {
+  const { name, args } = SLICERS[which];
+  if (!needOpenscad()) return;
+  try {
+    const exe = await slicerExe(which);
+    if (!exe) { app.message('error', `${name} was not found. Set its location in Preferences.`); return; }
+    if (!(await B.exists(exe))) { app.message('error', `${name}: ${exe} does not exist. Check its location in Preferences.`); return; }
+    const base = app.file.name.replace(/[^\w .-]+/g, '_').trim() || 'model';
+    const stl = await tempPath(`${base}.stl`), file = await writeTemp(`${base.replace(/ /g, '_')}-export.scad`);
+    const out = await runJob(`STL for ${name}`, ['-o', stl, ...(app.prefs.binaryStl ? ['--export-format', 'binstl'] : []), file]);
+    if (out.cancelled) return;
+    for (const m of parseOutput(out.stderr)) if (m.level !== 'info') app.message(m.level, `STL for ${name}: ${m.text}`);
+    if (out.code !== 0) { app.message('error', `STL for ${name}: OpenSCAD could not make it (exit code ${out.code}).`); return; }
+    await B.launchProgram(exe, [...args, stl]);
+    app.message('ok', `STL sent to ${name}: ${stl}`);
+  } catch (e) {
+    app.message('error', `Send to ${name}: ${e.message || e}`);
+  }
+}
+
 export async function launch() {
   if (!needOpenscad()) return;
   if (!app.file.scadPath) {

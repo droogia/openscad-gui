@@ -16,6 +16,7 @@ import { middles } from '../core/symmetry.js';
 import { makeParametric } from './relate.js';
 import * as Ol from '../core/outline.js';
 import { excessAt } from '../core/excess.js';
+import { twice } from '../core/twice.js';
 import { compareSteps, modelTris, solidsOf, Tree, worldTris } from '../core/compare.js';
 import { importMesh } from './imports.js';
 import { background, busy, painted } from './busy.js';
@@ -343,35 +344,76 @@ function joinAfter() {
   return Rb.afterCuts(S.R, pr, cuts());
 }
 
+/**
+ * Puts the pieces of `items` ([{ pr, pattern }]) in the project, but those that are there
+ * already (the same place, size and form). Returns { made: ids, top, there: names }, or null.
+ */
+function addPieces(label, items, into, cut, { after = false, worldOf, opts = {} }) {
+  /** Adds them all but `skip` ('item.piece') to `p`; returns [{ key, id, unit }] and the body. */
+  const build = (p, skip) => {
+    let top = into && M.find(p, into.id).node;
+    const frame = Rb.frameFor(top, cut, worldOf, after), out = [];
+    items.forEach((x, i) => {
+      if (x.pattern) {
+        const n = 1 + (x.pr.sinks || []).length, keep = Array.from({ length: n }, (_, k) => k).filter((k) => !skip.has(`${i}.${k}`));
+        if (!keep.length) return;
+        const r = Pt.placePattern(p, x.pr, x.pattern, top, { ...opts, frame, after, base: opts.base || Pt.freeBase(p, cut ? 'holes' : 'bosses') });
+        const own = [...M.walk([r.made])].map(({ node }) => node).filter((q) => !q.children);
+        top = r.top;
+        own.forEach((q, k) => { if (!keep.includes(k)) M.remove(p, [q.id]); else out.push({ key: `${i}.${k}`, id: q.id, unit: r.made.id }); });
+        return;
+      }
+      Rb.nodesFrom(p, x.pr, opts).forEach(([q, one], k) => {
+        if (skip.has(`${i}.${k}`)) return;
+        Rb.intoFrame(q, one, frame);
+        top = Rb.place(p, q, top, cut, after);
+        out.push({ key: `${i}.${k}`, id: q.id, unit: q.id });
+      });
+    });
+    return { out, top };
+  };
+  const skip = new Set(), there = [], partly = [];
+  try { // first on a copy, to see which are there
+    const p = JSON.parse(JSON.stringify(app.project)), { out } = build(p, skip), key = new Map(out.map((x) => [x.id, x.key]));
+    const names = new Map([...M.walk(p.root)].map(({ node }) => [node.id, node.name]));
+    for (const [id, x] of twice(M.evaluateScene(p, app.sceneSources()), (n) => key.has(n.id))) {
+      if (x.all) { skip.add(key.get(id)); there.push(names.get(x.node.id) || x.node.name); } else partly.push(names.get(x.node.id) || x.node.name);
+    }
+    if (skip.size === out.length) return { made: [], top: into, there };
+  } catch { skip.clear(); there.length = 0; } // the real thing tells what is wrong
+  let r = null;
+  if (!app.commit(label, (p) => { r = build(p, skip); })) return null;
+  return { made: [...new Set(r.out.map((x) => x.unit))], top: r.top, there, partly };
+}
+
+/** After adding: what is selected, and what was there already. */
+function finish(done) {
+  if (!done) return;
+  const list = (l) => { const u = [...new Set(l)]; return `${u.slice(0, 4).map((n) => `“${n}”`).join(', ')}${u.length > 4 ? ` and ${u.length - 4} more` : ''}`; };
+  const word = S.pr ? (S.pr.cut ? 'cut' : 'added') : 'cut';
+  if (done.there.length) app.message('warning', `STL rebuild: ${list(done.there)} already ${word}: not ${word} again.`);
+  if (done.partly?.length) app.message('warning', `STL rebuild: a loop also makes ${list(done.partly)}, already ${word}: delete the single one.`);
+  if (done.top) S.into = done.top.id;
+  clearPick();
+  if (done.made.length) app.select(done.made); else panel();
+}
+
 async function make() {
   if (S.list) { await makeList(); return; }
   const pr = S.pr, into = body();
   if (!pr) return;
   if ((pr.shape === 'fillet' || pr.shape === 'round_edge') && !lib(pr.shape)) { app.message('warning', `STL rebuild: ${pr.shape}() is not in the include files (Library → Include files…: rounded.scad).`); return; }
   if (pr.cut && !into) { app.message('info', 'STL rebuild: there is nothing to cut yet. Make a solid first (or choose Solid).'); return; }
-  let made, top;
   if (slow > 150) { busy('make', pr.cut ? 'Cutting…' : 'Adding…'); await painted(); }
   const t0 = performance.now();
   const after = joinAfter();
   const worldOf = (n) => app.scene.nodes.get(n.id)?.world || G.identity();
-  const done = app.commit(pr.cut ? 'STL rebuild: cut' : 'STL rebuild: solid', (p) => {
-    const b = into && M.find(p, into.id).node, frame = Rb.frameFor(b, pr.cut, worldOf, after), o = { lib, rounded: S.rounded, name: S.name || undefined };
-    if (S.way && S.way !== 'all') { ({ made, top } = Pt.placePattern(p, pr, S.ways[S.way - 1], b, { ...o, frame, after, base: S.base || Pt.freeBase(p, pr.cut ? 'holes' : 'bosses') })); return; }
-    top = b;
-    for (const x of S.way === 'all' ? S.eq : [{ pr }]) {
-      for (const [n, one] of Rb.nodesFrom(p, x.pr, o)) {
-        Rb.intoFrame(n, one, frame);
-        top = Rb.place(p, n, top, pr.cut, after);
-        made ||= n;
-      }
-    }
-  });
+  const items = S.way && S.way !== 'all' ? [{ pr, pattern: S.ways[S.way - 1] }] : S.way === 'all' ? S.eq : [{ pr }];
+  const o = { lib, rounded: S.rounded, name: S.name || undefined, base: S.way && S.base };
+  const done = addPieces(pr.cut ? 'STL rebuild: cut' : 'STL rebuild: solid', items, into, pr.cut, { after, worldOf, opts: o });
   busy('make');
   slow = performance.now() - t0;
-  if (!done) return;
-  S.into = top.id;
-  clearPick();
-  app.select([made.id]);
+  finish(done && { ...done, made: done.made.slice(0, 1) });
 }
 
 // ---------------------------------------------------------------- all the round holes
@@ -397,25 +439,11 @@ async function makeList() {
   if (!todo.length || !into) return;
   const n = todo.reduce((s, g) => s + g.items.length, 0), loops = app.prefs.rebuildLoops !== false;
   busy('make', `Cutting ${n} hole${n > 1 ? 's' : ''}…`); await painted();
-  const worldOf = (x) => app.scene.nodes.get(x.id)?.world || G.identity(), made = [];
-  let top;
-  const done = app.commit(`STL rebuild: cut ${n} round hole${n > 1 ? 's' : ''}`, (p) => {
-    top = M.find(p, into.id).node;
-    const frame = Rb.frameFor(top, true, worldOf);
-    for (const g of todo) for (const w of loops ? g.ways : g.items.map((x) => ({ items: [x] }))) {
-      if (w.pattern) { const r = Pt.placePattern(p, w.items[0].pr, w.pattern, top, { frame, base: Pt.freeBase(p) }); top = r.top; made.push(r.made.id); continue; }
-      for (const [x, one] of Rb.nodesFrom(p, w.items[0].pr)) {
-        Rb.intoFrame(x, one, frame);
-        top = Rb.place(p, x, top, true);
-        made.push(x.id);
-      }
-    }
-  });
+  const worldOf = (x) => app.scene.nodes.get(x.id)?.world || G.identity();
+  const items = todo.flatMap((g) => (loops ? g.ways : g.items.map((x) => ({ items: [x] })))).map((w) => ({ pr: w.items[0].pr, pattern: w.pattern }));
+  const done = addPieces(`STL rebuild: cut ${n} round hole${n > 1 ? 's' : ''}`, items, into, true, { worldOf });
   busy('make');
-  if (!done) return;
-  S.into = top.id;
-  clearPick();
-  app.select(made);
+  finish(done);
 }
 
 /** The card of that list. */

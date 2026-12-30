@@ -100,6 +100,11 @@ export const cancelJob = (job) => invoke('cancel_job', { job });
 /** Start the OpenSCAD application on a file: resolves 'started' or 'running'. */
 export const launchOpenscad = (exe, file) => invoke('launch_openscad', { exe, file });
 
+/** Where a slicer is ('cura' or 'bambu'): its path or null. */
+export const findSlicer = (which) => invoke('find_slicer', { which });
+/** Start a program that goes on by itself. */
+export const launchProgram = (exe, args) => invoke('launch_program', { exe, args });
+
 // ---------------------------------------------------------------- window
 
 /** Desktop: `handler()` runs when the window is about to close; return false to keep it open. */

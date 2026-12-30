@@ -8,6 +8,7 @@
 
 mod openscad;
 mod fonts;
+mod slicers;
 
 use base64::Engine;
 use std::path::PathBuf;
@@ -246,6 +247,8 @@ fn main() {
             openscad::cancel_job,
             openscad::launch_openscad,
             fonts::list_fonts,
+            slicers::find_slicer,
+            slicers::launch_program,
         ])
         .run(tauri::generate_context!())
         .expect("error while running OpenSCAD GUI");

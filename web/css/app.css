@@ -461,7 +461,8 @@ details.libdoc pre { white-space: pre-wrap; font-size: .85em; color: var(--dim);
 
 
 #mb-openscad { margin-left: 14px; white-space: nowrap; border-color: var(--acid-dim, #2a8a1a); color: var(--acid, #39ff14); }
-#mb-openscad:disabled { opacity: .4; }
+#mb-openscad:disabled, .mb-send:disabled { opacity: .4; }
+.mb-send { margin-left: 6px; white-space: nowrap; border-color: var(--acid-dim, #2a8a1a); color: var(--acid, #39ff14); }
 textarea.libcode { grid-column: 1 / -1; width: 100%; font-family: var(--mono); font-size: .9em; }
 textarea.libcode { white-space: pre; overflow: auto; }
 
@@ -690,3 +691,18 @@ input[type=color] { width: 4em; height: 1.9em; padding: 2px; background: none; b
 body.busy #viewport canvas { cursor: progress !important; }
 .rb-turning { color: #b9d0ff; margin-left: 8px; }
 .rb-turning .dial { width: 1.05em; height: 1.05em; vertical-align: -.15em; margin-right: 6px; }
+
+/* v004.4: Preferences: name, setting, and what it is about at its right */
+.modal:has(> .form.prefs) { width: min(96vw, 76em); max-width: none; }
+.modal .form.prefs { display: block; }
+.modal .form.prefs .part { display: grid; grid-template-columns: 12.5em 14em minmax(0, 1fr); gap: 6px 16px; align-items: center; }
+.modal .form.prefs .part.paths { grid-template-columns: 12.5em minmax(15em, 28em) minmax(0, 1fr); }
+.modal .form.prefs h4 { margin: 14px 0 6px; padding-bottom: 3px; border-bottom: 1px solid var(--line, #2a3336); color: var(--cyan); font-weight: normal; }
+.modal .form.prefs h4:first-child { margin-top: 0; }
+.modal .form.prefs label:not(.about) { color: var(--text, inherit); }
+.modal .form.prefs .about { color: var(--dim); font-size: .94em; line-height: 1.3; }
+.modal .form.prefs .ctl { min-width: 0; }
+.modal .form.prefs .ctl > input[type=number] { width: 7em; }
+.modal .form.prefs .ctl > select { width: auto; max-width: 100%; }
+.modal .form.prefs .ctl .wide input { min-width: 0; }
+.modal .form.prefs .where { margin-top: 10px; }

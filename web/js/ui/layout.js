@@ -127,9 +127,16 @@ export async function preferences() {
   let where = '';
   if (B.isDesktop) { try { where = await B.prefsLocation(); } catch { /* not important */ } }
   const r = await formDialog('Preferences', (form) => {
-    const path = h('input', { type: 'text', value: p.openscadPath, placeholder: 'automatic' });
-    const pathRow = h('div', { class: 'wide' }, path,
-      B.isDesktop ? h('button', { onclick: async () => { const f = await B.openDialog([], 'OpenSCAD executable'); if (f) path.value = f; } }, 'Browse…') : null);
+    /** The path of a program: empty, the one found is shown. */
+    const program = (value, title, find) => {
+      const input = h('input', { type: 'text', value: value || '', placeholder: 'automatic', spellcheck: 'false' });
+      if (B.isDesktop) find().then((f) => { input.placeholder = f ? `automatic: ${f}` : 'automatic: not found'; input.title = f || ''; }).catch(() => {});
+      return [input, h('div', { class: 'wide' }, input,
+        B.isDesktop ? h('button', { type: 'button', onclick: async () => { const f = await B.openDialog([], title); if (f) input.value = f; } }, 'Browse…') : null)];
+    };
+    const [path, pathRow] = program(p.openscadPath, 'OpenSCAD executable', B.findOpenscad);
+    const [cura, curaRow] = program(p.curaPath, 'Cura executable', () => B.findSlicer('cura'));
+    const [bambu, bambuRow] = program(p.bambuPath, 'Bambu Studio executable', () => B.findSlicer('bambu'));
     const num = (v, step) => h('input', { type: 'number', value: v, step, min: 0 });
     const tStep = num(p.translateStep, 0.1), rStep = num(p.rotateStep, 1), ui = num(p.uiSize, 1), grid = num(p.gridSize, 1), tol = num(p.snapTolerance, 0.5);
     const cb = (v) => h('input', { type: 'checkbox', checked: v });
@@ -137,7 +144,7 @@ export async function preferences() {
     const bed = p.bed || DEFAULT_PREFS.bed;
     const bx = num(bed.x, 1), by = num(bed.y, 1), bz = num(bed.z, 1), bshow = cb(bed.show), csg = cb(p.csgPreview);
     const bd = num(bed.d ?? 200, 1);
-    const bshape = h('select', {}, h('option', { value: 'box', text: 'Rectangular: X × Y, height Z' }), h('option', { value: 'round', text: 'Round (delta): diameter, height Z' }));
+    const bshape = h('select', {}, h('option', { value: 'box', text: 'Rectangular' }), h('option', { value: 'round', text: 'Round (delta)' }));
     bshape.value = bed.round ? 'round' : 'box';
     const greyBed = () => { const r = bshape.value === 'round'; bx.disabled = r; by.disabled = r; bd.disabled = !r; };
     bshape.addEventListener('change', greyBed);
@@ -157,44 +164,51 @@ export async function preferences() {
     greyWait();
     const sheet = h('input', { type: 'text', value: p.cheatsheetUrl || DEFAULT_PREFS.cheatsheetUrl, spellcheck: 'false' });
     const sheetRow = h('div', { class: 'wide' }, sheet, h('button', { type: 'button', title: 'Back to the default address', onclick: () => { sheet.value = DEFAULT_PREFS.cheatsheetUrl; } }, 'Default'));
-    form.append(
-      h('label', { text: 'OpenSCAD executable' }), pathRow,
-      h('div', { class: 'hint', text: 'Empty: look next to this program first, then in the usual places. On Windows choose openscad.exe; openscad.com next to it is used for command-line runs.' }),
-      h('div', { class: 'hint', text: where ? `These preferences are saved in ${where}` : '' }),
-      h('label', { text: 'Translation step' }), tStep,
-      h('label', { text: 'Rotation step (°)' }), rStep,
-      h('div', { class: 'hint', text: 'Steps of the arrow buttons, and the snap of the gizmos when Snap is on (Tools menu or the viewport bar). With Snap, a plain number lands on a multiple of the step.' }),
-      h('label', { text: 'Grid spacing' }), grid,
-      h('div', { class: 'hint', text: 'Only the drawn grid: independent of the snap. A stronger line every 10 cells.' }),
-      h('label', { text: 'Face snap tolerance (°)' }), tol,
-      h('label', { text: 'Parametric snapping' }), h('label', {}, param, ' Face / axis snap, Align and Drop to bed write expressions (base_height / 2 + 5) when they can'),
-      h('div', { class: 'hint', text: 'How far from parallel two faces may be for Face snap. Face snap is independent of Snap: it places faces exactly.' }),
-      h('label', { text: 'Printer bed' }), bshape,
-      h('label', { text: 'Bed X, Y, Z (mm)' }), h('div', { class: 'xyz' }, bx, by, bz),
-      h('label', { text: 'Bed diameter (mm)' }), bd,
-      h('label', { text: '' }), h('label', {}, bshow, ' show it (centred on the origin, red when the model does not fit)'),
-      h('label', { text: 'Real booleans' }), h('label', {}, csg, ' show differences and intersections as OpenSCAD makes them'),
-      h('label', { text: 'Overhangs (°)' }), h('div', { class: 'wide' }, ovA, h('label', {}, ovShow, ' show them (View → Overhangs)')),
-      h('div', { class: 'hint', text: 'Faces that look down more steeply than this angle from the vertical are tinted: they would need supports (slicers usually use 45°–55°).' }),
-      h('label', { text: 'Overhang colour' }), ocolRow,
-      h('label', { text: 'Transparent solids' }), gcolRow,
-      h('div', { class: 'hint', text: 'The colour of the parts a difference subtracts. How transparent they are: the slider above the viewport (G hides and shows them).' }),
-      h('label', { text: 'Folded parameters' }), h('label', {}, wrap, ' show all the names of a folded group, on several lines'),
-      h('label', { text: 'Parameters in the .scad' }), h('label', {}, dividers, ' gather them by the beginning of their names, with a divider line above each group'),
-      h('label', { text: 'Nested loops' }), lorder,
-      h('div', { class: 'hint', text: 'The order of the variables of Combine → Loop ×2 and ×3, the outermost loop first.' }),
-      h('label', { text: 'STL rebuild: compare' }), cwhen,
-      h('label', { text: 'Pause before it (s)' }), cwait,
-      h('div', { class: 'hint', text: 'The comparison with the STL starts when nothing has changed for this many seconds; Compare now, in the panel, does not wait.' }),
-      h('label', { text: 'UI text size (px)' }), ui,
-      h('label', { text: 'Check with OpenSCAD' }), h('label', {}, autoCheck, ' after every change'),
-      h('label', { text: 'Automatic save' }), h('label', {}, autoWrite, ' write the project files after every change (once saved)'),
-      h('label', { text: 'STL export' }), h('label', {}, bin, ' binary STL (smaller files)'),
-      h('label', { text: 'OpenSCAD cheatsheet' }), sheetRow,
-      h('div', { class: 'hint', text: 'The address the 📖 OpenSCAD button opens: e.g. the cheatsheet of the OpenSCAD version you use.' }),
-    );
+    form.classList.add('prefs');
+    let rows = null;
+    const part = (title, cls = '') => { rows = h('div', { class: `part ${cls}` }); form.append(h('h4', { text: title }), rows); };
+    // the name, the setting, and what it is about at its right (for a check box: also to click)
+    const row = (name, control, text = '') => {
+      const check = control.type === 'checkbox', id = `pref-${name.toLowerCase().replace(/[^a-z]+/g, '-')}`;
+      if (check) control.id = id;
+      rows.append(h('label', check ? { text: name, for: id } : { text: name }), h('div', { class: 'ctl' }, control), check ? h('label', { class: 'about', for: id, text }) : h('div', { class: 'about', text }));
+    };
+    part('Programs', 'paths');
+    row('OpenSCAD', pathRow, 'Empty: next to this program first, then in the usual places. On Windows choose openscad.exe (openscad.com next to it is used for command-line runs).');
+    row('Cura', curaRow, 'For Send STL to Cura. Empty: the newest one in the usual places.');
+    row('Bambu Studio', bambuRow, 'For Send STL to Bambu Studio. Empty: looked for in the usual places.');
+    row('OpenSCAD cheatsheet', sheetRow, 'The address the 📖 OpenSCAD button opens: e.g. the cheatsheet of the version you use.');
+    part('Files');
+    row('Automatic save', autoWrite, 'Write the project files after every change (once saved)');
+    row('Automatic check', autoCheck, 'Check the source with OpenSCAD after every change');
+    row('Binary STL', bin, 'Smaller files, for Export and for the slicers');
+    row('Parameter dividers', dividers, 'In the .scad, gather the parameters by the beginning of their names, with a divider line above each group');
+    part('Editing');
+    row('Translation step', tStep, 'Of the arrow buttons, and of the gizmos with Snap on: a plain number lands on a multiple of it.');
+    row('Rotation step (°)', rStep, 'The same, for rotations.');
+    row('Face snap tolerance (°)', tol, 'How far from parallel two faces may be. Face snap places faces exactly, with or without Snap.');
+    row('Parametric snapping', param, 'Face / axis snap, Align and Drop to bed write expressions (base_height / 2 + 5) when they can');
+    row('Nested loops', lorder, 'The order of the variables of Combine → Loop ×2 and ×3, the outermost loop first.');
+    part('View');
+    row('Text size (px)', ui, 'Of the whole window.');
+    row('Grid spacing', grid, 'Only the drawn grid, not the snap. A stronger line every 10 cells.');
+    row('Real booleans', csg, 'Show differences and intersections as OpenSCAD makes them');
+    row('Transparent solids', gcolRow, 'The colour of the parts a difference subtracts. How transparent: the slider above the viewport (G hides and shows them).');
+    row('Show overhangs', ovShow, 'Tint the faces that would need supports (also View → Overhangs)');
+    row('Overhang angle (°)', ovA, 'From the vertical: faces that look down more steeply are tinted. Slicers usually use 45°–55°.');
+    row('Overhang colour', ocolRow);
+    row('Folded parameters', wrap, 'Show all the names of a folded group, on several lines');
+    part('Printer');
+    row('Show the bed', bshow, 'Centred on the origin, red when the model does not fit');
+    row('Bed shape', bshape);
+    row('Bed X, Y, height Z', h('div', { class: 'xyz' }, bx, by, bz), 'In mm. The height is also that of a round bed.');
+    row('Bed diameter', bd, 'In mm, for a round bed (delta printers).');
+    part('STL rebuild');
+    row('Compare with the STL', cwhen, 'Compare now, in the panel, does not wait.');
+    row('Pause (s)', cwait, 'The comparison starts when nothing has changed for this many seconds.');
+    if (where) form.append(h('div', { class: 'hint where', text: `These preferences are saved in ${where}` }));
     return () => ({
-      openscadPath: path.value.trim(),
+      openscadPath: path.value.trim(), curaPath: cura.value.trim(), bambuPath: bambu.value.trim(),
       translateStep: Math.max(Number(tStep.value) || 1, 0.001),
       rotateStep: Math.max(Number(rStep.value) || 15, 0.001),
       uiSize: Math.min(Math.max(Number(ui.value) || 16, 10), 32),
@@ -264,7 +278,7 @@ export function cmdState() {
     duplicate: !locked && sel > 0, linkedCopy: !locked && sel > 0, delete: !locked && sel > 0,
     moveUp: !locked && !!f, moveDown: !locked && !!f, moveOut: !locked && !!(f && f.parent),
     moveIn: !locked && !!(f && f.index > 0 && f.list[f.index - 1].children),
-    launch: scad, render: scad, check: scad, export: scad,
+    launch: scad, render: scad, check: scad, export: scad, sendCura: scad, sendBambu: scad,
     layFlat: !locked && sel === 1, exportSelection: scad && sel > 0 && !locked, isolate: sel > 0 || !!(app.viewport && app.viewport.isolate),
     renameSelected: !locked && sel === 1, undoTo: !locked, redoTo: !locked,
     faceSnap: !locked && sel === 1, axisSnap: !locked && sel === 1, dropToBed: !locked && sel > 0, clearMeasures: !!(app.measures && app.measures.length), saveLibShape: !locked && sel === 1, originCentre: !locked && sel === 1, originPoint: !locked && sel === 1, makeFit: !locked && sel > 0, openRecent: true, toggleReopen: true, desktopInfo: true, copy: sel > 0 && !locked, cut: sel > 0 && !locked, paste: !locked, measure: true,
@@ -307,6 +321,7 @@ export function updateButtons() {
 export function renderOpenscadButton() {
   const b = $('mb-openscad');
   if (!b) return;
+  for (const [id, cmd] of [['mb-cura', 'sendCura'], ['mb-bambu', 'sendBambu']]) $(id).disabled = B.isDesktop && !app.enabled(cmd);
   if (!B.isDesktop) { b.disabled = false; b.title = 'Needs the desktop application: click for how to get it'; return; }
   const ok = app.enabled('launch');
   b.disabled = !ok;

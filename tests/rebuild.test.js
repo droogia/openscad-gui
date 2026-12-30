@@ -13,6 +13,7 @@ import { importScad } from '../web/js/core/scadimport.js';
 import { recognise } from '../web/js/core/recognise.js';
 import * as Rb from '../web/js/core/rebuild.js';
 import { excessAt } from '../web/js/core/excess.js';
+import { twice } from '../web/js/core/twice.js';
 import { compare, modelTris, solidsOf, worldTris } from '../web/js/core/compare.js';
 
 const close = (a, b, tol = 1e-3, what = '') => assert.ok(Math.abs(a - b) <= tol, `${what} ${a} ≠ ${b}`);
@@ -733,4 +734,27 @@ test('a cone between two holes: also made of strips, and no wider than the hole 
   const pr = Fm.coneFrom(R, cones[0]);
   assert.deepEqual([pr.d1, pr.d2, pr.h], [4, 8, 2]);
   assert.deepEqual(Pt.roundHoles(R).map((x) => x.pr.d), [8, 4]);
+});
+
+test('a piece that is there already is found, however it was written', () => {
+  const p = M.newProject(), old = new Set();
+  const add = (type, set, list = p.root) => { const n = M.makeNode(p, type); set(n); list.push(n); return n; };
+  const cyl = (d, h, at) => (n) => { n.r1 = num(d / 2); n.r2 = num(d / 2); n.h = num(h); n.d1 = num(d); n.d2 = num(d); n.center = true; n.translate = at.map(num); };
+  const box = (s, at, r = [0, 0, 0]) => (n) => { n.size = s.map(num); n.center = true; n.translate = at.map(num); n.rotate = r.map(num); };
+  const diff = add('difference', () => {}), base = add('cube', box([20, 10, 4], [0, 0, 2]), diff.children), hole = add('cylinder', cyl(3, 10, [5, 0, 2]), diff.children);
+  for (const { node } of M.walk(p.root)) old.add(node.id);
+  const loopOf = (xs) => { const [a] = xs.map((x) => add('cylinder', cyl(3, 10, [x, 0, 2]), diff.children)); return a; };
+  const again = add('cylinder', cyl(3, 10, [5, 0, 2]), diff.children), other = loopOf([-5]), deeper = add('cylinder', cyl(3, 12, [5, 0, 2]), diff.children);
+  const outside = add('cylinder', cyl(3, 10, [5, 0, 2])); // a plug: a solid where there is a cut
+  const turned = add('cube', box([10, 20, 4], [0, 0, 2], [0, 0, 90]), diff.children); // a cut as large as the base is no duplicate of it
+  const got = twice(M.evaluateScene(p), (n) => !old.has(n.id));
+  assert.deepEqual([...got.keys()], [again.id]);
+  assert.equal(got.get(again.id).node.id, hole.id);
+  assert.equal(got.get(again.id).all, true);
+  assert.ok(other && deeper && outside && turned && base);
+  // the same box turned by 90° with its sides exchanged, as a solid of its own next to the first
+  const q = M.newProject(), a = M.makeNode(q, 'cube'), b = M.makeNode(q, 'cube'), c = M.makeNode(q, 'cube');
+  box([20, 10, 4], [0, 0, 2])(a); box([10, 20, 4], [0, 0, 2], [0, 0, 90])(b); box([20, 10, 4], [0.1, 0, 2])(c);
+  q.root.push(a, b, c);
+  assert.deepEqual([...twice(M.evaluateScene(q), (n) => n !== a).keys()], [b.id]);
 });

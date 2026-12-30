@@ -2,7 +2,7 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v004.4-dev8';
+export const APP_VERSION = 'v004.4-dev9';
 export const DEFAULT_PREFS = {
   ghostColor: '#ff4040',  // the transparent parts a difference subtracts
   ghostOff: false,        // hidden for now (G), keeping the slider's value
@@ -13,6 +13,8 @@ export const DEFAULT_PREFS = {
   overhangColor: '#ff8c1a',
   overhangAngle: 45,   // from the vertical
   openscadPath: '',
+  curaPath: '',        // the slicers the STL is sent to ('': looked for in the usual places)
+  bambuPath: '',
   translateStep: 1,
   rotateStep: 15,
   uiSize: 16,

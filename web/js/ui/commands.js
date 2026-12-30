@@ -13,7 +13,7 @@ import { applyManual, newProject, open, openRecent, save } from './files.js';
 import { preferences, renderMessages, setPref } from './layout.js';
 import { addLibShape, saveAsLibraryShape } from './libraries.js';
 import { addPrimitive, copySelection, pasteClipboard, deleteSelection, dropToBed, duplicateSelection, originToCentre, originAtPoint, makeFitting, keyNudge, moveSelection, regularPrismDialog, unwrapSelection, wrapSelection } from './objects.js';
-import { check, exportModel, exportSelection, launch, render, renderedText } from './openscad.js';
+import { check, exportModel, exportSelection, launch, render, renderedText, sendTo } from './openscad.js';
 import { openPalette } from './palette.js';
 import { SHORTCUTS } from './shortcuts.js';
 import { renderTree, renameSelected } from './tree.js';
@@ -38,6 +38,8 @@ export function menus() {
       '-',
       { cmd: 'export', icon: '⇪', label: 'Export STL / 3MF…', desktop: true },
       { cmd: 'exportSelection', icon: '⇪', label: 'Export selection…', desktop: true, detail: 'only the selected objects' },
+      { cmd: 'sendCura', icon: '⇢', label: 'Send STL to Cura', desktop: true },
+      { cmd: 'sendBambu', icon: '⇢', label: 'Send STL to Bambu Studio', desktop: true },
       '-',
       { cmd: 'fileComment', label: 'File comment…', detail: 'the comment lines at the top and at the end', hint: 'Edit the // comment lines written at the top of the .scad (after the GUI’s header) and at its end' },
       { cmd: 'prefs', icon: '⚙', label: 'Preferences…' },
@@ -157,6 +159,8 @@ export function menus() {
       { cmd: 'check', icon: '✓', label: 'Check', desktop: true },
       { cmd: 'export', icon: '⇪', label: 'Export STL / 3MF…', desktop: true },
       { cmd: 'exportSelection', icon: '⇪', label: 'Export selection…', desktop: true, detail: 'only the selected objects' },
+      { cmd: 'sendCura', icon: '⇢', label: 'Send STL to Cura', desktop: true },
+      { cmd: 'sendBambu', icon: '⇢', label: 'Send STL to Bambu Studio', desktop: true },
     ] },
     { title: 'Library', items: [
       { cmd: 'libraries', icon: '⚙', label: 'Include files…', hint: 'The .scad files included in every project' },
@@ -288,6 +292,7 @@ export const COMMANDS = {
   guiCheatsheet: () => B.openCheatsheet().catch((e) => app.message('error', `Cheatsheet: ${e.message || e}`)),
   scadCheatsheet: () => B.openScadCheatsheet(app.prefs.cheatsheetUrl || DEFAULT_PREFS.cheatsheetUrl).catch((e) => app.message('error', `OpenSCAD cheatsheet: ${e.message || e}`)),
   exportSelection: () => exportSelection(),
+  sendCura: () => sendTo('cura'), sendBambu: () => sendTo('bambu'),
   relate: () => makeParametric(),
   toggleOverhang: () => setPref('overhangShow', !app.prefs.overhangShow),
   toggleTreeTypes: () => { setPref('treeTypes', app.prefs.treeTypes === false); app.refresh(); },
@@ -413,6 +418,7 @@ app.run = function run(cmd, item) {
 export function bindUi() {
   bindInsert(app);
   $('mb-openscad').addEventListener('click', () => (B.isDesktop ? app.run('launch') : app.desktopDialog('Open in OpenSCAD')));
+  for (const [id, cmd, what] of [['mb-cura', 'sendCura', 'Send STL to Cura'], ['mb-bambu', 'sendBambu', 'Send STL to Bambu Studio']]) $(id).addEventListener('click', () => (B.isDesktop ? app.run(cmd) : app.desktopDialog(what)));
   $('mb-scadsheet').addEventListener('click', () => app.run('scadCheatsheet'));
   $('mb-guisheet').addEventListener('click', () => app.run('guiCheatsheet'));
   // desktop: web links open in the system's browser (the app's window is not a browser)
