@@ -29,7 +29,8 @@ CURRENT STATE
   pink too much), Cut it… for the excess; duplicates refused. Make parametric: sizes and
   places of a finished object as related parameters. Send STL to Cura / Bambu Studio.
   Preferences in three columns. Project format unchanged. Tested on my real parts: a speaker
-  riser, an Adax panel, a Loop Mixer bracket (their STLs are not in the repo: ask me).
+  riser, an Adax panel, a Loop Mixer bracket (Riser, Panel and Bracket.stl in
+  STL_Rebuild_examples_for_Claude/).
 - v004.0 (IMPLEMENTATION.md §31–§32): prism twist / top scale / slices; offset on prisms,
   revolved profiles and drawings (round, round all, sharp, chamfer: a clearance); profile
   holes (difference() of name_holeN lists); a profile chosen by a text parameter
@@ -106,7 +107,7 @@ HOW WE WORK
 OPEN AND CLOSED IDEAS
 - Offered, not decided: in Make parametric, choosing the pieces of a "foot" so that they move
   together with one parameter; in STL rebuild, proposing simple shapes instead of odd
-  outlines while clicking.
+  outlines while clicking. Both explained in docs/HANDOVER-ADDENDUM.md.
 - To hear from me: whether Send STL works with my real Cura and Bambu Studio (it was tried
   only with stand-ins).
 - STL rebuild stays click by click: no fully automatic rebuild (I know it gives awful results).
