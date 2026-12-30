@@ -1,4 +1,4 @@
-// Recognising the surfaces of an imported STL (v004.4): flat faces, round walls (cylinders,
+// Recognising the surfaces of an imported STL (v005.0): flat faces, round walls (cylinders,
 // whole or in part) and regular prisms, within a tolerance, so that files with rounded
 // coordinates and uneven triangles work too. Everything is in world coordinates.
 //

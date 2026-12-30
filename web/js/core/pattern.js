@@ -1,4 +1,4 @@
-// Equal pieces of an imported STL (v004.4): the holes like the one clicked, all the plain
+// Equal pieces of an imported STL (v005.0): the holes like the one clicked, all the plain
 // round holes, and how they repeat: a row, a grid, a ring, a list of places along a line.
 // What comes out are the GUI's own loops, with the pitch (and the count) as parameters.
 

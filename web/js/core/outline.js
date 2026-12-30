@@ -1,4 +1,4 @@
-// Outlines for the Rebuild tool (v004.4): the template cut by a plane, and what the cut
+// Outlines for the Rebuild tool (v005.0): the template cut by a plane, and what the cut
 // shows as profile points — true corners, and roundings as rounded corners ([x, y, 'r2']).
 //
 //   outlineFrom   a flat face, a pocket or a free shape → a prism with its profile

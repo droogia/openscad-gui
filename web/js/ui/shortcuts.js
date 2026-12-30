@@ -19,6 +19,7 @@ export const SHORTCUTS = [
     ['L', 'Lay flat: click the face to rest on the bed'],
     ['B', 'Drop to bed (lowest point at Z = 0)'],
     ['M', 'Measure: click two things (right-click: everything under the pointer)'],
+    ['U', 'STL rebuild: an imported STL made again with primitives (again: close)'],
     ['Arrows, Page Up / Down', 'Move the selection by the translation step (Shift: ×10)'],
     ['Esc', 'Stop a tool (Measure: one step back); end isolate; deselect; close a menu'],
   ] },

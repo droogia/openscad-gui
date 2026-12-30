@@ -1,4 +1,4 @@
-// Where an imported STL is symmetric (v004.4), also when only most of it is: a bracket with
+// Where an imported STL is symmetric (v005.0), also when only most of it is: a bracket with
 // one odd pocket still has a middle. For a direction (0 X, 1 Y, 2 Z): the plane that mirrors
 // the largest share of its surface.
 

@@ -1,4 +1,4 @@
-// "Make parametric" (v004.4): an object made of plain numbers, as STL rebuild leaves it,
+// "Make parametric" (v005.0): an object made of plain numbers, as STL rebuild leaves it,
 // becomes one whose numbers have names and depend on each other:
 //   - the sizes of its main solid are parameters (body_x, body_y, body_z);
 //   - places are written from its middle when a piece is centred, else from its nearest

@@ -1,4 +1,4 @@
-// The curved surfaces of an imported STL that have a name (v004.4): cones, spheres, rings
+// The curved surfaces of an imported STL that have a name (v005.0): cones, spheres, rings
 // (tori). Each is a surface of kind 'curved' with a `form`:
 //   cone    { axis, c, lo, hi, r1, r2, hole, full, span }   r1 at lo, r2 at hi
 //   sphere  { c, r, hole }

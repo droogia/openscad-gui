@@ -1,4 +1,4 @@
-// The slow parts of the Rebuild tool, away from the window (v004.4): reading the surfaces
+// The slow parts of the Rebuild tool, away from the window (v005.0): reading the surfaces
 // of the template, and comparing the model with it.
 //   { id, do: 'read', mesh, world }            → { id, part }… { id, done }
 //   { id, do: 'compare', key, T?, X, tol }     → the same; T (the template) only when it changed

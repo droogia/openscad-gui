@@ -3,17 +3,17 @@
 A visual construction tool for OpenSCAD. Build models from cubes, cylinders, spheres,
 tori, extruded polygons (twisted, tapered, offset), revolved profiles, text, imported STL
 files, extruded SVG / DXF drawings and PNG height maps; place and rotate them; combine them
-with union / difference / intersection; draw profiles with curves and holes, trace them
-from a photo or a scan, or import them from a drawing; and get a clean, readable,
-parametric `.scad` file. OpenSCAD itself stays the engine that renders and exports the
-geometry.
+with union / difference / intersection; rebuild an imported STL by clicking on it; draw
+profiles with curves and holes, trace them from a photo or a scan, or import them from a
+drawing; and get a clean, readable, parametric `.scad` file. OpenSCAD itself stays the
+engine that renders and exports the geometry.
 
 | | |
 |---|---|
 | **Live** (browser mode) | https://droogia.github.io/openscad-gui/ |
 | **Cheatsheet** (keys, tools, colours, files) | https://droogia.github.io/openscad-gui/web/cheatsheet.html |
 | **Desktop application** | `openscad-gui.exe` from the [Releases](https://github.com/droogia/openscad-gui/releases) page (test builds, marked *Pre-release*: `openscad-gui-dev.exe`) |
-| **Status** | **v004.3** — see [IMPLEMENTATION.md](IMPLEMENTATION.md) for what each version added |
+| **Status** | **v005.0** — see [IMPLEMENTATION.md](IMPLEMENTATION.md) for what each version added |
 
 The browser version builds, saves and opens projects. Launching OpenSCAD, rendering,
 checking and exporting need the desktop application, because a web page cannot start
@@ -26,17 +26,18 @@ programs.
 3. [The window](#the-window)
 4. [Building a model](#building-a-model)
 5. [Profiles and the Profile tab](#profiles-and-the-profile-tab)
-6. [Placing objects](#placing-objects)
-7. [Parameters and choices](#parameters-and-choices)
-8. [Copies, loops and patterns](#copies-loops-and-patterns)
-9. [Looking at the model](#looking-at-the-model)
-10. [Names and comments](#names-and-comments)
-11. [Files](#files)
-12. [Opening OpenSCAD files written by hand](#opening-openscad-files-written-by-hand)
-13. [Libraries (include files)](#libraries-include-files)
-14. [Keyboard and mouse](#keyboard-and-mouse)
-15. [Preferences](#preferences)
-16. [Installing, building, testing](#openscad)
+6. [Rebuilding an STL](#rebuilding-an-stl)
+7. [Placing objects](#placing-objects)
+8. [Parameters and choices](#parameters-and-choices)
+9. [Copies, loops and patterns](#copies-loops-and-patterns)
+10. [Looking at the model](#looking-at-the-model)
+11. [Names and comments](#names-and-comments)
+12. [Files](#files)
+13. [Opening OpenSCAD files written by hand](#opening-openscad-files-written-by-hand)
+14. [Libraries (include files)](#libraries-include-files)
+15. [Keyboard and mouse](#keyboard-and-mouse)
+16. [Preferences](#preferences)
+17. [Installing, building, testing](#openscad)
 
 ## What the generated code looks like
 
@@ -82,7 +83,7 @@ Every object is rotated about its own origin first and translated afterwards
 
 | Area | What it does |
 |---|---|
-| **Menu bar** (top) | All commands with their icons and shortcuts. On the right: **↗ Open in OpenSCAD** (F6), **📖 OpenSCAD** (the language cheatsheet) and **📖 GUI** (this program's cheatsheet). The framed box shows the selected object: icon, name, type, main sizes. |
+| **Menu bar** (top) | All commands with their icons and shortcuts. On the right: **↗ Open in OpenSCAD** (F6), **⇢ Cura** and **⇢ Bambu Studio** ([send the STL](#files)), **📖 OpenSCAD** (the language cheatsheet) and **📖 GUI** (this program's cheatsheet). The framed box shows the selected object: icon, name, type, main sizes. |
 | **Objects** (left, top) | The model tree: select, rename, hide, reorder, drag into groups. See [the object tree](#the-object-tree). |
 | **Properties** (left, bottom) | The selected object: sizes, position, rotation, note, colour, condition, modifier. See [properties](#properties). |
 | **Viewport** (centre) | The 3D view, with the tool bar under the tabs: gizmo, snapping tools, view options. |
@@ -366,6 +367,72 @@ A typical revolved object from a photo: Load → ⊡ Perspective or ⊞ Cursors 
 own dpi) → ⌖ Find axis → ⟂ Straighten → Axis → Z → Base → 0 → ◩ Profile from picture →
 ◫ Shell….
 
+## Rebuilding an STL
+
+An imported STL can only be scaled and cut. **STL rebuild** (U, or ⟐ STL in the viewport bar)
+helps to make it again from primitives, so that it can be changed: the STL is shown
+see-through as a template, and each surface clicked on it proposes the object that makes it.
+It is meant for mechanical parts: plates, brackets, adapters, holes, pockets.
+
+1. **Add → Template for STL rebuild…** chooses the file. It goes on the bed, with its
+   symmetry axis (or the middle of its box) over the origin, and is written as
+   `%import(…)`: never part of the model. A heavy STL is shown from a lighter copy.
+2. **Make the main solid**: click its largest flat face. *Outline* (the face's shape, with its
+   roundings, as a [profile](#profiles)) or *Cube*, then **Add it** (Enter).
+3. **Add and cut the rest**: click bosses, pockets and holes, choose, Enter.
+4. **Find the round holes…** lists those still to cut; tick and cut them together.
+5. Look at the **comparison** until nothing differs, then **Make parametric…**.
+
+| Click | Proposed |
+|---|---|
+| A flat face | A prism with its outline, a cube, or a regular prism (a hexagon by its size across flats); holes that are not round can stay in the outline. *Cut at*: the height where the outline is read |
+| A round wall | A cylinder, a revolved profile (turned parts), or a fillet / rounded edge when it is only part of a circle |
+| A wall of a hole or a pocket | The whole hole, to be cut, 1 mm longer at its open ends |
+| A cone, a sphere, a ring | A cone, a sphere, a torus, or a dome / rounded end as a revolved profile. A hole takes its countersink with it |
+
+- **Numbers** are rounded to 0.1 mm (*Round to*); the value as measured is beside them when it
+  differs, and every one can be changed later in Properties. **Set a side from a face…** (or
+  Ctrl+click) takes a side of a cube or a height from another face.
+- With `rounded.scad` among the [include files](#libraries-include-files), rounded boxes and
+  cylinders become `rcube()` / `rcylinder()`, and roundings `fillet()` / `round_edge()`.
+- **Equal ones.** When the STL has more holes or bosses like the one clicked, the card offers
+  them as a loop: a row, a grid, a ring, an uneven row (`for (x = [ … ])`), with the pitch and
+  the count as parameters; or one by one.
+- **Join to / From** chooses the object. A solid that stands where something was cut is
+  joined after the cuts.
+- **Nothing twice.** A piece that is there already is not added or cut again; a warning
+  names it.
+- **The template** can be put right: *Face on bed*, *Along X / Y*, *Centre*, *Corner*, *As in
+  file*. The slider sets how visible it is.
+- **Close** (Esc, U) keeps the template and the work; U goes on from there.
+
+**The comparison** colours what differs from the STL by more than the tolerance: **blue** is
+missing, **pink** is too much; below are the share of its surface already rebuilt, the largest
+difference and the two volumes. It starts when nothing has changed for 10 seconds
+(Preferences), or at once with *Compare now*. **Cut it…**, then a click on a pink place, cuts
+the piece that is too much there — for example the rest of a ring of which the STL has only
+half — and nothing of the STL.
+
+Free forms and roundings along a curve cannot be rebuilt this way.
+
+### Make parametric
+
+What comes out of a rebuild is right, but made of unrelated numbers. **Make parametric…** (in
+the panel when the part is finished, or Tools, for any object made of plain numbers) names and
+relates them, without changing the shape (it checks):
+
+- the sizes of the main solid become `body_x`, `body_y`, `body_z`;
+- places are written from the middle or from the nearest edge
+  (`body_y / 2 - hole_from_end`), so they follow when a size changes; cuts that go through
+  follow the thickness;
+- equal numbers of the same kind share a parameter;
+- mirrored and repeated pieces become loops, equal outlines (also turned or upside down) one
+  profile, and the holes of the main outline cuts of their own;
+- the part goes to the middle of the bed.
+
+The panel lists the pieces with their parameters: rename them there, or untick a piece to
+leave its numbers alone. **Apply** is one undo step.
+
 ## Placing objects
 
 | Tool | Key | What it does |
@@ -426,8 +493,8 @@ own dpi) → ⌖ Find axis → ⟂ Straighten → Axis → Z → Base → 0 → 
   they are used.
 - **Groups in the source.** The same groups are kept in the `.scad`, each under a divider
   line. A parameter that needs one of another group is written after it, so a group may be
-  split in two; OpenSCAD's Customizer reads the file as before. Preferences → *Parameters in
-  the .scad* turns this off.
+  split in two; OpenSCAD's Customizer reads the file as before. Preferences → *Parameter
+  dividers* turns this off.
 
   ```scad
   //------------- magnet -------------
@@ -607,6 +674,10 @@ Everything below is written to the `.scad` as ordinary `//` comments.
 - **Export…** writes STL, 3MF, OFF or AMF through OpenSCAD. **Export selection** writes only
   the selected objects, each where it is in the model (e.g. one part of a multi-part
   project).
+- **Send STL to Cura / Bambu Studio** (the ⇢ buttons, File and OpenSCAD menus; desktop):
+  OpenSCAD makes the STL of the whole model in a temporary folder and the slicer opens it. A
+  Cura started this way also takes the next one in the same window; Bambu Studio follows its
+  own settings. Their programs are found in the usual places, or set in Preferences.
 - **Edit manually** (SCAD source) lets you type in the source, coloured as you type; **Edit → Apply manual edits**
   reads it back into a tree.
 
@@ -706,6 +777,7 @@ Also in Help → Keyboard shortcuts and in the 📖 GUI cheatsheet.
 | S / A | Face snap / axis snap |
 | L / B | Lay flat on a face / drop to bed |
 | M | Measure: corners, edges, surfaces, holes (right-click: everything under the pointer) |
+| U | STL rebuild: open / close |
 | G | Show / hide the transparent solids |
 | H | Isolate the selection (again or Esc: show all) |
 | F | Fit all |
@@ -727,17 +799,16 @@ The Profile tab has its own keys and mouse: see [the Profile tab](#the-profile-t
 
 ## Preferences
 
-File → Preferences:
+File → Preferences, each setting with what it does beside it:
 
-- OpenSCAD location (found automatically in the usual places);
-- translation and rotation steps (arrow buttons and gizmo snap), grid spacing;
-- face snap tolerance, parametric snapping;
-- printer bed (rectangular, or round for delta printers), its size and outline;
-- real booleans, overhang angle and colour, colour of the transparent solids;
-- folded parameters (all the names, or one line), parameters gathered in the `.scad`, order
-  of nested loops;
-- UI text size, automatic check and save, binary STL;
-- the address of the OpenSCAD cheatsheet (**Default** restores it).
+| Part | Settings |
+|---|---|
+| Programs | Where OpenSCAD, Cura and Bambu Studio are (empty: found automatically; the one found is shown), the address of the OpenSCAD cheatsheet (**Default** restores it) |
+| Files | Automatic save and check, binary STL, dividers between the parameters in the `.scad` |
+| Editing | Translation and rotation steps (arrow buttons and gizmo snap), face snap tolerance, parametric snapping, order of nested loops |
+| View | Text size, grid spacing, real booleans, colour of the transparent solids, overhangs (angle and colour), folded parameters (all the names, or one line) |
+| Printer | The bed: shown or not, rectangular or round (delta printers), its size |
+| STL rebuild | When to compare with the STL: after a pause (and how long) or only when asked |
 
 The transparent solids' slider and check box and the View menu's choices are remembered too.
 
@@ -790,7 +861,8 @@ npm test
 The tests cover expressions, parameters, offsets, code generation, project files, the
 acceptance test of the specification, reading hand-written files (and the generated code
 back, which must come out identical), booleans as OpenSCAD makes them, parameter sets,
-conditions and *Show this branch*, parameter groups, measuring, profiles and their curves, shells, and the picture
+conditions and *Show this branch*, parameter groups, measuring, rebuilding an STL, *Make
+parametric*, profiles and their curves, shells, and the picture
 tools (resolution of PNG / JPEG files, outlines, mirror axis, perspective). When `openscad` is on the PATH (or in the `OPENSCAD`
 environment variable) they also compare OpenSCAD's geometry with the viewport's.
 

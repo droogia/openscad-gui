@@ -85,12 +85,13 @@
       <tr><td><span class="sw" style="background:#ff4040;opacity:.6"></span>Red ghost</td><td>Subtracted by a difference (<kbd>G</kbd> or the check box: show / hide; slider: how visible; colour: Preferences)</td></tr>
       <tr><td><span class="sw" style="background:#3ec8ff;opacity:.6"></span>Cyan ghost</td><td>A part of an intersection</td></tr>
       <tr><td><span class="sw" style="background:#c8d0d4;opacity:.35"></span>Pale ghost</td><td>A part inside a hull or a minkowski</td></tr>
-      <tr><td><span class="sw" style="background:#8a8a8a;opacity:.6"></span>Grey ghost</td><td>Placeholder: a library shape or code still being drawn by OpenSCAD (never cuts or adds)</td></tr>
+      <tr><td><span class="sw" style="background:#8a8a8a;opacity:.6"></span>Grey ghost</td><td>Placeholder: a library shape or code still being drawn</td></tr>
       <tr><td><span class="sw" style="background:#b050ff"></span>Violet</td><td><code>#</code> highlight modifier</td></tr>
       <tr><td><span class="sw dash"></span>Dashed</td><td><code>%</code> background modifier (left out of the model)</td></tr>
       <tr><td><span class="sw" style="background:#ff8c1a"></span>Orange</td><td>Overhangs (View menu; colour: Preferences)</td></tr>
       <tr><td><span class="sw" style="background:#ffb347"></span>Orange line</td><td>Printer bed outline; red when the model does not fit</td></tr>
       <tr><td><span class="sw" style="background:#ff5050"></span>Red face</td><td>Face snap: the face is not parallel to the first one</td></tr>
+      <tr><td><span class="sw" style="background:#2f7dff"></span><span class="sw" style="background:#ff3fc8"></span>Blue, pink</td><td>STL rebuild: missing, too much</td></tr>
       <tr><td>X Y Z</td><td><span style="color:#ff5555">red</span>, <span style="color:#55dd55">green</span>, <span style="color:#5599ff">blue</span> (axes, gizmo, centre lines)</td></tr>
     </table>
   </section>
@@ -114,9 +115,20 @@
     <table>
       <tr><td>Click two things</td><td>Distance, its X / Y / Z parts, on the XY / XZ / YZ planes, and the angle; the model as cut</td></tr>
       <tr><td>Filters</td><td>All · Corner · Edge (rims too) · Surface · Centre (of a rim, or an axis) · Point</td></tr>
-      <tr><td>Right-click</td><td>Everything under the pointer, to choose from</td></tr>
       <tr><td>Click a value</td><td>Keeps it as a parameter</td></tr>
       <tr><td>List</td><td>The session's measures, numbered and coloured: hide, delete, copy; <i>before the change</i>: its parts have changed since</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>STL rebuild (U)</h2>
+    <table>
+      <tr><td>Start</td><td>Add → Template for STL rebuild…: the STL see-through, not in the model</td></tr>
+      <tr><td>Click</td><td>A flat face, round wall, hole, pocket, cone, sphere, ring: choose the shape, <kbd>Enter</kbd> adds or cuts it</td></tr>
+      <tr><td>Ctrl+click</td><td>Another face: sets the side it is on</td></tr>
+      <tr><td>Equal ones</td><td>As a loop or one by one; <b>Find the round holes…</b>: all those still to cut</td></tr>
+      <tr><td>Compare</td><td>Blue missing, pink too much; <b>Cut it…</b> + a click on pink: that piece is cut away</td></tr>
+      <tr><td>Make parametric…</td><td>Sizes as parameters, places from the edges, mirrored pieces as loops</td></tr>
     </table>
   </section>
 
@@ -129,7 +141,7 @@
       <tr><td><code>part == "lid" ? 3 : 10</code></td><td>Texts, <code>true false</code>, <code>== != &lt; &lt;= &gt; &gt;=</code>, <code>&amp;&amp; || !</code> and <code>? :</code></td></tr>
       <tr><td>Functions</td><td><code>sin cos tan asin acos atan atan2 sqrt abs sign floor ceil round exp ln log pow min max</code>, constant <code>PI</code> (angles in degrees)</td></tr>
       <tr><td><b>P</b></td><td>Turns the value into a named parameter</td></tr>
-      <tr><td>Square button</td><td>Left of a parameter: writes its name at the cursor (no field being edited: copies it)</td></tr>
+      <tr><td>Square button</td><td>Left of a parameter: writes its name at the cursor</td></tr>
       <tr><td>Arrows</td><td>− + ← → ↙ ↗ ↓ ↑ ↻ ↺: one step (Shift ×10, 90°); on an expression they add a named offset (<code>offset001</code>)</td></tr>
     </table>
     <p class="small">A name that does not exist yet is offered for creation. A shared offset asks whether to move all its users.</p>
@@ -138,13 +150,13 @@
   <section>
     <h2>Object tree</h2>
     <table>
-      <tr><td><span class="tag" style="color:#ffb347">base</span> <span class="tag" style="color:#ff6060">−</span></td><td>In a difference: the first child in the model is the base (hidden, % and false-condition children are skipped), the others are subtracted (▲ ▼ change the order); a loop is one operand</td></tr>
+      <tr><td><span class="tag" style="color:#ffb347">base</span> <span class="tag" style="color:#ff6060">−</span></td><td>In a difference: the first child in the model (not hidden, % or with a false condition) is the base, the others are subtracted; a loop is one operand</td></tr>
       <tr><td><span class="tag" style="color:#5fd4ff">i</span></td><td>A loop and its variable</td></tr>
       <tr><td><span class="tag" style="color:#5fd4ff">2 copies</span></td><td>A shape and its linked copies (change it once, all follow)</td></tr>
       <tr><td>🔒</td><td>Locked group: its parts move only together (click to unlock)</td></tr>
       <tr><td>◉ ○</td><td>Visible / hidden</td></tr>
       <tr><td><span class="tag" style="color:#ffb347">if</span> <s>Name</s></td><td>Has a condition (Show when); struck through while it is false</td></tr>
-      <tr><td>Cube <i style="color:#8a9a8e">main body</i></td><td>The type first, then the name you gave it (or the comment read from a file) in grey; View → Object types in the tree turns it off</td></tr>
+      <tr><td>Cube <i style="color:#8a9a8e">main body</i></td><td>The type, then in grey the name you gave it or the comment read from a file</td></tr>
       <tr><td>Drag</td><td>Reorder; drop on the middle of a group's row to put it inside</td></tr>
       <tr><td>⇥ In · ⇤ Out</td><td>Into the group just above · out of its group</td></tr>
     </table>
@@ -189,29 +201,28 @@
   <section>
     <h2>Parameter sets and choices</h2>
     <table>
-      <tr><td>Set</td><td>Top of the Customizer panel: <i>(file defaults)</i> or a set; its values are highlighted and used in the viewport, render and export</td></tr>
-      <tr><td>Change a value</td><td>With a set selected it changes the set; the <code>.scad</code> keeps its defaults</td></tr>
-      <tr><td>+ New…</td><td>A new set from the values shown now (Rename…, Delete: the selected one)</td></tr>
+      <tr><td>Set</td><td>Top of the Customizer: its values are used in the viewport, render and export</td></tr>
+      <tr><td>Change a value</td><td>Changes the selected set, not the <code>.scad</code></td></tr>
+      <tr><td>+ New…</td><td>A new set from the values shown now</td></tr>
       <tr><td>Text choice</td><td><code>part = "lid"; // [base, lid:The lid]</code> → a drop-down</td></tr>
       <tr><td>Show when</td><td>An object's condition: <code>part == "lid" || part == "both"</code></td></tr>
-      <tr><td>Show this branch</td><td>Right-click a struck-through object (or <i>Show it</i> in Properties): the parameters its conditions need are set</td></tr>
-      <tr><td>Groups</td><td>⋯ next to a parameter: its Customizer group <code>/* [Sizes] */</code></td></tr>
-      <tr><td>Folding by name</td><td><code>magnetHole</code>, <code>magnet_depth</code> → <b>magnet</b>: click to fold, ✎ renames the group; in the <code>.scad</code> under <code>//--- magnet ---</code></td></tr>
+      <tr><td>Show this branch</td><td>Right-click a struck-through object: sets the parameters its conditions need</td></tr>
+      <tr><td>Groups</td><td>⋯ next to a parameter: <code>/* [Sizes] */</code></td></tr>
+      <tr><td>Folding by name</td><td><code>magnetHole</code>, <code>magnet_depth</code> → <b>magnet</b>: click to fold, ✎ renames the group</td></tr>
     </table>
   </section>
 
   <section>
     <h2>Project files</h2>
     <table>
-      <tr><td><code>name.scad</code></td><td>Plain OpenSCAD, readable; OpenSCAD can follow it (Automatic Reload)</td></tr>
+      <tr><td><code>name.scad</code></td><td>Plain OpenSCAD (which can follow it: Automatic Reload)</td></tr>
       <tr><td><code>name.scadgui.json</code></td><td>The object tree, next to it</td></tr>
-      <tr><td><code>name.json</code></td><td>Parameter sets, shared with OpenSCAD's Customizer</td></tr>
-      <tr><td><code>name.scad.bak</code></td><td>A hand-written file as it was, before the first rewrite</td></tr>
-      <tr><td>Edited outside</td><td>The edited <code>.scad</code> wins: read again when the window gets the focus back (asks first if there are unsaved changes)</td></tr>
-      <tr><td>File comment</td><td>File → File comment…: the comment lines at the top and at the end</td></tr>
-      <tr><td>Snapshot</td><td>Ctrl+Shift+C: the view as an image in the clipboard; View → Save the view as PNG…</td></tr>
-      <tr><td>Manual edit</td><td>Edit manually in the source panel; Apply edits rebuilds the tree</td></tr>
-      <tr><td>Export</td><td>File → Export STL / 3MF…; Export selection… for only the selected objects</td></tr>
+      <tr><td><code>name.json</code></td><td>Parameter sets, as OpenSCAD's Customizer</td></tr>
+      <tr><td><code>name.scad.bak</code></td><td>A hand-written file as it was</td></tr>
+      <tr><td>Edited outside</td><td>The edited <code>.scad</code> wins, read when the window gets the focus back (asks first with unsaved changes)</td></tr>
+      <tr><td>File comment</td><td>File menu: the lines at the top and the end</td></tr>
+      <tr><td>Manual edit</td><td>Source panel → Edit manually, Apply edits</td></tr>
+      <tr><td>Export</td><td>File → Export STL / 3MF…; Export selection… for only the selected objects; <b>⇢ Cura</b>, <b>⇢ Bambu Studio</b>: the STL opens in the slicer</td></tr>
     </table>
   </section>
 
@@ -227,7 +238,6 @@
       <tr><td><code>@gui 2d</code></td><td>A 2D shape: new objects are extruded</td></tr>
       <tr><td><code>@gui hide</code></td><td>Not in the menus</td></tr>
     </table>
-    <p class="small">Library → Include files… adds the files; Library → Save selection as library shape writes a module with its comments.</p>
   </section>
 </main>
 

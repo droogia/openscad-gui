@@ -1,4 +1,4 @@
-// What the model has too much, against the template (v004.4): the piece at a point, as one
+// What the model has too much, against the template (v005.0): the piece at a point, as one
 // cut — a prism through it with the template's own border where it touches the template, and
 // past the model where there is nothing. It never goes into the template. No DOM.
 

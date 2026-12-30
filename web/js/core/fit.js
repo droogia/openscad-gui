@@ -1,5 +1,5 @@
 // A traced loop (many short sides, a little off) read as what it is meant to be: straight
-// lines, arcs, a circle — the fewest that stay within a tolerance (v004.4).
+// lines, arcs, a circle — the fewest that stay within a tolerance (v005.0).
 
 const DEG = Math.PI / 180;
 

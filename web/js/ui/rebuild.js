@@ -1,4 +1,4 @@
-// The Rebuild tool (v004.4): an imported STL shown as a template (% import: see-through,
+// The Rebuild tool (v005.0): an imported STL shown as a template (% import: see-through,
 // never part of the model), and primitives made by clicking its surfaces. The geometry is
 // core/recognise.js (what is clicked), core/rebuild.js (what it becomes) and
 // core/compare.js (what is still missing).

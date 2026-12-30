@@ -1,4 +1,4 @@
-// A sign of life (v004.4): a turning dial over the viewport while something takes time, and
+// A sign of life (v005.0): a turning dial over the viewport while something takes time, and
 // the background worker for the slow parts of the Rebuild tool. The dial turns by a CSS
 // transform, which goes on even while a script keeps the window busy.
 

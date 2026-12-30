@@ -1,4 +1,4 @@
-// v004.4: rebuilding an imported STL — recognising its surfaces (clean, turned, rough),
+// v005.0: rebuilding an imported STL — recognising its surfaces (clean, turned, rough),
 // the primitives they become, setting it straight, and comparing the result with it.
 
 import { test } from 'node:test';

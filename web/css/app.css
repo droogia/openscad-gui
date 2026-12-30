@@ -692,7 +692,7 @@ body.busy #viewport canvas { cursor: progress !important; }
 .rb-turning { color: #b9d0ff; margin-left: 8px; }
 .rb-turning .dial { width: 1.05em; height: 1.05em; vertical-align: -.15em; margin-right: 6px; }
 
-/* v004.4: Preferences: name, setting, and what it is about at its right */
+/* v005.0: Preferences: name, setting, and what it is about at its right */
 .modal:has(> .form.prefs) { width: min(96vw, 76em); max-width: none; }
 .modal .form.prefs { display: block; }
 .modal .form.prefs .part { display: grid; grid-template-columns: 12.5em 14em minmax(0, 1fr); gap: 6px 16px; align-items: center; }

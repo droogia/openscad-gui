@@ -16,12 +16,20 @@ stays the engine for rendering and export.
 - Live: https://droogia.github.io/openscad-gui/
 
 CURRENT STATE
-- Stable version: v004.3 (released 2026-12-28, "Latest"; its test builds were
-  v004.2-devN, there is no v004.2 release; I use its openscad-gui.exe for real work
+- Stable version: v005.0 (released 2026-12-30, "Latest"; its test builds were
+  v004.4-devN, there is no v004.4 release; I use its openscad-gui.exe for real work
   and print parts designed with it, so it must stay untouched). Test builds of the next
-  round are vNNN.N-devN pre-releases (openscad-gui-dev.exe).
-- Project format 4 (reads 2, 3, 4). npm test: 165 tests pass. Corpus round trip: 265 of
+  round are vNNN.N-devN pre-releases (openscad-gui-dev.exe, black and yellow icon).
+- Project format 4 (reads 2, 3, 4). npm test: 209 tests pass. Corpus round trip: 265 of
   268 files stable (the same 3 known ones).
+- v005.0 (IMPLEMENTATION.md §35–§36): STL rebuild (U): an imported STL as a see-through
+  template, rebuilt by clicking its surfaces (outlines, cubes, cylinders, prisms, cones,
+  spheres, rings, whole holes with countersinks, rcube / rcylinder / fillet / round_edge from
+  my rounded.scad); equal ones as loops; Find the round holes; live comparison (blue missing,
+  pink too much), Cut it… for the excess; duplicates refused. Make parametric: sizes and
+  places of a finished object as related parameters. Send STL to Cura / Bambu Studio.
+  Preferences in three columns. Project format unchanged. Tested on my real parts: a speaker
+  riser, an Adax panel, a Loop Mixer bracket (their STLs are not in the repo: ask me).
 - v004.0 (IMPLEMENTATION.md §31–§32): prism twist / top scale / slices; offset on prisms,
   revolved profiles and drawings (round, round all, sharp, chamfer: a clearance); profile
   holes (difference() of name_holeN lists); a profile chosen by a text parameter
@@ -51,7 +59,7 @@ CURRENT STATE
 
 BEFORE ANYTHING ELSE
 1. Clone the repo and read IMPLEMENTATION.md, starting with "Working on this project",
-   then the version sections (§24–§34 are the recent ones), then README.md and
+   then the version sections (§24–§36 are the recent ones), then README.md and
    tools/README.md.
 2. Run npm test (Node 22.2+; install OpenSCAD in the sandbox for the geometry tests).
 3. Tell me in a few lines what you understood, then wait for my description of the new
@@ -86,16 +94,22 @@ HOW WE WORK
   measured values in a test (tests/files2d.test.js, tests/extrude.test.js are examples).
 - UI choices I made: point lists folded by default; greyed-out fields rather than fields
   that appear and disappear; profiles are zero-based, offsets / clearances go on objects.
-- Before git add, restore tools/browser/__pycache__ (git checkout) so it isn't committed.
 - Before a release, run the checks in tools/:
   - corpus comparison with OpenSCAD and round trips, for the file reader and the code
     generator;
-  - the Playwright browser harness and the desktop self-tests (xvfb), for the UI.
+  - the Playwright browser harness (tools/browser/harness.py; desktop.py adds a stand-in
+    for the desktop backend) and the desktop self-tests (xvfb), for the UI.
 - UI: I work on two 28" 4K monitors at 150 % scaling: no small text, captions and grey
   text must stay readable.
 - Commit messages end with the attribution lines the session gives you.
 
 OPEN AND CLOSED IDEAS
+- Offered, not decided: in Make parametric, choosing the pieces of a "foot" so that they move
+  together with one parameter; in STL rebuild, proposing simple shapes instead of odd
+  outlines while clicking.
+- To hear from me: whether Send STL works with my real Cura and Bambu Studio (it was tried
+  only with stand-ins).
+- STL rebuild stays click by click: no fully automatic rebuild (I know it gives awful results).
 - Postponed (big changes): a 2D mode; 3MF export with separate parts; profiles in
   parameter sets and profiles from include files.
 - Dropped, don't propose again: library profiles (I copy points instead), projection,
@@ -110,7 +124,7 @@ HOW I LIKE ANSWERS
 MY ENVIRONMENT (for context)
 - Windows 10/11; the GUI exe lives next to openscad.exe in C:/Portable/OpenSCAD/.
 - My include libraries are in C:/Portable/openscad/ (included by full path).
-- I print on a Bambu Lab H2S.
+- I print on a Bambu Lab H2S; slicers: Bambu Studio and Cura.
 - I use OpenSCAD's Customizer with parameters and selector values that switch branches
   via if() or the ternary operator.
 ```

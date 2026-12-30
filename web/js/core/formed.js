@@ -1,5 +1,5 @@
 // From a cone, a sphere or a ring clicked on the template to the object that makes it
-// (v004.4): cylinder(d1, d2), sphere(), a torus; or the solid between the surface and its
+// (v005.0): cylinder(d1, d2), sphere(), a torus; or the solid between the surface and its
 // axis (a dome, a rounded end) as a revolved profile. Proposals: see rebuild.js.
 
 import * as G from './geometry.js';

@@ -1,4 +1,4 @@
-// Rebuilding an imported STL with primitives (v004.4): from a surface clicked on the
+// Rebuilding an imported STL with primitives (v005.0): from a surface clicked on the
 // template to the object that makes it — cube, cylinder, regular prism, and the rounded
 // ones of rounded.scad (rcube, rcylinder, fillet, round_edge). No drawing, no DOM.
 //

@@ -1,4 +1,4 @@
-// Comparing the model with the STL it rebuilds (v004.4): where material is missing, where
+// Comparing the model with the STL it rebuilds (v005.0): where material is missing, where
 // there is too much, the largest distance between the two surfaces, the volumes. By
 // distances, not booleans: two faces 0.001 mm apart are the same face, and the STL may
 // have small faults.

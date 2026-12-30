@@ -1,4 +1,4 @@
-// A search tree over triangles (v004.4): the nearest distance, what a line meets, inside or
+// A search tree over triangles (v005.0): the nearest distance, what a line meets, inside or
 // outside. Flat arrays and plain numbers: it is asked tens of thousands of times.
 
 export class Tree {

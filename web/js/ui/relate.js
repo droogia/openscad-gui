@@ -1,4 +1,4 @@
-// Make parametric (v004.4): the panel that names the numbers of an object and relates them
+// Make parametric (v005.0): the panel that names the numbers of an object and relates them
 // to each other. What it does: core/relate.js. Nothing is changed before Apply.
 
 import { h } from './dom.js';

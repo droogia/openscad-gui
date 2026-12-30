@@ -1,4 +1,4 @@
-// A lighter copy of an oversampled STL (v004.4), for the Rebuild tool's template only: the
+// A lighter copy of an oversampled STL (v005.0), for the Rebuild tool's template only: the
 // file and what OpenSCAD draws stay as they are.
 
 import { Tree } from './tree.js';

@@ -1,4 +1,4 @@
-// STL rebuild (v004.4): pieces that are in the model already. Two pieces are the same when
+// STL rebuild (v005.0): pieces that are in the model already. Two pieces are the same when
 // they have the same place, size and form and do the same thing (both solid, or both cut
 // from the same object), however they are written. No DOM.
 

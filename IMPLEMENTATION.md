@@ -70,6 +70,8 @@ Notes for whoever continues the development (a person or a new Claude session).
 - [32. Import outline, Resize, drawings, height maps — v004.0](#32-import-outline-resize-drawings-height-maps--v0040)
 - [33. Parameter groups, nested loops, speed — v004.3](#33-parameter-groups-nested-loops-speed--v0043)
 - [34. Measure — v004.3](#34-measure--v0043)
+- [35. STL rebuild — v005.0](#35-stl-rebuild--v0050)
+- [36. Make parametric, slicers, Preferences — v005.0](#36-make-parametric-slicers-preferences--v0050)
 
 ## 1. Technology
 
@@ -109,6 +111,14 @@ web/
     csg.js               booleans with Manifold, kept between refreshes
     meshkey.js           the key of a mesh, for the caches
     measure.js           corners, edges, surfaces of a mesh; distances and angles
+    recognise.js, forms.js     the surfaces of an STL: flat, round, cone, sphere, ring
+    rebuild.js, formed.js      from a surface to the object that makes it
+    outline.js, fit.js         sections of the STL as profiles, read as lines and arcs
+    pattern.js, symmetry.js    equal holes as loops; where an STL is symmetric
+    compare.js, tree.js        the model against the STL (rebuild-worker.js: in a worker)
+    excess.js, twice.js        cutting what is too much; pieces that are there already
+    simplify.js                a lighter copy of an oversampled STL
+    relate.js                  Make parametric
     parametric.js        expressions for Align / Face snap / Axis snap
     library.js           scanner of include files, @gui comments
   js/ui/                 DOM and three.js
@@ -118,9 +128,12 @@ web/
     objects.js           add / combine / duplicate …, arrow buttons
     tools.js             section view, face and axis snap
     measure.js           the Measure tool and its list
+    rebuild.js           the STL rebuild tool and its panel
+    relate.js            the Make parametric panel
+    busy.js              the dial for slow work
     param-insert.js      the buttons that write a name at the cursor
     files.js             new, open, save, import
-    openscad.js          OpenSCAD detection, check, render, export, launch
+    openscad.js          OpenSCAD detection, check, render, export, launch, slicers
     libraries.js         include files, Library menu, library shapes
     imports.js           imported STL files
     patterns.js          loops with presets
@@ -128,7 +141,7 @@ web/
     viewport.js          three.js scene built from the model
     tree.js, props.js, params-panel.js, source-panel.js, depview.js, menu.js
     backend.js           Tauri commands, or browser fallbacks
-src-tauri/               Rust: OpenSCAD process manager, file I/O, preferences
+src-tauri/               Rust: OpenSCAD process manager, slicers, file I/O, preferences
 tests/                   node --test
 ```
 
@@ -200,6 +213,7 @@ not kept loadable while the project is in development.
 | Check (warnings/errors, after each change, debounced) | `openscad -o check.echo file.scad` |
 | Render PNG with the viewport camera | `openscad --render -o view.png --imgsize=W,H --camera=eye,center --projection=p\|o` |
 | Export | `openscad -o out.stl\|.3mf\|.off\|.amf\|.obj file.scad` |
+| Send to a slicer | the export above into the temporary folder, then `UltiMaker-Cura --single-instance name.stl` / `bambu-studio name.stl` |
 | Open in OpenSCAD | `openscad file.scad` (one tracked process; enable *Design → Automatic Reload and Preview* there) |
 
 Runs are asynchronous and can be cancelled. Error line numbers are mapped back to tree
@@ -874,3 +888,64 @@ still opens the projects.
   does not depend on the zoom. A measure stores its parts' keys: when they are no longer in
   the scene it is *before the change*. The measures are not saved with the project.
 - f) *Origin at a point…* still uses the viewport's own point pick (`startPointPick`).
+
+## 35. STL rebuild — v005.0
+
+Developed as v004.4-dev1 … dev9; there is no v004.4. Project format unchanged (4), so v004.3
+still opens the projects. Meant for mechanical parts; an automatic rebuild was ruled out: the
+user clicks, the tool proposes.
+
+- a) **Template**: an `import` node with the modifier `%` (`isTemplate`). `recognise(mesh,
+  world)` (`core/recognise.js`) welds the vertices and reads the surfaces in world
+  coordinates: `flat`, `round` (axis, radius, span, hole; `sides` for a regular prism) and
+  `curved`; `nameForms` (`core/forms.js`) gives the curved ones a `form`: cone, sphere, ring.
+  Real files are rough: a cone may come as 40 strips, partly read as flat faces (they are
+  gathered first), an axis may lean by a hundredth (straightened when it cannot be told from
+  X, Y or Z).
+- b) **Oversampled files** (`simplify.js`): the template alone is lightened with Manifold;
+  the file and what OpenSCAD draws stay as they are.
+- c) **Proposals** (`rebuild.js`, `formed.js`, `outline.js`): `{ shape, cut, sizes, at,
+  numbers: [{ label, measured, value }], notes }`, made into nodes by `nodesFrom` (one more
+  node per countersink) and put in the tree by `place` (a solid goes to the base of the
+  difference, or after the cuts when it stands where something was cut). `snapValue` rounds
+  to the step, or finer when that is more than 0.02 mm off.
+- d) **Outlines**: `section` cuts the template by a plane; `outlineFrom` / `holeAt` read the
+  loops from the surfaces met (exact lines and arcs, `mend`, `joined`: arcs meet on the line
+  between their centres) or, for traced shapes, with `fitLoop` (`fit.js`). The result is a
+  profile with `r` points. `bake` gives two rounded corners half of the side between them
+  each, so a plain point is added where one needs more.
+- e) **Equal pieces** (`pattern.js`): the same hole or boss elsewhere, as a row, slanted row,
+  grid, ring or list; `placePattern` writes the GUI's own loops with pitch / count
+  parameters. `roundHoles` is the list of *Find the round holes…*, `toCut` in the UI tells
+  whether something is still there to cut.
+- f) **Comparison** (`compare.js`, in `rebuild-worker.js`): by distances between surfaces, not
+  booleans, in steps so that a newer one stops it. Started by `compareSoon` after the pause.
+- g) **Too much** (`excess.js`): model − template sliced at the point clicked, along the axis
+  where the piece is largest; the cut is a rectangle around it (else its hull, else its
+  offset) minus the template's projection over its height, so it cannot enter the template by
+  more than the rounding (0.04 mm); a plain cube when four sides are enough.
+- h) **Duplicates** (`twice.js`): the pieces are first added to a copy of the project; those
+  equal to an older one (box, volume, centroid, second moments) with the same role in the
+  same difference are left out. A solid outside a difference is no duplicate of one inside.
+- i) **Placement** (`symmetry.js`): the mirror plane found when 80 % of the surface mirrors
+  goes over the origin, else the middle of the box. No overhangs are shown while rebuilding.
+- j) **UI** (`ui/rebuild.js`): one tool object as Measure (`viewport.measureState`), state
+  `S`, `kindsFor` → `proposeOne` → `card` → `make`; `busy.js` shows the dial.
+- k) Known limits: free forms and roundings along a curve are not proposed; a loop that also
+  makes a piece added singly only warns; equal pieces are looked for along X, Y, Z.
+
+## 36. Make parametric, slicers, Preferences — v005.0
+
+- a) **Make parametric** (`core/relate.js`): `relate(p, id, { names, skip, loops, profiles,
+  centre })` works on a copy and returns the pieces, parameters and notes; `apart(p, q)`
+  compares what the two projects draw, and *Apply* needs a difference under 0.06 mm. Only
+  plain numbers are touched. Places are written from the middle or the nearest edge of the
+  main solid; loops from mirrored, repeated and adjacent pieces; `knownProfile` reuses an
+  outline turned or mirrored.
+- b) **Slicers** (`src-tauri/src/slicers.rs`, `openscad.sendTo`): `find_slicer` looks in
+  Program Files and `%LOCALAPPDATA%\Programs`, the newest version first; `launch_program`
+  starts and forgets. Cura gets `--single-instance` (known since 4.x), so that one started
+  this way takes the next file; Bambu Studio is started with the file alone and
+  left to its own settings. Prefs `curaPath`, `bambuPath`.
+- c) **Preferences**: sections of three columns (name, setting, description), from `part` /
+  `row` in `layout.preferences`; a check box is also clicked by its description.
