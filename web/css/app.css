@@ -378,7 +378,11 @@ textarea.manual::selection { background: rgba(121, 192, 255, .35); color: transp
 #relate-panel .rl-in { margin-left: 1.6em; }
 #relate-panel .rl-on { background: rgba(255, 160, 64, .2); }
 #relate-panel .rl-off { opacity: .5; }
-#relate-panel .rl-pick { border-color: #ffa040; }
+#relate-panel :is(.rl-pick, .rl-near) { border-color: #ffa040; }
+#relate-panel .rl-near .rl-nums { font-family: var(--mono); color: #ffd08a; }
+#relate-panel .rl-near .rb-row input[type=text] { width: 13em; }
+#relate-panel .rl-how { margin-left: 1.9em; flex-wrap: wrap; gap: 0 14px; }
+#relate-panel .rl-one { margin-left: 1.9em; color: #ffd08a; }
 #relate-panel .rb-row small { font-size: 1em; color: var(--dim); }
 #rebuild-panel .mp-head input[type=range] { width: 5.5em; }
 :is(#rebuild-panel, #relate-panel) .rb-file { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 9em; }

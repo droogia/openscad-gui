@@ -2,7 +2,7 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v005.1-dev1';
+export const APP_VERSION = 'v005.1-dev2';
 export const DEFAULT_PREFS = {
   ghostColor: '#ff4040',  // the transparent parts a difference subtracts
   ghostOff: false,        // hidden for now (G), keeping the slider's value
@@ -51,7 +51,7 @@ export const DEFAULT_PREFS = {
   rebuildTol: 0.1,        // … when it is more than this (mm)
   rebuildWhen: 'pause',   // … again: 'pause' after a pause, 'ask' only when asked
   rebuildPause: 10,       // … that pause: seconds without changes
-  relateLoops: true, relateProfiles: true, relateCentre: true, // Make parametric
+  relateLoops: true, relateProfiles: true, relateCentre: true, relateNear: 1, // Make parametric
   rebuildLoops: true,     // … the round holes found: equal ones as loops
   templateOpacity: 0.3,   // how visible an STL template is
   loopOrder: 'zyx',       // nested loops: the outermost first — z, y, x (k, j, i) or x, y, z (i, j, k)
