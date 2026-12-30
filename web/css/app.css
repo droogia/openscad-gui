@@ -367,12 +367,18 @@ textarea.manual::selection { background: rgba(121, 192, 255, .35); color: transp
 #relate-panel { border-color: var(--accent, #39ff14); width: 38em; z-index: 5; }
 #relate-panel .mp-head { color: #8dff7a; }
 #relate-panel:not([hidden]) ~ :is(#measure-panel, #rebuild-panel) { display: none; }
-#relate-panel .rb-list { max-height: 26em; border-top: 1px solid #2a322d; }
+#relate-panel .rb-list.rb-list { max-height: 34em; border-top: 1px solid #2a322d; }
 #relate-panel .rl-item { border-bottom: 1px solid #2a322d; padding: 2px 2px 4px; }
 #relate-panel .rl-item:hover { background: rgba(255, 255, 255, .05); }
 #relate-panel .rl-item .rb-row input[type=text] { width: 9em; flex: none; }
 #relate-panel .rl-what { color: var(--dim); }
 #relate-panel .rl-params { font-family: var(--mono); margin-left: 1.9em; white-space: pre-wrap; }
+#relate-panel .rl-group { background: rgba(57, 255, 20, .08); }
+#relate-panel .rl-mark { color: #8dff7a; width: 1.3em; text-align: center; }
+#relate-panel .rl-in { margin-left: 1.6em; }
+#relate-panel .rl-on { background: rgba(255, 160, 64, .2); }
+#relate-panel .rl-off { opacity: .5; }
+#relate-panel .rl-pick { border-color: #ffa040; }
 #relate-panel .rb-row small { font-size: 1em; color: var(--dim); }
 #rebuild-panel .mp-head input[type=range] { width: 5.5em; }
 :is(#rebuild-panel, #relate-panel) .rb-file { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 9em; }

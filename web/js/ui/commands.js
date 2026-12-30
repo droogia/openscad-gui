@@ -21,7 +21,7 @@ import { patternDialog } from './patterns.js';
 import { $, APP_VERSION, DEFAULT_PREFS, app } from './state.js';
 import { faceSnap, layFlat, setSection, stopFaceSnap } from './tools.js';
 import { clearMeasures, measure, measureEscape, stopMeasure } from './measure.js';
-import { makeParametric, relateOn, stopRelate } from './relate.js';
+import { makeParametric, relateOn, relatePicking, stopPick, stopRelate } from './relate.js';
 import { addTemplate, rebuild, rebuildEnter, rebuildEscape, stopRebuild } from './rebuild.js';
 
 // ---------------------------------------------------------------- menus
@@ -468,7 +468,7 @@ export function bindUi() {
     // on the Profile tab, Ctrl+V lets the page's paste event look for a picture first (profile-editor.js)
     if (ctrl && !e.shiftKey && k === 'v') { if (activeTab() === 'profile') return; return run('paste'); }
     if (e.key === 'Delete') return run('delete');
-    if (e.key === 'Escape') { if (relateOn()) stopRelate(); else if (app.viewport.measureState?.tool === 'rebuild') rebuildEscape(); else if (app.viewport.measureState) measureEscape(); else if (app.viewport.snapState) stopFaceSnap(); else if (app.viewport.isolate) isolate(true); else app.select([]); return; }
+    if (e.key === 'Escape') { if (relatePicking()) stopPick(); else if (relateOn()) stopRelate(); else if (app.viewport.measureState?.tool === 'rebuild') rebuildEscape(); else if (app.viewport.measureState) measureEscape(); else if (app.viewport.snapState) stopFaceSnap(); else if (app.viewport.isolate) isolate(true); else app.select([]); return; }
     if (!ctrl && 'xyz'.includes(k) && k.length === 1 && app.viewport.snapState?.mode === 'axis') {
       if (!app.viewport.axisSnapToOrigin('xyz'.indexOf(k))) app.message('info', 'Axis snap: first click the selected object, then press X, Y or Z.');
       return;

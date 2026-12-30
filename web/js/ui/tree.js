@@ -1,5 +1,6 @@
 // Object hierarchy (spec §9.2).
 
+import { relatePick, relatePicking } from './relate.js';
 import { h } from './dom.js';
 import * as M from '../core/model.js';
 import { print } from '../core/expr.js';
@@ -96,7 +97,7 @@ export function renderTree(el, app) {
     const row = h('div', {
       class: `row${sel ? ' sel' : ''}${app.primary === n.id ? ' primary' : ''}${n.visible ? '' : ' hidden'}${errIds.has(n.id) ? ' err' : ''}${hits && !hits.has(n.id) ? ' dim' : ''}${inactive ? ' inactive' : ''}`,
       'data-id': n.id,
-      onclick: (e) => app.select([n.id], { toggle: e.ctrlKey || e.metaKey, range: e.shiftKey }),
+      onclick: (e) => (relatePicking() ? relatePick(n.id) : app.select([n.id], { toggle: e.ctrlKey || e.metaKey, range: e.shiftKey })),
       ondblclick: () => rename(row, name, n, app),
       // right-click: a few commands for this object
       oncontextmenu: (e) => {

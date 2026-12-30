@@ -25,7 +25,7 @@ import { detectOpenscad, scheduleCheck } from './openscad.js';
 import { $, APP_VERSION, DEFAULT_PREFS, app } from './state.js';
 import { measuresAfterChange, setupMeasures } from './measure.js';
 import { rebuildAfterChange, setupRebuild } from './rebuild.js';
-import { relateAfterChange } from './relate.js';
+import { relateAfterChange, relatePick, relatePicking } from './relate.js';
 import { changed, finishAxisSnap, finishFaceSnap, finishLayFlat } from './tools.js';
 
 
@@ -215,6 +215,7 @@ export async function start() {
   $('app-version').textContent = APP_VERSION;
   app.viewport = new Viewport($('viewport'), {
     onPick: (id, additive, drill, chain) => {
+      if (relatePicking()) { if (id != null) relatePick(chain?.length ? chain[0] : id); return; }
       if (id == null) { if (!additive) app.select([]); return; }
       app.select([pickTarget(id, drill, chain || [])], { toggle: additive });
     },
@@ -232,6 +233,7 @@ export async function start() {
   });
   setupMeasures();
   setupRebuild();
+  app.viewport.choosing = relatePicking;
   app.sceneSources = () => ({ importMesh, libMesh, wasm: app.manifold, fileData });
   bindUi();
   bindGutters();

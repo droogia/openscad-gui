@@ -168,7 +168,7 @@ export class Viewport {
       if (!down || !(e.button === 0 || (e.button === 2 && this.measureState))) return;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       down = null;
-      if (moved < 4) { if (this.measureState) this.measureClick(e); else if (this.snapState) this.faceSnapClick(e); else this.pick(e); }
+      if (moved < 4) { if (e.button === 0 && this.choosing && this.choosing()) this.pick(e); else if (this.measureState) this.measureClick(e); else if (this.snapState) this.faceSnapClick(e); else this.pick(e); }
     });
 
     // Shift + drag: box selection (left to right: objects inside; right to left: objects touched)
@@ -214,7 +214,7 @@ export class Viewport {
     this.viewcube = new ViewCube(el, this);
 
     // double-click: go one level into the selected group
-    dom.addEventListener('dblclick', (e) => { if (!this.snapState && !this.measureState && !this.overGizmo()) this.pick(e, true); });
+    dom.addEventListener('dblclick', (e) => { if (!this.snapState && !this.measureState && !this.overGizmo() && !(this.choosing && this.choosing())) this.pick(e, true); });
 
     new ResizeObserver(() => this.resize()).observe(el);
     this.resize();
@@ -370,7 +370,7 @@ export class Viewport {
       if (!this.holders.has(id)) this.holders.set(id, holder);
       this.models.add(holder);
     }
-    this.setGizmoTarget(this.snapState || this.measureState ? null : gizmo);
+    this.setGizmoTarget(this.snapState || this.measureState || (this.choosing && this.choosing()) ? null : gizmo);
     this.checkBed();
     this.render();
     const shared = new Set();
@@ -446,7 +446,8 @@ export class Viewport {
     this.models.traverse((o) => { if (o.isMesh && o.userData.ghost !== 'template' && !(o.userData.ghost === 'face' && o.material.opacity === 0)) meshes.push(o); });
     const hits = this.raycaster.intersectObjects(meshes, false);
     // prefer solid objects over translucent ghosts in front of them
-    const hit = hits.find((h) => !h.object.material.transparent) || hits[0];
+    // (choosing pieces one by one, also the cuts: whatever is in front)
+    const hit = (this.choosing && this.choosing() ? hits[0] : hits.find((h) => !h.object.material.transparent)) || hits[0];
     this.onPick(hit ? hit.object.userData.id : null, e.ctrlKey || e.shiftKey || e.metaKey, drill, hit ? hit.object.parent.userData.chain : []);
   }
 
