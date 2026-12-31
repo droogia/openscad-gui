@@ -2,7 +2,7 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v005.1-dev2';
+export const APP_VERSION = 'v005.1-dev3';
 export const DEFAULT_PREFS = {
   ghostColor: '#ff4040',  // the transparent parts a difference subtracts
   ghostOff: false,        // hidden for now (G), keeping the slider's value

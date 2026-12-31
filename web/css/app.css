@@ -133,6 +133,9 @@ body.resizing, body.resizing * { user-select: none !important; }
 .row:hover { background: var(--panel2); }
 .row.sel { background: #17301a; border-color: var(--acid-dim); }
 .row.primary { border-color: var(--acid); }
+/* the object list has the keys (arrows) */
+#tree:focus { outline: none; }
+#tree:focus .row.primary:not(.drop-before, .drop-after, .drop-inside) { box-shadow: inset 4px 0 0 var(--acid); }
 .row .caret { width: 1em; text-align: center; color: var(--dim); }
 .row .eye { width: 1.4em; text-align: center; color: var(--dim); opacity: .9; }
 .row .eye.off { opacity: .35; }

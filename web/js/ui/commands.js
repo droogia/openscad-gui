@@ -16,7 +16,7 @@ import { addPrimitive, copySelection, pasteClipboard, deleteSelection, dropToBed
 import { check, exportModel, exportSelection, launch, render, renderedText, sendTo } from './openscad.js';
 import { openPalette } from './palette.js';
 import { SHORTCUTS } from './shortcuts.js';
-import { renderTree, renameSelected } from './tree.js';
+import { renderTree, renameSelected, treeKey } from './tree.js';
 import { patternDialog } from './patterns.js';
 import { $, APP_VERSION, DEFAULT_PREFS, app } from './state.js';
 import { faceSnap, layFlat, setSection, stopFaceSnap } from './tools.js';
@@ -479,8 +479,10 @@ export function bindUi() {
     if (!ctrl && k === 'l') return run('layFlat');
     if (!ctrl && k === 'h') return run('isolate');
     if (!ctrl && k === 'g') return run('toggleGhosts');
+    // the arrows go through the object list when it has the focus, else they move the selection
+    if (e.target.closest?.('#tree-panel') && treeKey($('tree'), app, e)) { e.preventDefault(); return; }
     const nudge = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [1, 1], ArrowDown: [1, -1], PageUp: [2, 1], PageDown: [2, -1] }[e.key];
-    if (nudge && !ctrl && app.selection.length && !e.target.closest?.('#tree')) { e.preventDefault(); keyNudge(nudge[0], nudge[1], e.shiftKey); return; }
+    if (nudge && !ctrl && app.selection.length) { e.preventDefault(); keyNudge(nudge[0], nudge[1], e.shiftKey); return; }
     if (!ctrl && k === 'm') { measure(); return; }
     if (!ctrl && k === 's') { faceSnap(); return; }
     if (!ctrl && k === 'a') { faceSnap('axis'); return; }
@@ -489,19 +491,24 @@ export function bindUi() {
     if (!ctrl && k === 'r') gizmoCommand('rotate');
   });
 
+  // a click gives the keys to the object list, or to the viewport
+  $('tree').addEventListener('pointerdown', (e) => { if (e.target.tagName !== 'INPUT') $('tree').focus({ preventScroll: true }); });
+  app.viewport.renderer.domElement.addEventListener('pointerdown', () => { if (document.activeElement?.closest?.('#tree-panel')) document.activeElement.blur(); });
+
   // the object tree's filter
   const filter = $('tree-filter'), clear = $('tree-filter-clear');
   const setFilter = (v) => { app.treeFilter = v; clear.hidden = !v; renderTree($('tree'), app); };
   filter.addEventListener('input', () => setFilter(filter.value.trim()));
   filter.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { filter.value = ''; setFilter(''); filter.blur(); }
+    if (e.key === 'ArrowDown' && treeKey($('tree'), app, e)) { e.preventDefault(); $('tree').focus({ preventScroll: true }); }
     if (e.key === 'Enter') {
       // Enter: select the first match
       const first = document.querySelector('#tree .row:not(.dim)');
       if (first) app.select([Number(first.dataset.id)]);
     }
   });
-  clear.addEventListener('click', () => { filter.value = ''; setFilter(''); });
+  clear.addEventListener('click', () => { filter.value = ''; setFilter(''); $('tree').focus({ preventScroll: true }); });
 
   window.addEventListener('beforeunload', (e) => {
     if (app.file.dirty && !B.isDesktop) { e.preventDefault(); e.returnValue = ''; }

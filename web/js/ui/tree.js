@@ -30,6 +30,13 @@ export function renderTree(el, app) {
     return;
   }
 
+  // the type of an object: for code the statement it starts with, for a library shape
+  // its module; a name that is only the type (and a number) is the default one
+  const typeWord = (n) => {
+    if (n.type === 'code') { const w = /^[!#%*\s]*([A-Za-z_$][\w$]*)/.exec(n.code || ''); return w ? w[1] : 'Code'; }
+    if (n.type === 'libcall' && n.module) return `${n.module}()`;
+    return M.TYPE_LABEL[n.type] || n.type;
+  };
   // the filter: the matching objects and the groups around them (opened)
   const words = String(app.treeFilter || '').toLowerCase().split(/\s+/).filter(Boolean);
   let keep = null, hits = null;
@@ -45,13 +52,6 @@ export function renderTree(el, app) {
     rec([...project.root, ...(project.modules || [])], []);
     if (!keep.size) { el.append(h('div', { class: 'empty-hint', text: `No object matches “${app.treeFilter}”.` })); return; }
   }
-  // the type of an object: for code the statement it starts with, for a library shape
-  // its module; a name that is only the type (and a number) is the default one
-  const typeWord = (n) => {
-    if (n.type === 'code') { const w = /^[!#%*\s]*([A-Za-z_$][\w$]*)/.exec(n.code || ''); return w ? w[1] : 'Code'; }
-    if (n.type === 'libcall' && n.module) return `${n.module}()`;
-    return M.TYPE_LABEL[n.type] || n.type;
-  };
   const isDefault = (n) => {
     const words = [M.TYPE_LABEL[n.type], typeWord(n), typeWord(n).replace(/\(\)$/, '')].filter(Boolean);
     return words.some((w) => new RegExp(`^${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( \\d+)?$`).test(n.name));
@@ -175,6 +175,50 @@ export function renderTree(el, app) {
   el.querySelector('.row.primary')?.scrollIntoView({ block: 'nearest' });
 }
 
+// where a selection made with Shift began, and where it is now
+let anchor = null, cursor = null;
+
+/**
+ * A key pressed while the object list has the focus (v005.1): Up / Down, Page Up / Down, Home
+ * and End go to another row (Shift: select up to it), Left closes a group or goes to the one
+ * around, Right opens it or goes to its first object. Returns whether the key was one of these.
+ */
+export function treeKey(el, app, e) {
+  if (e.ctrlKey || e.metaKey || e.altKey || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) return false;
+  const rows = [...el.querySelectorAll('.row')], ids = rows.map((r) => Number(r.dataset.id));
+  // (while the pieces of a feature are being chosen the selection shows them: it stays)
+  if (!rows.length || relatePicking()) return true;
+  // the row of the last selected object, or of the closed group that holds it
+  const path = app.primary == null ? [] : M.pathTo(app.project, app.primary).map((n) => n.id);
+  let at = -1;
+  for (let i = path.length - 1; i >= 0 && at < 0; i--) at = ids.indexOf(path[i]);
+  const last = rows.length - 1, node = at < 0 ? null : M.find(app.project, ids[at])?.node, caret = at < 0 ? '' : rows[at].querySelector('.caret').textContent;
+  const page = Math.max(1, Math.floor(el.clientHeight / (rows[0].offsetHeight || 1)) - 1);
+  const go = (i, range = false) => {
+    const id = ids[Math.max(0, Math.min(last, i))];
+    if (!range || at < 0) { anchor = cursor = id; app.select([id]); return; }
+    if (cursor !== app.primary || !ids.includes(anchor)) anchor = ids[at];
+    const a = ids.indexOf(anchor), b = ids.indexOf(id), list = ids.slice(Math.min(a, b), Math.max(a, b) + 1);
+    cursor = id;
+    app.select([...list.filter((x) => x !== id), id]);
+  };
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    if (at < 0) { go(0); return true; }
+    const open = e.key === 'ArrowRight', filtered = !!app.treeFilter;
+    if (node?.children && !filtered && (open ? caret === '▸' : caret === '▾' && node.children.length)) {
+      if (open) collapsed.delete(node.id); else collapsed.add(node.id);
+      renderTree(el, app);
+    } else if (open) { if (node?.children?.some((c) => c.id === ids[at + 1])) go(at + 1); } else {
+      const up = ids.indexOf(M.pathTo(app.project, ids[at]).at(-2)?.id);
+      if (up >= 0) go(up);
+    }
+    return true;
+  }
+  const to = { ArrowUp: at < 0 ? last : at - 1, ArrowDown: at + 1, PageUp: at - page, PageDown: Math.max(at, 0) + page, Home: 0, End: last }[e.key];
+  go(to, e.shiftKey);
+  return true;
+}
+
 /** F2: rename the selected object in the tree. */
 export function renameSelected(app) {
   if (app.primary == null || app.manual) return;
@@ -188,15 +232,17 @@ export function renameSelected(app) {
 function rename(row, nameEl, n, app) {
   const input = h('input', { type: 'text', class: 'rename', value: n.name });
   let done = false;
-  const finish = (ok) => {
+  const finish = (ok, byKey = true) => {
     if (done) return;
     done = true;
     const v = input.value.trim();
     if (ok && v && v !== n.name) app.commit('Rename', () => { n.name = v; });
     else app.refresh();
+    // (the keys go on in the list, unless something else was clicked)
+    if (byKey) document.getElementById('tree').focus({ preventScroll: true });
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); e.stopPropagation(); });
-  input.addEventListener('blur', () => finish(true));
+  input.addEventListener('blur', () => finish(true, false));
   input.addEventListener('click', (e) => e.stopPropagation());
   row.draggable = false;
   nameEl.replaceWith(input);
