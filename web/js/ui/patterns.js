@@ -3,6 +3,7 @@
 import * as M from '../core/model.js';
 import { parse, variable, num, isNum } from '../core/expr.js';
 import { formDialog, h } from './dom.js';
+import { oneWord } from '../core/params.js';
 import { app } from './state.js';
 
 // ---------------------------------------------------------------- patterns (loops with presets)
@@ -69,7 +70,7 @@ export async function patternDialog() {
     for (const d of res.defs) M.addParam(p, d.name, d.expr);
     const param = (key) => {
       if (vals[key].t === 'var') return vals[key]; // a parameter name typed in: use it as it is
-      const name = M.freeName(p, `${r.prefix}_${key}`);
+      const name = M.freeName(p, `${r.prefix}_${oneWord(key)}`);
       M.addParam(p, name, vals[key]);
       return variable(name);
     };

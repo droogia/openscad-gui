@@ -258,7 +258,7 @@ test('a hexagon crossed by a slot: its outline, or the hexagon alone', async () 
   // the part from two outlines
   let body = null;
   for (const pr of [Ol.outlineFrom(R, [flat(R, [0, 0, 1], 7)], false), a, b]) body = Rb.place(q, Rb.nodeFrom(q, pr), body, pr.cut);
-  assert.deepEqual(q.profiles.map((x) => x.name), ['outline', 'outline_2']);
+  assert.deepEqual(q.profiles.map((x) => x.name), ['outline', 'outline2']);
   const scene = M.evaluateScene(q, { wasm });
   scene.csg = computeCsg(scene, wasm);
   const r = compare(worldTris(src), modelTris(solidsOf(scene), wasm), 0.05);

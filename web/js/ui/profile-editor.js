@@ -22,6 +22,7 @@ import * as CV from '../core/curves.js';
 import * as ST from '../core/stretch.js';
 import * as PIC from '../core/picture.js';
 import * as B from './backend.js';
+import { namePrefix } from '../core/params.js';
 import { shellProfile } from '../core/shell.js';
 import { $, app } from './state.js';
 import { setPref } from './layout.js';
@@ -53,7 +54,7 @@ const st = {
 };
 // the full-detail pictures of this session (picture id → canvas): crops and turns start from them
 const originals = new Map();
-let page, canvas, ctx, bar, side, status;
+let page, canvas, ctx, bar, side, dock, panel, status;
 
 // ---------------------------------------------------------------- what is edited
 
@@ -221,7 +222,21 @@ function build() {
   canvas = h('canvas', { class: 'pe-canvas', tabindex: '0' });
   status = h('div', { class: 'pe-status' });
   side = h('div', { class: 'pe-side' });
-  page.append(bar, h('div', { class: 'pe-main' }, h('div', { class: 'pe-draw' }, canvas, status), side));
+  // v005.1: what a tool offers is docked below the panel, so the lists above never move
+  dock = h('div', { class: 'pe-dock', hidden: true });
+  const grip = h('div', { class: 'pe-grip', title: 'Drag: the width of this panel' });
+  panel = h('div', { class: 'pe-panel' }, grip, side, dock);
+  panel.style.width = `${app.prefs.profilePanel || 352}px`;
+  grip.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); grip.setPointerCapture(e.pointerId);
+    const right = panel.getBoundingClientRect().right;
+    const move = (ev) => { panel.style.width = `${Math.round(Math.min(Math.max(right - ev.clientX, 300), panel.parentElement.clientWidth * 0.7))}px`; };
+    grip.addEventListener('pointermove', move);
+    const end = () => { grip.removeEventListener('pointermove', move); setPref('profilePanel', panel.offsetWidth); };
+    grip.addEventListener('pointerup', end, { once: true });
+    grip.addEventListener('pointercancel', end, { once: true });
+  });
+  page.append(bar, h('div', { class: 'pe-main' }, h('div', { class: 'pe-draw' }, canvas, status), panel));
   ctx = canvas.getContext('2d');
   new ResizeObserver(() => { if (page.classList.contains('active')) draw(); }).observe(canvas);
   new ResizeObserver(() => applySplit()).observe(document.querySelector('.view-body'));
@@ -302,9 +317,25 @@ const SPLIT_MIN = 1150; // px of the centre column
 // ---------------------------------------------------------------- side panel: points, checks, tools
 
 function renderSide(t) {
+  const top = side.scrollTop, same = st.sideOf === imageKeyOf(t);
+  st.sideOf = imageKeyOf(t);
+  fillSide(t);
+  if (same) side.scrollTop = top; // what was being looked at stays in place
+}
+const imageKeyOf = (t) => (t ? `${t.kind}:${t.name ?? t.id}` : '');
+
+/** The docked card, there or not. */
+function renderDock(t) {
+  const card = offerCard(t);
+  dock.replaceChildren(...(card ? [card] : []));
+  dock.hidden = !card;
+}
+
+function fillSide(t) {
   side.replaceChildren();
   const list = listIn(app.project, t);
   if (!t || !list) {
+    st.offer = null; renderDock(t);
     side.append(h('div', { class: 'note', text: 'Select a prism or a revolved profile, or choose a profile above. Profiles are made with “Make profile…” in Properties, or added in the Customizer panel.' }));
     return;
   }
@@ -320,27 +351,24 @@ function renderSide(t) {
   // the checks, in one status line (the details on hover; problems in full, in red)
   const issues = checks(t, list, vals);
   const bad = issues.filter((x) => x.bad), notes = issues.filter((x) => x.note);
-  side.append(h('div', { class: `pe-checkline${bad.length ? ' bad' : ''}`, title: issues.map((x) => `${x.bad ? '✕' : x.note ? '↓' : '✓'} ${x.text}`).join('\n') },
-    bad.length ? bad.map((x) => h('div', { text: `✕ ${x.text}` })) : `✓ ${issues.filter((x) => !x.note).map((x) => x.text).join(' · ')}`));
-  // rounds too large for their edges: the curve uses the largest radius that fits
-  if (notes.length) {
-    side.append(h('div', { class: 'pe-checkline note', title: 'A rounded point’s arc must fit between its two edges: when the edges are too short, the largest radius that fits is used (in the file too). Fit the radii sets each radius to the one used.' },
-      ...notes.map((x) => h('div', { text: `↓ ${x.text}` })),
-      h('button', { title: 'Set every reduced radius to the one actually used (the shape does not change)', onclick: () => fitRadii(t) }, '↓ Fit the radii')));
-  }
+  // (always two lines high: the rest is on hover, or scrolled)
+  side.append(h('div', { tabindex: '-1', class: `pe-checkline${bad.length ? ' bad' : notes.length ? ' note' : ''}`, title: issues.map((x) => `${x.bad ? '✕' : x.note ? '↓' : '✓'} ${x.text}`).join('\n') },
+    [...bad.map((x) => `✕ ${x.text}`), ...notes.map((x) => `↓ ${x.text}`), ...(bad.length ? [] : [`✓ ${issues.filter((x) => !x.note).map((x) => x.text).join(' · ')}`])].join(' · ')));
 
-  // v005.1: what the rectangle across the outline, or “Parameter…”, offers
-  const card = offerCard(t);
-  if (card) side.append(card);
+  // v005.1: what the rectangle across the outline, or “P”, offers
+  renderDock(t);
 
-  // Points: the table (folded: the selected point only), the kind of the selected points
+  // Points: the table (folded: the selected point only), what to do with the selected ones
+  const tip = (text, off) => ({ title: text, disabled: off ? true : null });
   side.append(group('Points', null,
     tableBox(t, list, vals),
-    curveSection(t, list),
-    h('div', { class: 'pe-grid' },
-      h('button', { title: 'Remove the selected points (Del); 3 stay', disabled: selection().length && list.length > 3 ? null : true, onclick: () => removePoints(t, selection()) }, '✕ Delete point'),
-      h('button', { title: 'Insert a point after the selected one, half way to the next', disabled: st.sel != null && list[st.sel] ? null : true, onclick: () => insertAfter(t, st.sel) }, '✚ Insert after'),
-      h('button', { class: 'pe-param', title: 'Add a parameter to X, Y or the radius of the selected points (key P). To make the outline longer or wider: Shift+drag a rectangle across it', disabled: selection().length ? null : true, onclick: () => { st.rects = []; openOffer(t, 'points'); renderSide(t); draw(); } }, '⚙ Parameter…'))));
+    h('div', { class: 'pe-acts' },
+      h('button', { class: 'pe-del', ...tip('Delete the selected points (Del); at least 3 stay'), onclick: () => removePoints(t, selection()) }, '✕'),
+      h('button', { class: 'pe-ins', ...tip('Insert a point after the selected one, half way to the next'), onclick: () => insertAfter(t, st.sel) }, '＋'),
+      h('button', { class: 'pe-param', ...tip('Add a parameter to X, Y or the radius of the selected points (key P). To make the outline longer or wider: Shift+drag a rectangle across it'), onclick: () => { st.rects = []; openOffer(t, 'points'); renderDock(t); draw(); } }, 'P'),
+      h('button', { class: 'pe-fil', ...tip('Round the selected corners by a distance (key R): a corner point is added on each edge at that distance, and the corner becomes round with the arc ending on them'), onclick: () => filletDialog(t) }, '◜ Fillet…'),
+      h('button', { ...tip('A rounded point’s arc must fit between its two edges; when they are too short, the largest radius that fits is used, in the file too. This sets every such radius to the one used: the shape does not change', !notes.length), onclick: () => fitRadii(t) }, '↓ Fit radii')),
+    curveSection(t, list)));
 
   // Paths (v004.0): the outline and the holes of a profile
   side.append(pathsGroup(t, pr));
@@ -589,6 +617,7 @@ function group(title, sub, ...content) {
  * type its values). ▸ / ▾ is remembered (pref profileTableOpen).
  */
 function tableBox(t, list, vals) {
+  const ev = evOf(t);
   const open = !!app.prefs.profileTableOpen;
   const box = h('div', { class: 'pe-table', 'data-open': open ? '1' : '0', 'data-sel': String(st.sel ?? '') });
   const size = (() => {
@@ -599,58 +628,60 @@ function tableBox(t, list, vals) {
   })();
   box.append(h('button', { class: 'pts-toggle', title: open ? 'Fold the table (only the selected point stays)' : 'Show every point', onclick: () => { setPref('profileTableOpen', !open); renderSide(t); } },
     `${open ? '▾' : '▸'} ${list.length} points${size}`));
-  const grid = h('div', { class: 'points pe-points' }, h('span'), h('span', { class: 'hd', text: 'X' }), h('span', { class: 'hd', text: 'Y' }), h('span'), h('span'));
-  const rows = open ? list.map((_, i) => i) : st.sel != null && list[st.sel] ? [st.sel] : [];
-  for (const i of rows) {
-    const pt = list[i];
-    const cell = (k) => {
-      const inp = h('input', { type: 'text', value: print(pt[k]), list: 'param-names', class: pt[k].t === 'num' ? null : 'expr-val', title: pt[k].t === 'num' || !vals[i] ? null : `${print(pt[k])} = ${fmt(vals[i][k])}` });
+  // one line per point: its number, X, Y, radius. An expression is cyan; its value is on hover.
+  // Folded: one line, for the selected point (v005.1: there even when no point is selected)
+  const grid = h('div', { class: 'points pe-points' }, h('span'), h('span', { class: 'hd', text: 'X' }), h('span', { class: 'hd', text: 'Y' }), h('span', { class: 'hd', text: 'r' }), ...(open ? [h('span'), h('span')] : []));
+  const rows = open ? list.map((_, i) => i) : [st.sel != null && list[st.sel] ? st.sel : -1];
+  const wasThere = (e) => (e && e.t !== 'num' ? ' expr-val' : '');
+  rows.forEach((i, line) => {
+    if (i < 0) { grid.append(h('span', { class: 'pe-idx', text: '–' }), ...['X', 'Y', 'r'].map((n) => h('input', { type: 'text', disabled: true, placeholder: n, title: 'Click a point (or Tab) to see and type its values here' }))); return; }
+    const pt = list[i], kind = CV.parseKind(pt[2]), radius = CV.kindRadius(pt[2]);
+    const box1 = (k, text, expr, value, change, more = {}) => {
+      // (its place is fixed: an expression being edited covers the other values of its line)
+      const inp = h('input', { type: 'text', value: text, list: 'param-names', 'data-i': String(i), class: `c${k}${wasThere(expr)}`, style: `grid-row: ${line + 2}`, title: expr && expr.t !== 'num' ? `${print(expr)} = ${value}` : null, ...more });
       inp.addEventListener('focus', () => { if (st.sel !== i) { clickPoint(i, false); draw(); markRow(); } });
-      inp.addEventListener('change', () => {
-        const txt = inp.value.trim();
-        if (!txt || txt === print(pt[k])) { inp.value = print(pt[k]); return; }
-        app.setExpression(`${what(t)} · point ${i + 1}`, txt, null, (e, p) => { listIn(p, t)[i][k] = e; }, scopeOf(t));
-      });
+      inp.addEventListener('change', () => change(inp, inp.value.trim()));
       return inp;
     };
-    const kind = CV.parseKind(pt[2]);
-    const num_ = h('span', { class: 'pe-idx', text: `${kind ? (kind.smooth ? '~' : '◠') : ''}${i + 1}`, title: `${vals[i] ? `= ${fmt(vals[i][0])}, ${fmt(vals[i][1])}` : 'error'} — ${CV.kindText(pt[2])}` });
+    const cell = (k) => box1(k, print(pt[k]), pt[k], vals[i] ? fmt(vals[i][k]) : 'error', (inp, txt) => {
+      if (!txt || txt === print(pt[k])) { inp.value = print(pt[k]); return; }
+      app.setExpression(`${what(t)} · point ${i + 1}`, txt, null, (e, p) => { listIn(p, t)[i][k] = e; }, scopeOf(t));
+    });
+    let rv = 'error';
+    try { if (radius) rv = fmt(ev(radius)); } catch { /* shown as error */ }
+    const rText = radius ? print(radius) : kind ? 'smooth' : '';
+    const r = box1(2, rText, radius, rv, (inp, txt) => {
+      if (txt === rText) return;
+      const to = txt.toLowerCase();
+      if (!txt || to === '0') setKinds(t, list, null, [i]); else if (to === 's' || to === 'smooth') setKinds(t, list, 's', [i]); else setRadius(t, txt, [i]);
+      if (inp.isConnected) inp.value = rText; // refused
+    }, { disabled: t.kind !== 'profile' ? true : null, placeholder: '–' });
+    if (!radius) r.title = t.kind === 'profile' ? 'Radius: a number or an expression makes the corner round; s: smooth; empty: a corner' : 'Curves belong to profiles: “Make profile…” first';
+    const at = { 'data-i': String(i), style: `grid-row: ${line + 2}` };
+    const num_ = h('span', { class: 'pe-idx', ...at, text: `${kind ? (kind.smooth ? '~' : '◠') : ''}${i + 1}`, title: `${vals[i] ? `= ${fmt(vals[i][0])}, ${fmt(vals[i][1])}` : 'error'} — ${CV.kindText(pt[2])}` });
     num_.addEventListener('click', (e) => { if (e.shiftKey) rangeTo(i); else clickPoint(i, e.ctrlKey || e.metaKey); draw(); markRow(); canvas.focus(); });
-    // the selected point alone, with expressions: one line each, with the value
-    const wide = !open && !isNumPt(pt), val = (k) => h('span', { class: 'pe-val', text: vals[i] ? `= ${fmt(vals[i][k])}` : '= ?' });
-    if (wide) { grid.classList.add('wide'); grid.replaceChildren(num_, h('span', { class: 'hd', text: 'X' }), cell(0), val(0), h('span'), h('span', { class: 'hd', text: 'Y' }), cell(1), val(1)); }
-    const row = h('div', { class: 'pe-rowbtns' });
-    (wide ? row : grid).append(...(wide ? [] : [num_, cell(0), cell(1)]),
-      h('button', { title: 'Insert a point after this one (half way to the next)', onclick: () => insertAfter(t, i) }, '✚'),
-      h('button', { title: 'Remove this point', disabled: list.length <= 3 ? true : null, onclick: () => removePoint(t, i) }, '✕'));
-    if (wide) grid.append(row);
-  }
-  if (rows.length) box.append(grid);
-  else box.append(h('div', { class: 'note', text: 'Click a point (or Tab) to see and type its values here.' }));
+    // (the selected lines have the buttons below the table instead)
+    grid.append(num_, cell(0), cell(1), r,
+      h('button', { class: 'pe-row-ins', ...at, title: 'Insert a point after this one (half way to the next)', onclick: () => insertAfter(t, i) }, '＋'),
+      h('button', { class: 'pe-row-del', ...at, title: 'Remove this point', disabled: list.length <= 3 ? true : null, onclick: () => removePoint(t, i) }, '✕'));
+  });
+  box.append(grid);
   return box;
 }
 
 /** The selected point changed: its row, and the box of its kind. */
 function markRow() {
-  const rows = side.querySelectorAll('.pe-points .pe-idx');
-  rows.forEach((r, i) => r.classList.toggle('sel', isSelected(i)));
-  const box = side.querySelector('.pe-curve');
   const t = target();
   const list = listIn(app.project, t);
-  const card = side.querySelector('.pe-offer');
-  if (card && list) { const now = offerCard(t); if (now) card.replaceWith(now); else card.remove(); }
+  if (st.offer) renderDock(t);
+  const box = side.querySelector('.pe-curve');
   if (box && list) box.replaceWith(curveSection(t, list));
   // a folded table shows the selected point: a new selection, a new row
   const tb = side.querySelector('.pe-table');
   if (tb && list && tb.dataset.open === '0' && tb.dataset.sel !== String(st.sel ?? '')) tb.replaceWith(tableBox(t, list, values(list, evOf(t))));
-  const del = side.querySelector('.pe-group .pe-grid button');
-  if (del && list) {
-    const [d, ins] = side.querySelectorAll('.pe-group:first-of-type .pe-grid button');
-    if (d) d.disabled = !(selection().length && list.length > 3);
-    if (ins) ins.disabled = !(st.sel != null && list[st.sel]);
-    const par = side.querySelector('.pe-param');
-    if (par) par.disabled = !selection().length;
-  }
+  for (const x of side.querySelectorAll('.pe-points [data-i]')) x.classList.toggle('sel', isSelected(Number(x.dataset.i)));
+  const some = !!list && selection().length > 0, can = (c, on) => { const b = side.querySelector(c); if (b) b.disabled = !on; };
+  can('.pe-del', some && list.length > 3); can('.pe-ins', some); can('.pe-param', some); can('.pe-fil', some && t.kind === 'profile');
 }
 
 /** The checks of the outline, as OpenSCAD would see it: [{ text, bad }]. */
@@ -750,22 +781,29 @@ function drawOffer(C, font) {
 
 // ---------------------------------------------------------------- parameters for points (v005.1)
 
-/** The name offered for a new parameter: one this profile uses already, else a free (or unused) one. */
-function offerName(t, base) {
-  const pr = profileOf(t), q = app.project.params.find((x) => x.name === base);
-  if (!q || (pr && M.profileRefs(pr).has(base)) || !M.usages(app.project, base).count) return base;
-  return M.freeName(app.project, base);
-}
+/** The group of this profile's own parameters: its name (v005.1: clip → clip_dX). */
+const ownGroup = (t) => (t.kind === 'profile' ? t.name : (M.find(app.project, t.id)?.node.name || 'points').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(?=\d)/, 'p_') || 'points');
+/** The same measure for this profile alone (clip_dX), or shared by several (dX). */
+const scoped = (t, name, scope) => { const g = namePrefix(name), word = g ? name.slice(g.length + 1) : name; return scope === 'shared' ? word : `${ownGroup(t)}_${word}`; };
+const scopeNow = (t, name) => { const g = namePrefix(name); return !g ? 'shared' : g === ownGroup(t) ? 'own' : 'other'; };
 
 /** Open the card: 'cuts' after a rectangle across the outline, or 'points' for the selected ones. */
 function openOffer(t, mode) {
   const old = st.offer && st.offer.key === imageKey(t) ? st.offer : null;
-  st.offer = { key: imageKey(t), mode, on: [true, true], names: old?.names || [offerName(t, 'deltaX'), offerName(t, 'deltaY'), offerName(t, 'deltaR')],
+  st.offer = { key: imageKey(t), mode, on: [true, true], names: old?.names || ['dX', 'dY', 'dR'].map((w) => scoped(t, w, app.prefs.profileScope)),
     side: old?.side || ['up', 'up'], times: ['1', '1', '1'], radius: false, slanted: true, rounds: old?.rounds || false, part: [false, false], trial: [...(app.prefs.profileTrials || [5, 5, 5])], ghost: null };
   if (mode === 'points') st.offer.on = [true, false];
 }
 
-function closeOffer() { st.offer = null; st.rects = []; renderSide(target()); draw(); }
+function closeOffer() { st.offer = null; st.rects = []; renderDock(target()); draw(); }
+
+const MODE_NAMES = { 'move-image': 'Move picture', 'scale-a': 'the picture’s scale', 'scale-b': 'the picture’s scale', crop: 'Crop', trace: 'Trace', persp: 'Perspective', cursors: 'the measuring cursors' };
+/** What is being done in the Profile tab and would be lost by leaving it, or ''. */
+export const profilePending = () => (!page || !page.classList.contains('active') ? '' : st.offer ? (st.offer.mode === 'points' ? 'the parameter card' : 'Stretch') : st.mode && st.mode !== 'move-image' ? MODE_NAMES[st.mode] || st.mode : '');
+export function closeProfileWork() {
+  st.offer = null; st.rects = []; st.mode = null; st.cropRect = null; st.trace = null; st.persp = []; st.cursors = null;
+  renderProfileEditor();
+}
 
 /** The cuts of the rectangles now, for both axes. */
 function cutsNow(t) {
@@ -853,60 +891,47 @@ function offerCard(t) {
   const again = () => {
     const go = () => {
       if (st.offer !== o) return;
-      const at = (sel) => [...(side.querySelector('.pe-offer')?.querySelectorAll(sel) || [])], i = at('input, select, button').indexOf(document.activeElement);
-      renderSide(t); draw();
-      const to = i >= 0 ? at('input, select, button')[i] : null;
+      const at = () => [...dock.querySelectorAll('input, select, button')], i = at().indexOf(document.activeElement);
+      renderDock(t); draw();
+      const to = i >= 0 ? at()[i] : null;
       if (to && !to.disabled) to.focus(); else if (document.activeElement === document.body) canvas.focus();
     };
     if (st.pressed) window.addEventListener('pointerup', () => setTimeout(go), { once: true }); else setTimeout(go);
   };
   const g = o.ghost, points = o.mode === 'points', list = listIn(app.project, t);
-  const nameOf = (i, on) => {
-    const inp = h('input', { type: 'text', class: 'pe-name', value: o.names[i], list: 'param-names', spellcheck: 'false', disabled: on ? null : true, title: 'A new parameter (it starts at 0), or one that exists' });
-    inp.addEventListener('change', () => { o.names[i] = inp.value.trim(); again(); });
-    const q = app.project.params.find((x) => x.name === o.names[i]);
-    let now = 'new, 0';
-    if (q) { try { now = `exists, = ${fmt(app.ev({ t: 'var', name: q.name }))}`; } catch { now = 'exists'; } }
-    return [inp, h('small', { text: on ? now : '' })];
-  };
-  const trialOf = (i) => {
-    const inp = h('input', { type: 'text', class: 'pe-times', value: String(o.trial[i]), title: 'Only for the dashed outline (0: not shown); the parameter itself does not change' });
-    inp.addEventListener('change', () => { const v = Number(inp.value.replace(',', '.')); if (Number.isFinite(v)) { o.trial[i] = v; setPref('profileTrials', o.trial.map((x) => x || 5)); } again(); });
-    return h('span', { class: 'pe-trial' }, 'preview', inp, 'mm');
-  };
-  const row = (k) => {
-    const cuts = o.cuts[k], can = points || cuts.at.length > 0, on = can && o.on[k], A = 'XY'[k];
-    const tick = h('input', { type: 'checkbox', checked: on ? true : null, disabled: can ? null : true });
-    tick.addEventListener('change', () => { o.on[k] = tick.checked; again(); });
-    let how, only = null;
-    if (points) {
-      how = h('input', { type: 'text', class: 'pe-times', value: o.times[k], disabled: on ? null : true, title: 'How many times it is added: 1, 2, 1/2, -1…' });
-      how.addEventListener('change', () => { o.times[k] = how.value.trim() || '1'; again(); });
-    } else {
-      const two = cuts.at.length > 1, [far, near] = k ? ['up', 'down'] : ['to the right', 'to the left'];
-      how = h('select', { disabled: on ? null : true, title: 'Which side moves; the other stays where it is' },
-        [['up', far], ['down', near], ['both', 'both ways']].map(([v, l]) => h('option', { value: v, selected: o.side[k] === v ? 'selected' : null }, l)));
-      how.addEventListener('change', () => { o.side[k] = how.value; again(); });
-      const able = on && cuts.outside > 0 && cuts.part.length > 0;
-      const c = h('input', { type: 'checkbox', checked: partOf(o, k) ? true : null, disabled: able ? null : true });
-      c.addEventListener('change', () => {
-        o.part[k] = c.checked;
+  const field = (cls, value, off, title, change) => { const inp = h('input', { type: 'text', class: cls, value, disabled: off ? true : null, title, spellcheck: 'false' }); inp.addEventListener('change', () => { change(inp.value.trim()); again(); }); return inp; };
+  const choice = (list_, value, off, title, change) => { const s = h('select', { disabled: off ? true : null, title }, list_.map(([v, l, no]) => h('option', { value: v, selected: v === value ? 'selected' : null, disabled: no ? true : null }, l))); s.addEventListener('change', () => { change(s.value); again(); }); return s; };
+  const check = (on, off, title, label, change) => { const c = h('input', { type: 'checkbox', checked: on ? true : null, disabled: off ? true : null }); c.addEventListener('change', () => { change(c.checked); again(); }); return h('label', { class: `pe-tick${off ? ' off' : ''}`, title }, c, label); };
+  /** One measure: every line of it is always there, greyed when it does not apply. */
+  const row = (i) => {
+    const cuts = points ? null : o.cuts[i], round = i < 2 || selection().some((q) => CV.parseKind(list[q]?.[2])?.r);
+    const can = points ? round : cuts.at.length > 0, on = can && (i === 2 ? o.radius : o.on[i]), A = ['X', 'Y', 'radius'][i], q = app.project.params.find((x) => x.name === o.names[i]);
+    let now = !can ? (points ? 'no round point' : 'no cut') : !on ? '' : 'new, 0';
+    if (on && q) { try { now = `exists, = ${fmt(app.ev({ t: 'var', name: q.name }))}`; } catch { now = 'exists'; } }
+    const name = field('pe-name', o.names[i], !on, 'A new parameter (it starts at 0), or one that exists', (v) => { o.names[i] = v; });
+    name.setAttribute('list', 'param-names');
+    const scope = scopeNow(t, o.names[i]);
+    const lines = [
+      check(on, !can, can ? '' : points ? 'None of the selected points is round' : `No line of the outline is cut ${i ? 'from below or above' : 'from the left or the right'}`, points ? `to ${A}` : `longer in ${A}`, (v) => { if (i === 2) o.radius = v; else o.on[i] = v; }),
+      choice([['own', t.kind === 'profile' ? 'this profile' : 'this object'], ['shared', 'shared'], ...(scope === 'other' ? [['other', 'other', true]] : [])], scope, !on, `this ${t.kind === 'profile' ? 'profile' : 'object'}: ${scoped(t, o.names[i], 'own')}\nshared: ${scoped(t, o.names[i], 'shared')}, one number for every profile that uses it`, (v) => { o.names[i] = scoped(t, o.names[i], v); setPref('profileScope', v); }),
+      name,
+      h('small', { text: now, title: now }),
+      points ? h('span', { class: 'pe-trial' }, 'times', field('pe-times', o.times[i], !on, 'How many times it is added: 1, 2, 1/2, -1…', (v) => { o.times[i] = v || '1'; }))
+        : choice([['up', i ? 'up' : 'to the right'], ['down', i ? 'down' : 'to the left'], ['both', 'both ways']], o.side[i], !on, `Which side moves; the other stays where it is${cuts.at.length > 1 ? `. ${cuts.at.length} cuts: each one opens by the parameter` : ''}`, (v) => { o.side[i] = v; }),
+      h('span', { class: 'pe-trial' }, 'preview', field('pe-times', String(o.trial[i]), !on, 'Only for the dashed outline, in mm (0: not shown); the parameter itself does not change', (txt) => { const v = Number(txt.replace(',', '.')); if (txt && Number.isFinite(v)) { o.trial[i] = v; setPref('profileTrials', o.trial.map((x) => x || 5)); } }), 'mm'),
+    ];
+    if (!points) {
+      const able = on && cuts.outside > 0 && cuts.part.length > 0, part = partOf(o, i);
+      lines.push(h('div', { class: 'pe-only' }, check(part, !able, able ? 'The other lines at the same height or width stay as they are: the part beyond the rectangle moves in one piece'
+        : !cuts.outside ? 'The rectangle crosses all the lines there are at that place' : 'The rectangle must cross both sides of an arm: one line alone cannot get longer in a closed outline',
+      `only the lines in the rectangle${on && cuts.outside ? (part ? (cuts.bad ? ` (${cuts.bad} cut${cuts.bad > 1 ? 's' : ''} left out)` : '') : ` (${cuts.outside} more outside)`) : ''}`, (v) => {
+        o.part[i] = v;
         // an arm of its own: its own parameter, and the smaller part moves
-        if (c.checked && app.project.params.some((q) => q.name === o.names[k])) { o.whole = { ...o.whole, [k]: o.names[k] }; o.names[k] = M.freeName(app.project, o.names[k]); } else if (!c.checked) o.names[k] = o.whole?.[k] || o.names[k];
-        o.side[k] = c.checked ? ST.smallerSide(cuts.part, allLists(app.project, t).map((l) => values(l, evOf(t))), k) : 'up';
-        again();
-      });
-      only = h('label', { class: `pe-tick pe-only${able ? '' : ' off'}`, title: able ? 'The other lines at the same height or width stay as they are: the part beyond the rectangle moves in one piece'
-        : !cuts.outside ? 'The rectangle crosses all the lines there are at that place' : 'The rectangle must cross both sides of an arm: one line alone cannot get longer in a closed outline' }, c, 'only the lines in the rectangle');
-      if (two) how.title += `. ${cuts.at.length} cuts: each one opens by the parameter`;
+        if (v && q) { o.whole = { ...o.whole, [i]: o.names[i] }; o.names[i] = M.freeName(app.project, o.names[i]); } else if (!v) o.names[i] = o.whole?.[i] || o.names[i];
+        o.side[i] = v ? ST.smallerSide(cuts.part, allLists(app.project, t).map((l) => values(l, evOf(t))), i) : 'up';
+      })));
     }
-    const text = points ? `to ${A}` : `longer in ${A}`;
-    return h('div', { class: `pe-offer-row${can ? '' : ' off'}` },
-      h('label', { class: 'pe-tick', title: can ? '' : `No line of the outline is cut ${k ? 'from below or above' : 'from the left or the right'}` }, tick, text),
-      ...(points && !on ? [] : can ? [points ? null : how, ...nameOf(k, on), points ? h('span', { text: '×' }) : null, points ? how : null, on ? trialOf(k) : null] : [h('small', { text: 'no cut' })]),
-      can ? only : null,
-      !points && on && partOf(o, k) && cuts.bad ? h('div', { class: 'note', text: `${cuts.bad} cut${cuts.bad > 1 ? 's' : ''} left out: one side of an arm alone.` }) : null,
-      !points && on && cuts.outside && !partOf(o, k) ? h('div', { class: 'note', text: `The cut goes on beyond the rectangle: ${cuts.outside} more line${cuts.outside > 1 ? 's get' : ' gets'} longer with it.` }) : null);
+    return h('div', { class: `pe-offer-row${can ? '' : ' off'}` }, ...lines);
   };
   const box = h('div', { class: 'pe-offer' });
   box.addEventListener('pointerdown', () => { st.pressed = true; window.addEventListener('pointerup', () => { st.pressed = false; }, { once: true }); }, true);
@@ -915,32 +940,25 @@ function offerCard(t) {
   const n = selection().length;
   box.append(h('h4', {}, points ? `Parameter for ${n} point${n > 1 ? 's' : ''}` : 'Stretch'));
   box.append(row(0), row(1));
-  if (points) {
-    const round = selection().some((i) => CV.parseKind(list[i]?.[2])?.r);
-    const tick = h('input', { type: 'checkbox', checked: o.radius && round ? true : null, disabled: round ? null : true });
-    if (!round) o.radius = false;
-    tick.addEventListener('change', () => { o.radius = tick.checked; again(); });
-    const tm = h('input', { type: 'text', class: 'pe-times', value: o.times[2], disabled: o.radius ? null : true, title: 'How many times it is added to the radius' });
-    tm.addEventListener('change', () => { o.times[2] = tm.value.trim() || '1'; again(); });
-    box.append(h('div', { class: `pe-offer-row${round ? '' : ' off'}` }, h('label', { class: 'pe-tick' }, tick, 'to the radius'), ...(o.radius ? [...nameOf(2, true), h('span', { text: '×' }), tm, trialOf(2)] : round ? [] : [h('small', { text: 'no round point' })])));
-  } else {
-    const opt = (key, label, title, off) => { const c = h('input', { type: 'checkbox', checked: o[key] && !off ? true : null, disabled: off ? true : null }); c.addEventListener('change', () => { o[key] = c.checked; again(); }); return h('label', { class: `pe-tick${off ? ' off' : ''}`, title }, c, label); };
-    box.append(h('div', { class: 'pe-offer-row' }, opt('rounds', 'keep round ends round', 'Where two arcs meet, as at the end of a slot, their radius grows with the width; without it, a straight piece opens between them', !g.did?.full)),
-      h('div', { class: 'pe-offer-row' }, opt('slanted', 'slanted lines keep their slope', 'Two points are added where a slanted line is cut, and a straight piece opens between them; without them the line changes slope', !(g.did?.added || (!o.slanted && !g.error)))));
+  if (points) box.append(row(2));
+  else {
+    const noRound = !g.did?.full, noSlant = !(g.did?.added || (!o.slanted && !g.error));
+    box.append(h('div', { class: 'pe-opts' },
+      check(o.rounds && !noRound, noRound, 'Where two arcs meet, as at the end of a slot, their radius grows with the width; without it, a straight piece opens between them', 'keep round ends round', (v) => { o.rounds = v; }),
+      check(o.slanted && !noSlant, noSlant, 'Two points are added where a slanted line is cut, and a straight piece opens between them; without them the line changes slope', 'slanted lines keep their slope', (v) => { o.slanted = v; })));
   }
-  box.append(h('div', { class: 'pe-offer-row' }, h('small', { text: g.error ? '' : `dashed: ${g.size} mm` })));
-  if (g.error) box.append(h('div', { class: 'note bad', text: g.error }));
-  const other = points ? null : h('button', { disabled: n ? null : true, title: 'Add a parameter to the selected points instead, without cuts', onclick: () => { openOffer(t, 'points'); again(); } }, `Selected points (${n})…`);
-  box.append(h('div', { class: 'pe-offer-row pe-offer-end' }, h('button', { class: 'primary', disabled: g.error ? true : null, onclick: () => applyOffer(t) }, points ? 'Add' : 'Stretch'), close, other));
+  box.append(h('div', { class: `pe-state${g.error ? ' bad' : ''}`, title: g.error || '' }, g.error || `dashed: ${g.size} mm`));
+  const other = points ? null : h('button', { disabled: n ? null : true, title: 'Add a parameter to the selected points instead, without cuts', onclick: () => { openOffer(t, 'points'); again(); } }, `Points (${n})…`);
+  box.append(h('div', { class: 'pe-offer-end' }, h('button', { class: 'primary', disabled: g.error ? true : null, onclick: () => applyOffer(t) }, points ? 'Add' : 'Stretch'), close, other));
   return box;
 }
 
 /** Give the selected points a round whose radius is a number or an expression. */
-function setRadius(t, text) {
-  const list = listIn(app.project, t), sel = selection().filter((i) => list[i]);
+function setRadius(t, text, points = selection()) {
+  const list = listIn(app.project, t), sel = points.filter((i) => list[i]);
   if (/^[\d.]+(e-?\d+)?$/i.test(text.trim())) {
     if (!(Number(text) > 0)) { app.message('error', 'The radius must be greater than 0.'); return; }
-    setKinds(t, list, `r${+Number(text).toFixed(6)}`);
+    setKinds(t, list, `r${+Number(text).toFixed(6)}`, sel);
     return;
   }
   const bad = CV.kindProblems(list.map((pt, i) => [0, 0, sel.includes(i) ? 'r1' : pt[2]])).filter((x) => sel.includes(x.i));
@@ -1378,6 +1396,7 @@ function deleteShown(t) {
 async function newProfileDialog() {
   const t = target();
   const cur = t ? listIn(app.project, t) : null;
+  const whole = t && t.kind === 'profile' && st.path === 0; // (a copy of a hole is its points only)
   let k = 1;
   while (M.validateProfileName(app.project, `profile${k}`)) k++;
   const r = await formDialog('New profile', (form) => {
@@ -1386,27 +1405,31 @@ async function newProfileDialog() {
       h('option', { value: 'square' }, 'a 10 × 10 square at x ≥ 0'),
       h('option', { value: 'drawing' }, 'a drawing (SVG / DXF)…'),
       cur ? h('option', { value: 'copy' }, `a copy of ${what(t)}`) : null);
-    form.append(h('label', { text: 'Name' }), name, h('label', { text: 'Start with' }), start,
+    // v005.1: a copy of a profile with parameters follows the same ones, or has its own
+    const refs = whole ? app.project.params.filter((q) => M.profileRefs(M.findProfile(app.project, t.name)).has(q.name)).map((q) => q.name) : [];
+    const how = h('select', { disabled: true, title: 'Of a copy' }, h('option', { value: 'own' }, 'its own copies of them'), h('option', { value: 'shared' }, 'the same ones: both change together'), h('option', { value: 'plain' }, 'none: the numbers of now'));
+    start.addEventListener('change', () => { how.disabled = start.value !== 'copy' || !refs.length; });
+    form.append(h('label', { text: 'Name' }), name, h('label', { text: 'Start with' }), start, h('label', { text: 'Parameters' }), how,
       h('div', { class: 'hint', text: 'It is written to the .scad as name = [[x, y], …]; and used by no object until you choose it in a prism’s or revolved profile’s Properties. To trace a picture: paste or drop it, then “Profile from picture”.' }));
     setTimeout(() => { name.focus(); name.select(); }, 0);
     return () => {
       const v = name.value.trim();
       const err = M.validateProfileName(app.project, v);
-      return err ? { error: err } : { name: v, start: start.value };
+      return err ? { error: err } : { name: v, start: start.value, how: how.value };
     };
   }, 'Create');
   if (!r) return;
   if (r.start === 'drawing') { importOutline(t, r.name); return; }
   let pts;
   if (r.start === 'copy' && cur) {
-    const vals = values(cur, evOf(t));
-    pts = cur.map((pt, i) => [num(round6((vals[i] || [0, 0])[0])), num(round6((vals[i] || [0, 0])[1])), ...pt.slice(2)]);
+    pts = M.controlNumbers(cur, evOf(t)).map((v) => [num(round6(v[0])), num(round6(v[1])), ...(v[2] ? [v[2]] : [])]);
   } else pts = [[0, 0], [10, 0], [10, 10], [0, 10]].map(([x, y]) => [num(x), num(y)]);
   const curved = r.start === 'copy' && t.kind === 'profile' ? M.findProfile(app.project, t.name) : null;
   st.target = { kind: 'profile', name: r.name }; st.path = 0;
   st.sel = null; st.multi = new Set();
   st.fitPending = true;
   app.commit(`New profile ${r.name}`, (p) => {
+    if (r.start === 'copy' && whole) { M.copyProfile(p, curved.name, r.name, r.how); return; }
     const pr = M.addProfile(p, r.name, pts);
     if (curved && curved.res) pr.res = { ...curved.res };
   });
@@ -1567,7 +1590,7 @@ function onWheel(e) {
 function onDouble(e) {
   const hh = hit(e.offsetX, e.offsetY);
   if (!hh || hh.kind !== 'point') return;
-  const inp = side.querySelectorAll('.pe-points input')[hh.i * 2];
+  const inp = side.querySelector(`.pe-points input[data-i="${hh.i}"]`);
   if (inp) { inp.focus(); inp.select(); }
 }
 
@@ -1632,9 +1655,9 @@ function removePoints(t, idx) {
 }
 
 /** The kind of the selected points: null (corner), 's' (smooth), 'r<radius>' (round). */
-function setKinds(t, list, kind) {
+function setKinds(t, list, kind, points = selection()) {
   if (t.kind !== 'profile') { app.message('info', 'Curves belong to profiles: “Make profile…” first.'); return; }
-  const sel = selection().filter((i) => (list[i][2] || null) !== kind);
+  const sel = points.filter((i) => (list[i][2] || null) !== kind);
   if (!sel.length) return;
   const what = kind ? CV.kindText(kind) : 'corner';
   // refused as a whole when the result breaks the rules: no point changes
@@ -1965,24 +1988,23 @@ function curveSection(t, list) {
   kind.addEventListener('change', () => { if (kind.value === 'r' && !rad.value) rad.value = '2'; apply(); });
   rad.addEventListener('change', () => { if (kind.value !== 'r') kind.value = 'r'; apply(); });
   const label = !sel.length ? 'No point selected' : sel.length === 1 ? `Point ${sel[0] + 1}` : `${sel.length} points`;
+  // (one point: its radius is in the table)
+  rad.disabled = sel.length < 2;
+  if (sel.length === 1) rad.title = 'The radius of one point is in the table; here, of several points together';
   box.append(h('div', { class: 'pe-kind' }, h('label', { text: label }), kind, rad));
-  box.append(h('div', { class: 'pe-kind' }, h('label'),
-    h('button', { title: 'Round the selected corners by a distance (key R): a corner point is added on each edge at that distance, and the corner becomes round with the arc ending on them', disabled: sel.length ? null : true, onclick: () => filletDialog(t) }, '◜ Fillet…')));
-  if (M.isCurved(pr)) {
-    const res = pr.res || CV.DEFAULT_RES;
-    const field = (key, label, title) => {
-      const inp = h('input', { type: 'text', value: String(res[key]), title, class: 'pe-r' });
-      inp.addEventListener('change', () => {
-        const v = Number(inp.value);
-        if (!(v > 0)) { inp.value = String(res[key]); app.message('error', `${label} must be a number greater than 0.`); return; }
-        app.commit(`Curves of ${t.name}: ${label}`, (p) => { const x = M.findProfile(p, t.name); x.res = { ...(x.res || CV.DEFAULT_RES), [key]: v }; });
-      });
-      return [h('label', { text: label }), inp];
-    };
-    box.append(h('div', { class: 'pe-res' },
-      ...field('step', 'Segment', 'Longest straight piece of a curve, in mm (smaller: smoother, more points)'),
-      ...field('angle', 'Max angle', 'Largest turn between two pieces of a curve, in degrees')));
-  }
+  const res = pr.res || CV.DEFAULT_RES, curves = M.isCurved(pr);
+  const field = (key, label, title) => {
+    const inp = h('input', { type: 'text', value: String(res[key]), title: curves ? title : 'No curves in this outline', class: 'pe-r', disabled: curves ? null : true });
+    inp.addEventListener('change', () => {
+      const v = Number(inp.value);
+      if (!(v > 0)) { inp.value = String(res[key]); app.message('error', `${label} must be a number greater than 0.`); return; }
+      app.commit(`Curves of ${t.name}: ${label}`, (p) => { const x = M.findProfile(p, t.name); x.res = { ...(x.res || CV.DEFAULT_RES), [key]: v }; });
+    });
+    return [h('label', { text: label }), inp];
+  };
+  box.append(h('div', { class: 'pe-res' },
+    ...field('step', 'Segment', 'Longest straight piece of a curve, in mm (smaller: smoother, more points)'),
+    ...field('angle', 'Max angle', 'Largest turn between two pieces of a curve, in degrees')));
   return box;
 }
 

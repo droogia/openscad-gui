@@ -5,7 +5,7 @@
 import * as G from './geometry.js';
 import * as M from './model.js';
 import { num, parse } from './expr.js';
-import { validateName } from './params.js';
+import { oneWord, validateName } from './params.js';
 import { holeAt, holeFrom } from './outline.js';
 import { sinksOf, coneFrom, sphereFrom } from './formed.js';
 import { basisFor, cylinderFrom, nodesFrom, place, placement, snapValue, straight, worldAxis } from './rebuild.js';
@@ -302,7 +302,7 @@ export function arrange(items, step = 0.1) {
 
 /** A name whose parameters (name_pitch…) are all free. */
 export function freeBase(p, want = 'holes') {
-  const taken = (b) => ['pitch', 'pitch_x', 'pitch_y', 'pitch_z', 'count', 'count_x', 'count_y', 'count_z', 'circle'].some((x) => validateName(`${b}_${x}`, M.varList(p)));
+  const taken = (b) => ['pitch', 'pitch_x', 'pitch_y', 'pitch_z', 'count', 'count_x', 'count_y', 'count_z', 'circle'].some((x) => validateName(`${b}_${oneWord(x)}`, M.varList(p)));
   for (let i = 1; ; i++) { const b = i === 1 ? want : `${want}_${i}`; if (!taken(b)) return b; }
 }
 
@@ -317,7 +317,7 @@ export function placePattern(p, pr, pat, body, { base = 'holes', frame = G.ident
   M.find(p, child.id).list.push(...more.map(([n]) => n));
   const letters = pat.type === 'list' ? A[[a, b][pat.dir]] : 'ij', two = pat.type === 'grid';
   const loops = M.wrapLoops(p, [child.id, ...more.map(([n]) => n.id)], two ? 2 : 1, letters, 'zyx');
-  const param = (name, v) => { M.addParam(p, `${base}_${name}`, num(tidy(v, 4))); return `${base}_${name}`; };
+  const param = (word, v) => { const name = `${base}_${oneWord(word)}`; M.addParam(p, name, num(tidy(v, 4))); return name; };
   const plus = (c, t) => (c ? `${tidy(c, 4)} + ${t}` : t);
   const zeros = () => [num(0), num(0), num(0)], range = (L, s, e, st = 1) => Object.assign(L, { mode: 'range', start: num(s), end: typeof e === 'string' ? E(e) : num(e), step: num(st) });
   /** One loop over a row; returns the expression of the place. */

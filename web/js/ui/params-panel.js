@@ -152,7 +152,7 @@ export function renderParams(el, app) {
   el.append(h('div', { class: 'sect-title params-sect' }, h('span', { text: 'Parameters' }), h('span', { class: 'fold-ctls' },
     ctl('Fold all', 'Fold every group of parameters', () => all(true), !folders.length),
     ctl('Unfold all', 'Show every parameter', () => all(false), !folders.length),
-    h('button', { class: `fold-ctl${byPrefix ? ' on' : ''}`, title: 'Gather the parameters whose names begin alike (boxWidth, box_depth, box2: box). Display only', onclick: () => { setPref('paramPrefixes', !byPrefix); app.refresh(); } }, 'By name'))));
+    h('button', { class: `fold-ctl${byPrefix ? ' on' : ''}`, title: 'Gather the parameters whose names begin alike (clip_dX, clip_dY: clip): the group is what comes before the last _. Display only', onclick: () => { setPref('paramPrefixes', !byPrefix); app.refresh(); } }, 'By name'))));
 
   el.append(table);
 
@@ -219,7 +219,7 @@ async function renameGroup(app, { group, prefix, params }) {
   const to = await promptText('Rename the group', `New beginning for ${names.slice(0, 6).join(', ')}${names.length > 6 ? ', …' : ''}:`, prefix);
   if (!to || to.trim() === prefix) return;
   const v = to.trim(), was = foldKey(group, prefix), folded = app.folds.has(was);
-  const key = namePrefix(v) ? foldKey(group, namePrefix(v)) : null;
+  const key = foldKey(group, v);
   if (folded && key) app.folds.add(key);
   if (app.commit(`Rename ${prefix}… to ${v}…`, (p) => M.renamePrefix(p, names, prefix, v))) { if (key !== was) app.folds.delete(was); } else if (key && key !== was) app.folds.delete(key);
 }
@@ -251,9 +251,19 @@ function profilesSection(app) {
   for (const pr of profiles) {
     const u = M.profileUsers(project, pr.name);
     const name = h('input', { type: 'text', class: 'pname', value: pr.name, title: pr.note || null });
-    name.addEventListener('change', () => {
+    name.addEventListener('change', async () => {
       const v = name.value.trim();
-      try { app.commit(`Rename profile ${pr.name}`, (p) => M.renameProfile(p, pr.name, v)); }
+      // v005.1: the parameters of its group may follow
+      const own = v && v !== pr.name && !M.validateProfileName(project, v, pr.name) ? M.profileParams(project, pr.name) : [];
+      let too = false;
+      if (own.length) {
+        const to = own.map((n) => v + n.slice(pr.name.length));
+        too = await ask('Rename profile', `“${pr.name}” becomes “${v}”. Rename its parameters too, everywhere they are used?\n\n${own.map((n, i) => `${n} → ${to[i]}`).slice(0, 12).join('\n')}${own.length > 12 ? '\n…' : ''}`,
+          [{ label: 'Cancel', value: null }, { label: 'Only the profile', value: false }, { label: 'Rename them too', value: true, primary: true }]);
+        if (too === null) { name.value = pr.name; return; }
+      }
+      const was = pr.name; // (the commit changes pr)
+      try { app.commit(`Rename profile ${was}`, (p) => { M.renameProfile(p, was, v); if (too) M.renamePrefix(p, own, was, v); }); }
       catch (e) { name.value = pr.name; app.message('error', `Rename: ${e.message}`); }
     });
     // the evaluated outline: width × height

@@ -29,10 +29,10 @@ const plate = 'translate([0, 0, 1]) cube([40, 100, 2], center = true);';
 
 test('one number moves the whole of a group, solids and cuts', () => {
   const { r, v } = go(`difference() { union() { ${plate} ${foot(1)} } ${screw(1)} }`, { foot: [1, 2, 3] });
-  assert.equal(v.foot_from_end, 10);
-  assert.equal(v.foot_hole_from_axis_y, 3);
+  assert.equal(v.foot_fromEnd, 10);
+  assert.equal(v.foot_hole_fromAxisY, 3);
   assert.equal(Object.keys(v).filter((k) => /^foot(_boss)?_from/.test(k)).length, 1);
-  const q = set(r.project, 'foot_from_end', 15);
+  const q = set(r.project, 'foot_fromEnd', 15);
   assert.deepEqual([at(q, 'cube', 'solid'), at(q, 'cylinder', 'solid'), at(q, 'cylinder', 'subtract')], [[0, 30], [35], [32]]);
   // it stands on the plate, the hole goes through from below
   assert.deepEqual(at(set(r.project, 'body_z', 5), 'cube', 'solid', 2), [2.5, 7]);
@@ -45,14 +45,14 @@ test('the copy at the other end is found: chosen or not, single pieces or a loop
     const { r, t } = go(src, { foot: ix });
     assert.equal(r.groups[0].copies, 2);
     assert.equal((t.match(/mirror\(\[0, mirrored, 0\]\)/g) || []).length, 2);
-    const q = set(r.project, 'foot_from_end', 15);
+    const q = set(r.project, 'foot_fromEnd', 15);
     assert.deepEqual([at(q, 'cube', 'solid'), at(q, 'cylinder', 'solid'), at(q, 'cylinder', 'subtract')], [[-30, 0, 30], [-35, 35], [-32, 32]]);
     assert.deepEqual(at(set(r.project, 'body_y', 140), 'cylinder', 'subtract'), [-57, 57]);
   }
   // without loops: only what was chosen
   const { r } = go(`${two} ${screw(1)} ${screw(-1)} }`, { foot: [1, 2, 5] }, { loops: false });
   assert.equal(r.groups[0].copies, 1);
-  assert.deepEqual(at(set(r.project, 'foot_from_end', 15), 'cylinder', 'subtract'), [-37, 32]);
+  assert.deepEqual(at(set(r.project, 'foot_fromEnd', 15), 'cylinder', 'subtract'), [-37, 32]);
 });
 
 test('a shape that is not symmetric is mirrored too', () => {
@@ -65,17 +65,17 @@ test('a shape that is not symmetric is mirrored too', () => {
 test('repeated in a row and mirrored: a count, a pitch, one place', () => {
   const clip = (x, y) => `translate([${x}, ${y}, 4]) cube([10, 6, 4], center = true); translate([${x}, ${y}, 6]) cylinder(h = 2, d = 5, $fn = 60);`;
   const { r, v } = go(`union() { cube([120, 80, 4], center = true); ${[-40, 0, 40].flatMap((x) => [-25, 25].map((y) => clip(x, y))).join('\n')} }`, { clip: [1, 2] });
-  assert.deepEqual([r.groups[0].copies, v.clip_count, v.clip_pitch, v.clip_from_end], [6, 3, 40, 15]);
+  assert.deepEqual([r.groups[0].copies, v.clip_count, v.clip_pitch, v.clip_fromEnd], [6, 3, 40, 15]);
   assert.equal(at(set(r.project, 'clip_count', 2), 'cylinder', 'solid').length, 4);
-  assert.deepEqual(at(set(r.project, 'clip_from_end', 13), 'cylinder', 'solid'), [-27, -27, -27, 27, 27, 27]);
+  assert.deepEqual(at(set(r.project, 'clip_fromEnd', 13), 'cylinder', 'solid'), [-27, -27, -27, 27, 27, 27]);
 });
 
 test('several groups, with loops inside them, beside pieces of their own', () => {
   const hole = (x, y, d = 2) => `translate([${x}, ${y}, 0]) cylinder(h = 8, d = ${d}, center = true, $fn = 60);`;
   const { r, t, v } = go(`difference() { cube([100, 60, 6], center = true); translate([30, 10, 2]) cube([20, 10, 4], center = true); ${hole(25, 10)} ${hole(35, 10)} ${hole(-30, -10, 10)} ${hole(-30, -3)} ${hole(0, 20)} }`, { opening: [1, 2, 3], lock: [4, 5] });
-  assert.deepEqual([v.opening_from_end, v.opening_from_side, v.opening_hole_pitch, v.lock_from_end, v.lock_hole_from_axis_y, v.hole_from_end], [15, 10, 10, 20, 7, 10]);
+  assert.deepEqual([v.opening_fromEnd, v.opening_fromSide, v.opening_hole_pitch, v.lock_fromEnd, v.lock_hole_fromAxisY, v.hole_fromEnd], [15, 10, 10, 20, 7, 10]);
   assert.match(t, /opening_hole_pitch \/ 2/);
-  assert.deepEqual(at(set(r.project, 'opening_from_side', 20), 'cylinder', 'subtract', 0), [-30, -30, 0, 15, 25]);
+  assert.deepEqual(at(set(r.project, 'opening_fromSide', 20), 'cylinder', 'subtract', 0), [-30, -30, 0, 15, 25]);
   assert.deepEqual(r.pieces.filter((x) => x.group !== undefined).map((x) => x.base), ['opening', 'lock']);
   assert.equal(r.pieces.filter((x) => x.of === 0).length, 2);
 });
@@ -89,7 +89,7 @@ test('the main solid cannot be in a group, nor a piece in two; its pieces can be
   const c = go(src, { foot: [1, 2, 3] }), hole = c.r.pieces.find((x) => x.base === 'foot_hole');
   const d = go(src, { foot: [1, 2, 3] }, { skip: new Set([hole.key]) });
   assert.ok(!Object.keys(d.v).some((k) => k.startsWith('foot_hole')));
-  assert.deepEqual(at(set(d.r.project, 'foot_from_end', 15), 'cylinder', 'subtract'), [32]);
+  assert.deepEqual(at(set(d.r.project, 'foot_fromEnd', 15), 'cylinder', 'subtract'), [32]);
 });
 
 test('a piece that stands on the main solid grows upwards', () => {
@@ -106,18 +106,18 @@ test('places are measured from the axis of rotation, unless the user says not to
   // the block ends at the axis whatever the sizes are
   const q = set(set(r.project, 'foot_y', 16), 'foot_boss_d', 20);
   assert.deepEqual([at(q, 'cube', 'solid'), at(q, 'cylinder', 'solid')], [[0, 32], [40]]);
-  assert.ok(!Object.keys(v).some((k) => /^foot_(block|hole)_from_end/.test(k)));
+  assert.ok(!Object.keys(v).some((k) => /^foot_(block|hole)_fromEnd/.test(k)));
   const p = importScad(src).project, l = leaves(p), s = relate(p, p.root[0].id, { groups: [{ name: 'foot', ids: [1, 2, 3].map((i) => l[i].id), axis: false }] });
-  assert.ok(!s.groups[0].axis.on && s.params.some((x) => x.name === 'foot_hole_from_end'));
+  assert.ok(!s.groups[0].axis.on && s.params.some((x) => x.name === 'foot_hole_fromEnd'));
 });
 
 test('an axis along X or Y: the height is measured to it too', () => {
   // a hinge: a barrel along X on a block that stands on the plate
   const { v, r } = go(`difference() { union() { cube([80, 60, 4], center = true); translate([20, 24, 6]) cube([20, 12, 8], center = true); translate([20, 24, 10]) rotate([0, 90, 0]) cylinder(h = 20, d = 12, center = true, $fn = 60); }
     translate([20, 24, 10]) rotate([0, 90, 0]) cylinder(h = 22, d = 5, center = true, $fn = 60); }`, { hinge: [1, 2, 3] });
-  assert.equal(v.hinge_beyond_top, 8);
-  assert.equal(v.hinge_from_end, 6);
-  const q = set(r.project, 'hinge_beyond_top', 11);
+  assert.equal(v.hinge_beyondTop, 8);
+  assert.equal(v.hinge_fromEnd, 6);
+  const q = set(r.project, 'hinge_beyondTop', 11);
   assert.deepEqual([at(q, 'cylinder', 'solid', 2), at(q, 'cylinder', 'subtract', 2)], [[15], [15]]);
 });
 
@@ -130,7 +130,7 @@ test('a feature in the middle can have a number there', () => {
   const src = `difference() { union() { ${plate} ${foot(1)} } ${screw(1)} }`, p = importScad(src).project, l = leaves(p);
   const r = relate(p, p.root[0].id, { groups: [{ name: 'foot', ids: [1, 2, 3].map((i) => l[i].id), middle: true }] });
   assert.ok(apart(r.start, r.project, {}, r.notes.moved) < 1e-3 && r.groups[0].middle);
-  const q = set(r.project, 'foot_off_x', 6);
+  const q = set(r.project, 'foot_offX', 6);
   assert.deepEqual([at(q, 'cube', 'solid', 0), at(q, 'cylinder', 'solid', 0), at(q, 'cylinder', 'subtract', 0)], [[0, 6], [6], [6]]);
 });
 

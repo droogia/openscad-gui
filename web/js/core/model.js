@@ -21,7 +21,7 @@
 //   by id); a picture follows its profile when it is renamed, deleted or made.
 
 import { num, variable, bin, isNum, references, rename, evaluate, truthy, ExprError, RESERVED, IDENT, parse, print } from './expr.js';
-import { validateName, evaluateParams, lookupIn, dependencyOrder } from './params.js';
+import { validateName, namePrefix, numbered, evaluateParams, lookupIn, dependencyOrder } from './params.js';
 import * as G from './geometry.js';
 import * as C from './curves.js';
 import * as S2 from './shape2d.js';
@@ -516,7 +516,7 @@ export function renameParam(p, from, to) {
   }
 }
 
-/** Rename every parameter of `names` that begins with `from`: boxWidth, box_depth → caseWidth, case_depth. */
+/** Rename every parameter of `names` that begins with `from`: box_width, box_depth → case_width, case_depth. */
 export function renamePrefix(p, names, from, to) {
   if (from === to) return;
   const all = new Set(varList(p).map((q) => q.name).filter((n) => !names.includes(n)));
@@ -776,6 +776,44 @@ export function renameProfile(p, from, to) {
   }
 }
 
+/** The parameters a profile's name groups: clip → clip_dX, clip_dY. */
+export const profileParams = (p, name) => p.params.filter((q) => namePrefix(q.name) === name).map((q) => q.name);
+
+/**
+ * A copy of a profile (outline, holes, curves). how: 'shared': the same parameters; 'own':
+ * new ones with the same values, in the group of the new profile (clip_dX or dX → lid_dX);
+ * 'plain': the numbers of now.
+ */
+export function copyProfile(p, from, to, how = 'shared') {
+  const src = findProfile(p, from), c = JSON.parse(JSON.stringify(src)), ev = evaluator(p);
+  const pr = addProfile(p, to, c.points, c.note || '');
+  if (c.holes) pr.holes = c.holes;
+  if (c.res) pr.res = c.res;
+  if (how === 'own') {
+    const names = new Map();
+    for (const q of p.params.filter((x) => profileRefs(src).has(x.name))) names.set(q.name, freeName({ ...p, params: [...p.params, ...[...names.values()].map((name) => ({ name, expr: num(0) }))] }, `${to}_${namePrefix(q.name) ? q.name.slice(namePrefix(q.name).length + 1) : q.name}`));
+    // (through names nobody has: a new name may be another old one)
+    const made = [...names].map(([a, b]) => ({ ...JSON.parse(JSON.stringify(p.params.find((x) => x.name === a))), name: b }));
+    for (const [a, b] of names) renameInProfile(pr, a, `tmp_copy_${b}`);
+    for (const [, b] of names) renameInProfile(pr, `tmp_copy_${b}`, b);
+    for (const q of made) {
+      for (const [a, b] of names) q.expr = rename(q.expr, a, `tmp_copy_${b}`);
+      for (const [, b] of names) q.expr = rename(q.expr, `tmp_copy_${b}`, b);
+      p.params.push(q);
+      // the parameter sets hold it too
+      const was = [...names].find(([, b]) => b === q.name)[0];
+      for (const set of p.sets || []) if (was in set.values) set.values[q.name] = set.values[was];
+    }
+  } else if (how === 'plain') {
+    for (const l of [pr.points, ...(pr.holes || []).map((x) => x.points)]) for (const pt of l) {
+      pt[0] = num(+ev(pt[0]).toFixed(6)); pt[1] = num(+ev(pt[1]).toFixed(6));
+      const r = C.kindRadius(pt[2]);
+      if (r && !isNum(r)) { const v = ev(r); if (v > 0) pt[2] = `r${+v.toFixed(6)}`; else pt.length = 2; }
+    }
+  }
+  return pr;
+}
+
 export function deleteProfile(p, name) {
   if (profileUsers(p, name).count) throw new ExprError(`the profile '${name}' is still used`);
   p.profiles = p.profiles.filter((x) => x.name !== name);
@@ -852,10 +890,10 @@ export function parsePointList(text) {
   return pts;
 }
 
-/** A free name like base+NNN. */
+/** A free name: base, base2, … (or base001, with digits). */
 export function freeName(p, base, digits = 0) {
   for (let i = 1; ; i++) {
-    const name = digits ? `${base}${String(i).padStart(digits, '0')}` : (i === 1 ? base : `${base}_${i}`);
+    const name = digits ? `${base}${String(i).padStart(digits, '0')}` : (i === 1 ? base : numbered(base, i));
     if (!validateName(name, varList(p))) return name;
   }
 }
@@ -921,7 +959,7 @@ function trailingOffset(p, e) {
 
 function newOffsetName(p) {
   for (;;) {
-    const name = `offset${String(p.nextOffset++).padStart(3, '0')}`;
+    const name = `offset_${String(p.nextOffset++).padStart(3, '0')}`;
     if (!validateName(name, varList(p))) return name;
   }
 }
@@ -1844,7 +1882,7 @@ export function copyClip(p, ids) {
 /**
  * Paste a clip into `list` at `index` (a list of the project: p.root or a container's
  * children). Parameters with the same name and expression are shared; different ones
- * come in renamed (name_2); shapes alike. Returns { ids, renamed: [[from, to]] }.
+ * come in renamed (name2); shapes alike. Returns { ids, renamed: [[from, to]] }.
  */
 export function pasteClip(p, clip, list, index = list.length) {
   const c = JSON.parse(JSON.stringify(clip));
@@ -1868,8 +1906,9 @@ export function pasteClip(p, clip, list, index = list.length) {
     if (same && print(same.expr) === print(q.expr)) continue; // the same parameter: shared
     if (same || taken(q.name)) {
       let k = 2;
-      while (taken(`${q.name}_${k}`) || c.params.some((x) => x.name === `${q.name}_${k}`) || c.profiles.some((x) => x.name === `${q.name}_${k}`)) k++;
-      const to = `${q.name}_${k}`;
+      const to_ = (i) => numbered(q.name, i);
+      while (taken(to_(k)) || [...c.params, ...c.profiles].some((x) => x.name === to_(k))) k++;
+      const to = to_(k);
       renames.set(q.name, to);
       renamed.push([q.name, to]);
     }
@@ -1880,7 +1919,7 @@ export function pasteClip(p, clip, list, index = list.length) {
     if (p.params.some((x) => x.name === name)) continue;
     p.params.push({ ...q, name, kind: q.kind || 'user' });
   }
-  // profiles: the same name and points are shared; others come in renamed (name_2)
+  // profiles: the same name and points are shared; others come in renamed (name2)
   p.profiles = p.profiles || [];
   const ptsText = (pr) => pr.points.map(([x, y, k]) => `${print(x)},${print(y)},${k || ''}`).join(';');
   for (const pr of c.profiles) {
@@ -1889,8 +1928,8 @@ export function pasteClip(p, clip, list, index = list.length) {
     let name = pr.name;
     if (same || taken(name)) {
       let k = 2;
-      while (taken(`${pr.name}_${k}`) || c.profiles.some((x) => x.name === `${pr.name}_${k}`)) k++;
-      name = `${pr.name}_${k}`;
+      while (taken(numbered(pr.name, k)) || c.profiles.some((x) => x.name === numbered(pr.name, k))) k++;
+      name = numbered(pr.name, k);
       renamed.push([pr.name, name]);
       for (const tree of [c.nodes, ...c.modules.map((m) => m.children)]) {
         for (const { node } of walk(tree)) {

@@ -205,3 +205,32 @@ test('stretch: both directions at once, with two new parameters', () => {
   set(p, 'deltaX', 5); set(p, 'deltaY', 4);
   assert.deepEqual(shape(p).slice(0, 2), [47, 18]);
 });
+
+test('a copy of a profile: the same parameters, its own, or the numbers of now', () => {
+  const p = project(CLIP, [[[30, 4], [34, 4], [34, 8], [30, 8]]]);
+  M.addParam(p, 'dX', num(0)); M.addParam(p, 'a_dY', parse('dX / 2 + 1')); M.addParam(p, 'b_dX', num(9));
+  stretch(p, prof(p), [[[28, -2], [29, 17]]], [{ name: 'dX', side: 'up' }, null]);
+  addToPoints(p, prof(p).points, [0], { r: { name: 'a_dY', times: 1 } });
+  M.copyProfile(p, 'a', 'b', 'own');
+  const b = M.findProfile(p, 'b');
+  assert.deepEqual([print(b.points[7][0]), b.points[0][2]], ['42 + b_dX2', 'r=6 + b_dY']);  // b_dX was taken
+  assert.equal(print(b.holes[0].points[0][0]), '30 + b_dX2');
+  assert.equal(print(p.params.find((q) => q.name === 'b_dY').expr), 'b_dX2 / 2 + 1');
+  M.copyProfile(p, 'a', 'c', 'shared');
+  assert.equal(print(M.findProfile(p, 'c').points[7][0]), '42 + dX');
+  set(p, 'dX', 4);
+  M.copyProfile(p, 'a', 'd', 'plain');
+  const d = M.findProfile(p, 'd');
+  assert.deepEqual([print(d.points[7][0]), d.points[0][2], M.profileRefs(d).size], ['46', 'r9', 0]);
+  assert.deepEqual(d.res, { step: 0.5, angle: 10 });
+});
+
+test('the parameters of a profile follow its name', () => {
+  const p = project();
+  stretch(p, prof(p), [[[-3, -8], [45, 8.7]]], [null, { name: 'a_dY', side: 'up' }], { rounds: true });
+  M.addParam(p, 'a_b_dY', num(1)); // of a_b, not of a
+  const own = M.profileParams(p, 'a');
+  assert.deepEqual(own, ['a_dY']);
+  M.renameProfile(p, 'a', 'clip'); M.renamePrefix(p, own, 'a', 'clip');
+  assert.equal(M.findProfile(p, 'clip').points[0][2], 'r=7 + clip_dY / 2');
+});

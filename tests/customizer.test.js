@@ -6,20 +6,22 @@ import assert from 'node:assert/strict';
 
 import { num, parse } from '../web/js/core/expr.js';
 import * as M from '../web/js/core/model.js';
-import { namePrefix, prefixGroups, dependents, paramSections, sectionOrder } from '../web/js/core/params.js';
+import { namePrefix, numbered, oneWord, prefixGroups, dependents, paramSections, sectionOrder } from '../web/js/core/params.js';
 import { serialize, deserialize } from '../web/js/core/project.js';
 import { generate } from '../web/js/core/codegen.js';
 import { importScad } from '../web/js/core/scadimport.js';
 
-test('prefix of a name: its lowercase letters up to a capital, a digit or _', () => {
-  const cases = { boxWidth: 'box', box_depth: 'box', box2: 'box', hole1Dia: 'hole', box: 'box', M3: null, _x: null, Wall: null };
+test('group of a name: what comes before its last _ (v005.1)', () => {
+  const cases = { clip_dX: 'clip', plate01_dX: 'plate01', base_plate_dX: 'base_plate', P00_dX: 'P00', offset_001: 'offset', boxWidth: null, box: null, M3: null, _x: null };
   for (const [name, want] of Object.entries(cases)) assert.equal(namePrefix(name), want, name);
+  assert.deepEqual(['from_top', 'rot_x', 'from_axis_y', 'width'].map(oneWord), ['fromTop', 'rotX', 'fromAxisY', 'width']);
+  assert.deepEqual([numbered('clip_dX', 2), numbered('box_r1', 2)], ['clip_dX2', 'box_r1v2']);
 });
 
 test('groups by prefix: two or more, at the place of the first, order kept', () => {
-  const g = prefixGroups(['boxWidth', 'M3', 'hole1Dia', 'box_depth', 'clearance', 'box', 'hole2Dia'].map((name) => ({ name })));
+  const g = prefixGroups(['box_W', 'M3', 'hole1_dia', 'box_depth', 'clearance', 'lone_w', 'hole1_r'].map((name) => ({ name })));
   assert.deepEqual(g.map((x) => [x.prefix, x.params.map((q) => q.name)]), [
-    ['box', ['boxWidth', 'box_depth', 'box']], [null, ['M3']], ['hole', ['hole1Dia', 'hole2Dia']], [null, ['clearance']]]);
+    ['box', ['box_W', 'box_depth']], [null, ['M3']], ['hole1', ['hole1_dia', 'hole1_r']], [null, ['clearance']], [null, ['lone_w']]]);
 });
 
 test('dependents: directly and through others', () => {
@@ -90,24 +92,24 @@ const project = (list) => {
 const paramLines = (text) => text.split('\n').filter((l) => /^(\w+ = |\/\/-|\/\* \[)/.test(l) && !/Quality|^\$/.test(l));
 
 test('.scad: gathered by prefix, the others first, a divider above each', () => {
-  const p = project([['mainW', 100], ['mainH', 40], ['notchW', 60], ['body', 18], ['notchH', 20], ['rnd', 5]]);
+  const p = project([['main_W', 100], ['main_H', 40], ['notch_W', 60], ['body', 18], ['notch_H', 20], ['rnd', 5]]);
   const { text } = generate(p, { sections: true });
   assert.deepEqual(paramLines(text), ['/* [Parameters] */', 'body = 18;', 'rnd = 5;',
-    '//------------- main -------------', 'mainW = 100;', 'mainH = 40;', '//------------- notch -------------', 'notchW = 60;', 'notchH = 20;']);
+    '//------------- main -------------', 'main_W = 100;', 'main_H = 40;', '//------------- notch -------------', 'notch_W = 60;', 'notch_H = 20;']);
   // an empty line below the divider: right above a parameter it would be its description
-  assert.match(text, /- main -------------\n\nmainW/);
+  assert.match(text, /- main -------------\n\nmain_W/);
   // no /*---*/: it ends the Customizer group in OpenSCAD 2021
   assert.doesNotMatch(text, /\/\*-/);
   assert.deepEqual(importScad(text).project.params.map((q) => q.desc), Array(6).fill(undefined));
   // without the option: the user's order
-  assert.deepEqual(paramLines(generate(p).text).slice(1), ['mainW = 100;', 'mainH = 40;', 'notchW = 60;', 'body = 18;', 'notchH = 20;', 'rnd = 5;']);
+  assert.deepEqual(paramLines(generate(p).text).slice(1), ['main_W = 100;', 'main_H = 40;', 'notch_W = 60;', 'body = 18;', 'notch_H = 20;', 'rnd = 5;']);
 });
 
 test('.scad: a parameter that uses a later group goes after it, under its own divider', () => {
-  const p = project([['rnd', 'mainW / 10'], ['notchW', 60], ['notchH', 'mainH / 2'], ['mainW', 100], ['mainH', 40]]);
+  const p = project([['rnd', 'main_W / 10'], ['notch_W', 60], ['notch_H', 'main_H / 2'], ['main_W', 100], ['main_H', 40]]);
   assert.deepEqual(paramLines(generate(p, { sections: true }).text).slice(1), [
-    '//------------- notch -------------', 'notchW = 60;', '//------------- main -------------', 'mainW = 100;', 'mainH = 40;',
-    `//${'-'.repeat(28)}`, 'rnd = mainW / 10;', '//------------- notch -------------', 'notchH = mainH / 2;']);
+    '//------------- notch -------------', 'notch_W = 60;', '//------------- main -------------', 'main_W = 100;', 'main_H = 40;',
+    `//${'-'.repeat(28)}`, 'rnd = main_W / 10;', '//------------- notch -------------', 'notch_H = main_H / 2;']);
 });
 
 test('.scad sections: every value defined before its use, nothing lost, stable when read again', () => {
@@ -115,12 +117,12 @@ test('.scad sections: every value defined before its use, nothing lost, stable w
   const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >> 8) % n; };
   for (let t = 0; t < 1500; t++) {
     const names = [];
-    while (names.length < 12) { const n = ['box', 'hole', 'pin', 'rnd', 'top'][rnd(5)] + ['', 'W', 'H', '_d', '2'][rnd(5)]; if (!names.includes(n)) names.push(n); }
+    while (names.length < 12) { const n = ['box', 'hole', 'pin', 'rnd', 'top'][rnd(5)] + ['', '_W', '_h', '_d', '2_w'][rnd(5)]; if (!names.includes(n)) names.push(n); }
     // uses only names of a hidden order, so that there is no circle
     const list = names.map((n, i) => [n, i && rnd(3) === 0 ? `${names[rnd(i)]} + 1` : i + 1]);
     for (let i = list.length - 1; i > 0; i--) { const j = rnd(i + 1); [list[i], list[j]] = [list[j], list[i]]; }
     const p = project(list);
-    const order = sectionOrder(p.params).flatMap((s) => s.params);
+    const order = (sectionOrder(p.params) || [{ params: p.params }]).flatMap((s) => s.params);
     assert.equal(new Set(order).size, 12);
     const { text } = generate(p, { sections: true });
     const seen = new Set();
@@ -131,9 +133,9 @@ test('.scad sections: every value defined before its use, nothing lost, stable w
 });
 
 test('sections: inside each Customizer group', () => {
-  const p = project([['boxW', 1], ['a', 1], ['boxH', 1], ['pinA', 1, 'Pins'], ['z', 1, 'Pins'], ['pinB', 1, 'Pins']]);
+  const p = project([['box_W', 1], ['a', 1], ['box_H', 1], ['pin_A', 1, 'Pins'], ['z', 1, 'Pins'], ['pin_B', 1, 'Pins']]);
   assert.deepEqual(paramSections(p.params).map((s) => [s.group, s.prefix, s.params.map((q) => q.name).join()]),
-    [['Parameters', null, 'a'], ['Parameters', 'box', 'boxW,boxH'], ['Pins', null, 'z'], ['Pins', 'pin', 'pinA,pinB']]);
+    [['Parameters', null, 'a'], ['Parameters', 'box', 'box_W,box_H'], ['Pins', null, 'z'], ['Pins', 'pin', 'pin_A,pin_B']]);
   const { text } = generate(p, { sections: true });
   assert.equal(generate(importScad(text).project, { sections: true }).text, text);
 });

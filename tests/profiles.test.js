@@ -128,7 +128,7 @@ test('names: profiles and parameters share OpenSCAD\'s names; renames follow eve
   assert.throws(() => M.addParam(p, 'outline', num(1)), /already exists/);
   assert.throws(() => M.addProfile(p, 'w', pts([[0, 0], [1, 0], [0, 1]])), /already exists/);
   assert.throws(() => M.addProfile(p, 'cube', pts([[0, 0], [1, 0], [0, 1]])), /keyword or built-in/);
-  assert.equal(M.freeName(p, 'outline'), 'outline_2');
+  assert.equal(M.freeName(p, 'outline'), 'outline2');
   // a parameter used by a profile cannot be deleted; renaming it changes the profile
   assert.equal(M.usages(p, 'w').profiles.join(), 'outline');
   assert.throws(() => M.deleteParam(p, 'w'), /still used/);
@@ -169,8 +169,8 @@ test('copy and paste carry the profiles; a different profile of the same name is
   const b = M.newProject();
   M.addProfile(b, 'custom_profile', pts([[0, 0], [1, 0], [0, 1]]));
   const r = M.pasteClip(b, clip, b.root);
-  assert.deepEqual(r.renamed, [['custom_profile', 'custom_profile_2']]);
-  assert.equal(b.root[0].profile, 'custom_profile_2');
+  assert.deepEqual(r.renamed, [['custom_profile', 'custom_profile2']]);
+  assert.equal(b.root[0].profile, 'custom_profile2');
   assert.equal(b.profiles[1].points.length, 11);
 });
 

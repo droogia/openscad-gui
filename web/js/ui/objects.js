@@ -5,7 +5,7 @@ import * as Par from '../core/parametric.js';
 import * as L from '../core/linear.js';
 import { parse, isNum, print, references, ExprError, variable, num, bin } from '../core/expr.js';
 import * as G from '../core/geometry.js';
-import { external, validateName } from '../core/params.js';
+import { external, oneWord, validateName } from '../core/params.js';
 import { formDialog, h, ask, promptText } from './dom.js';
 import { lockedMessage } from './app.js';
 import { setPref } from './layout.js';
@@ -325,7 +325,7 @@ app.setExpression = async function setExpression(label, text, current, set, scop
 
 export const KEY_WORDS = {
   'size.x': 'width', 'size.y': 'depth', 'size.z': 'height', h: 'height', r: 'radius', r1: 'radius1', r2: 'radius2',
-  'translate.x': 'x', 'translate.y': 'y', 'translate.z': 'z', 'rotate.x': 'rot_x', 'rotate.y': 'rot_y', 'rotate.z': 'rot_z', fn: 'fn',
+  'translate.x': 'x', 'translate.y': 'y', 'translate.z': 'z', 'rotate.x': 'rotX', 'rotate.y': 'rotY', 'rotate.z': 'rotZ', fn: 'fn',
 };
 
 /** Turn a value into a named parameter (spec §4.1). */
@@ -333,7 +333,7 @@ app.makeParameter = async function makeParameter(node, key, get, set) {
   const loopUse = M.scopeOf(app.project, node.id, key).filter((v) => references(get()).has(v));
   if (loopUse.length) { app.message('warning', `This value uses the loop variable ${loopUse.join(', ')}: it cannot become a parameter.`); return; }
   const slug = node.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'object';
-  let word = KEY_WORDS[key] || key.replace('.', '_');
+  let word = KEY_WORDS[key] || oneWord(key.replace('.', '_'));
   if ((key === 'r' || key === 'r1' || key === 'r2') && node.diameter) word = word.replace('radius', 'diameter');
   const suggestion = M.freeName(app.project, /^[a-z_]/.test(slug) ? `${slug}_${word}` : `p_${slug}_${word}`);
   const name = await promptText('New parameter', 'Name', suggestion, (v) => validateName(v, M.varList(app.project)));

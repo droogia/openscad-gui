@@ -21,12 +21,12 @@ const plate = (inner, at = '') => `difference() { ${at} cube([100, 60, 6], cente
 
 test('corner holes become one, measured from the edges, and follow the plate', () => {
   const { r, t, v } = go(plate([[-42, -22], [42, -22], [-42, 22], [42, 22]].map(([x, y]) => `translate([${x}, ${y}, 0]) cylinder(h = 8, d = 4, center = true);`).join('\n')));
-  assert.deepEqual([v.body_x, v.body_y, v.body_z, v.hole_from_side, v.hole_from_end, v.hole_d], [100, 60, 6, 8, 8, 4]);
+  assert.deepEqual([v.body_x, v.body_y, v.body_z, v.hole_fromSide, v.hole_fromEnd, v.hole_d], [100, 60, 6, 8, 8, 4]);
   assert.equal(r.notes.merged, 3);
   assert.equal((t.match(/cylinder\(/g) || []).length, 1);
   assert.match(t, /h = body_z \+ 2/);
   assert.deepEqual(holes(set(r.project, 'body_x', 140)), [[-62, -22], [-62, 22], [62, -22], [62, 22]]);
-  assert.deepEqual(holes(set(r.project, 'hole_from_end', 10)), [[-42, -20], [-42, 20], [42, -20], [42, 20]]);
+  assert.deepEqual(holes(set(r.project, 'hole_fromEnd', 10)), [[-42, -20], [-42, 20], [42, -20], [42, 20]]);
 });
 
 test('holes near the middle keep their pitch; even rows have a count', () => {
@@ -44,10 +44,10 @@ test('holes near the middle keep their pitch; even rows have a count', () => {
 test('places from the nearest edge, depths, and flush faces', () => {
   const { r, t, v } = go(plate(`translate([-30, 12, 1.5]) cube([20, 10, 5], center = true);
     translate([46, 10, 0]) cylinder(h = 8, d = 3, center = true);`));
-  assert.equal(v.pocket_from_side, 10);
-  assert.equal(v.pocket_from_end, 13);
+  assert.equal(v.pocket_fromSide, 10);
+  assert.equal(v.pocket_fromEnd, 13);
   assert.equal(v.pocket_depth, 4);
-  assert.equal(v.hole_from_side, 4);
+  assert.equal(v.hole_fromSide, 4);
   const q = set(set(r.project, 'body_x', 120), 'body_z', 10), s = M.evaluateScene(q), pocket = s.instances.find((i) => i.node.type === 'cube' && i.role === 'subtract');
   assert.deepEqual([pocket.world[12], pocket.world[14]].map((x) => +x.toFixed(3)), [-40, 8.5]);
   assert.match(t, /pocket_depth \+ 1/);
@@ -68,7 +68,7 @@ test('an object away from the middle is centred, the template with it; or left t
   const r = relate(p, p.root[0].id);
   assert.deepEqual(r.notes.moved, [-50, -30, 0]);
   assert.deepEqual(r.project.root[1].translate.map((e) => e.v), [-50, -30, 0]);
-  assert.match(text(r.project), /-body_x \/ 2 \+ hole_from_side/);
+  assert.match(text(r.project), /-body_x \/ 2 \+ hole_fromSide/);
   const s = relate(p, p.root[0].id, { centre: false });
   assert.equal(s.notes.moved, null);
   assert.ok(apart(p, s.project) < 1e-3);
@@ -96,7 +96,7 @@ test('names, pieces left out, loops made before, and nothing to do', () => {
   const b = go(src, { names: { [hole.key]: 'pin' }, skip: new Set([a.r.pieces.find((x) => x.base === 'pocket').key]) });
   assert.ok('pin_d' in b.v && !Object.keys(b.v).some((k) => k.startsWith('pocket')));
   const c = go(`holes_pitch = 50; ${plate('for (i = [-1 : 2 : 1]) translate([i * holes_pitch / 2, 22, 0]) cylinder(h = 8, d = 3, center = true);')}`);
-  assert.equal(c.v.hole_from_end, 8);
+  assert.equal(c.v.hole_fromEnd, 8);
   assert.match(c.t, /i \* holes_pitch \/ 2/);
   assert.equal(relate(c.r.project, c.r.id), null); // again: no plain numbers left
   const d = read('rotate([0, 30, 0]) cube(5);');

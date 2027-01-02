@@ -19,7 +19,7 @@
 import * as G from './geometry.js';
 import * as M from './model.js';
 import { num, parse, print, references } from './expr.js';
-import { validateName } from './params.js';
+import { numbered, oneWord, validateName } from './params.js';
 import { knownProfile, placement } from './rebuild.js';
 import { together } from './together.js';
 
@@ -341,8 +341,8 @@ export function relate(p0, id, { names = {}, skip = new Set(), loops = true, pro
     const key = `${kind}|${what}|${v}`;
     let name = share ? shared.get(key) : null;
     if (!name) {
-      name = `${piece.base}_${what}`;
-      for (let i = 2; !free(name); i++) name = `${piece.base}_${what}_${i}`;
+      const first = name = `${piece.base}_${oneWord(what)}`;
+      for (let i = 2; !free(name); i++) name = numbered(first, i);
       M.addParam(p, name, num(v));
       if (share) shared.set(key, name);
       params.set(name, { name, value: v, uses: 0, id: `${piece.key}|${what}`, what, axes: new Set(), of: new Set() });

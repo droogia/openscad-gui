@@ -2,7 +2,7 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v005.1-dev5';
+export const APP_VERSION = 'v005.1-dev6';
 export const DEFAULT_PREFS = {
   ghostColor: '#ff4040',  // the transparent parts a difference subtracts
   ghostOff: false,        // hidden for now (G), keeping the slider's value
@@ -34,6 +34,8 @@ export const DEFAULT_PREFS = {
   libraries: [],   // full paths of the include files (OpenSCAD libraries)
   profileSnap: 0.5,       // Profile tab: dragged points land on multiples of this (0: no snap)
   profileTrials: [5, 5, 5], // Profile tab: the trial values of a stretch, x, y, radius (mm)
+  profileScope: 'own',    // Profile tab: new parameters are of this profile ('own') or 'shared'
+  profilePanel: 352,      // Profile tab: the width of the panel (px)
   profileNumbers: true,   // Profile tab: point numbers
   profileSplit: true,     // Profile tab: the 3D viewport beside the editor
   profileStraighten: 'vertical', // Profile tab: Straighten makes a picture's axis vertical or horizontal

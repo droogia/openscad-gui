@@ -2,11 +2,11 @@
 
 import * as M from '../core/model.js';
 import { bindInsert } from './param-insert.js';
-import { renderProfileEditor, applySplit } from './profile-editor.js';
+import { renderProfileEditor, applySplit, profilePending, closeProfileWork } from './profile-editor.js';
 import { showBranch } from '../core/branch.js';
 import { print } from '../core/expr.js';
 import * as B from './backend.js';
-import { formDialog, h, info } from './dom.js';
+import { ask, formDialog, h, info } from './dom.js';
 import { renderDeps } from './depview.js';
 import { currentText, redo, toggleManual, undo } from './app.js';
 import { applyManual, newProject, open, openRecent, save } from './files.js';
@@ -412,8 +412,29 @@ export function isolate(off = false) {
 /** Run a command (menus, buttons, keys) if it is available now. */
 app.run = function run(cmd, item) {
   if (!COMMANDS[cmd] || !app.enabled(cmd)) return;
+  if (/^add[A-Z]/.test(cmd) || ['paste', 'duplicate', 'linkedCopy'].includes(cmd)) { runAdd(cmd, item); return; }
   COMMANDS[cmd](item);
 };
+
+/**
+ * A command that makes objects (v005.1): they must be seen, so the Viewport comes forward,
+ * unless it is there already beside the Profile tab. What is being done in the Profile tab
+ * is closed first, when the user agrees.
+ */
+async function runAdd(cmd, item) {
+  const doing = profilePending();
+  if (doing) {
+    const go = await ask('Add an object', `In the Profile tab, ${doing} is still open and not applied.`, [{ label: 'Don’t add', value: false }, { label: 'Close it and add', value: true, primary: true }]);
+    if (!go) return;
+    closeProfileWork();
+  }
+  const count = () => [...M.walk(app.project.root)].length, before = count();
+  const show = () => { if (count() > before && activeTab() !== 'viewport' && !document.querySelector('.view-body').classList.contains('pe-split')) showTab('viewport'); };
+  const done = COMMANDS[cmd](item);
+  show(); // at once, before a file is asked for
+  await done;
+  show();
+}
 
 export function bindUi() {
   bindInsert(app);

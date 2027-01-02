@@ -96,15 +96,15 @@ test('nudge: numbers change, expressions get a named offset', () => {
 
   a.translate[1] = parse('base_width + 2');
   let r = M.nudge(p, a.id, 'translate.y', 7.5);
-  assert.equal(r.offset, 'offset001');
-  assert.equal(print(a.translate[1]), 'base_width + 2 + offset001');
+  assert.equal(r.offset, 'offset_001');
+  assert.equal(print(a.translate[1]), 'base_width + 2 + offset_001');
   M.nudge(p, a.id, 'translate.y', 2.5);
-  assert.equal(print(p.params.find((q) => q.name === 'offset001').expr), '10');
+  assert.equal(print(p.params.find((q) => q.name === 'offset_001').expr), '10');
 
   // back to zero: the auto offset disappears
   M.nudge(p, a.id, 'translate.y', -10);
   assert.equal(print(a.translate[1]), 'base_width + 2');
-  assert.ok(!p.params.some((q) => q.name === 'offset001'));
+  assert.ok(!p.params.some((q) => q.name === 'offset_001'));
 });
 
 test('nudge: a shared offset asks, then moves all or only this object', () => {
@@ -113,19 +113,19 @@ test('nudge: a shared offset asks, then moves all or only this object', () => {
   const a = M.insert(p, M.makeNode(p, 'cube'));
   const b = M.insert(p, M.makeNode(p, 'cube'));
   a.translate[0] = parse('w');
-  M.nudge(p, a.id, 'translate.x', 4);          // creates offset001
-  b.translate[0] = parse('w + offset001');      // the user reuses it
+  M.nudge(p, a.id, 'translate.x', 4);          // creates offset_001
+  b.translate[0] = parse('w + offset_001');      // the user reuses it
 
   const ask = M.nudge(p, a.id, 'translate.x', 1);
   assert.deepEqual(ask.ask.clients, ['Cube 1', 'Cube 2']);
-  assert.equal(print(p.params.find((q) => q.name === 'offset001').expr), '4');
+  assert.equal(print(p.params.find((q) => q.name === 'offset_001').expr), '4');
 
   M.nudge(p, a.id, 'translate.x', 1, 'all');
-  assert.equal(print(p.params.find((q) => q.name === 'offset001').expr), '5');
+  assert.equal(print(p.params.find((q) => q.name === 'offset_001').expr), '5');
 
   M.nudge(p, a.id, 'translate.x', 2, 'this');
-  assert.equal(print(a.translate[0]), 'w + offset001 + offset002');
-  assert.equal(print(b.translate[0]), 'w + offset001');
+  assert.equal(print(a.translate[0]), 'w + offset_001 + offset_002');
+  assert.equal(print(b.translate[0]), 'w + offset_001');
 });
 
 test('renaming a parameter follows every reference; offsets become user parameters', () => {
@@ -134,7 +134,7 @@ test('renaming a parameter follows every reference; offsets become user paramete
   const a = M.insert(p, M.makeNode(p, 'cube'));
   a.translate[0] = parse('gap');
   M.nudge(p, a.id, 'translate.x', 3);
-  M.renameParam(p, 'offset001', 'lid_gap');
+  M.renameParam(p, 'offset_001', 'lid_gap');
   assert.equal(print(a.translate[0]), 'gap + lid_gap');
   assert.equal(p.params.find((q) => q.name === 'lid_gap').kind, 'user');
   assert.throws(() => M.renameParam(p, 'lid_gap', 'gap'));
@@ -256,7 +256,7 @@ test('nudge works on sizes too', () => {
   assert.equal(print(a.size[0]), '11');
   a.size[1] = parse('w');
   M.nudge(p, a.id, 'size.y', 2);
-  assert.equal(print(a.size[1]), 'w + offset001');
+  assert.equal(print(a.size[1]), 'w + offset_001');
   const c = M.insert(p, M.makeNode(p, 'cylinder'));
   M.nudge(p, c.id, 'h', -1);
   assert.equal(print(c.h), '9');
@@ -343,8 +343,8 @@ test('align: min / center / max to another object or to the origin', () => {
   // b's X min on a's X min (-5): b min = 28 → delta -33 on an expression → offset
   const moves = M.alignMoves(p, scene, [b.id], a.id, 0, 'min');
   M.applyChanges(p, moves);
-  assert.equal(print(b.translate[0]), 'gap + offset001');
-  assert.equal(print(p.params.find((q) => q.name === 'offset001').expr), '-33');
+  assert.equal(print(b.translate[0]), 'gap + offset_001');
+  assert.equal(print(p.params.find((q) => q.name === 'offset_001').expr), '-33');
   // single object, to the origin: put it on Z = 0
   M.applyChanges(p, M.alignMoves(p, M.evaluateScene(p), [a.id], null, 2, 'min'));
   assert.equal(print(a.translate[2]), '5');
@@ -544,10 +544,10 @@ test('parametric snapping: face snap and align write expressions', () => {
   assert.ok(Par.feature(p, M.evaluateScene(p), ball.id, 0, 'max') === null || true);
   // applying sets removes offsets nobody uses any more
   M.nudge(p, peg.id, 'translate.z', 1);
-  peg.translate[2] = parse('25 + offset001');
-  p.params.find((q) => q.name === 'offset001') || p.params.push({ name: 'offset001', expr: num(1), kind: 'offset' });
+  peg.translate[2] = parse('25 + offset_001');
+  p.params.find((q) => q.name === 'offset_001') || p.params.push({ name: 'offset_001', expr: num(1), kind: 'offset' });
   M.applyChanges(p, [{ id: peg.id, sets: [{ key: 'translate.z', expr: num(3) }] }]);
-  assert.ok(!p.params.some((q) => q.name === 'offset001'));
+  assert.ok(!p.params.some((q) => q.name === 'offset_001'));
 });
 
 test('new shapes: code and geometry match OpenSCAD', { skip: !hasOpenscad() && 'OpenSCAD not found' }, () => {
@@ -611,8 +611,8 @@ test('rotation angles wrap at 360, also in their offsets', () => {
   a.rotate[0] = parse('tilt');
   M.nudge(p, a.id, 'rotate.x', 300);
   M.nudge(p, a.id, 'rotate.x', 90);
-  assert.equal(print(a.rotate[0]), 'tilt + offset001');
-  assert.equal(print(p.params.find((q) => q.name === 'offset001').expr), '30');
+  assert.equal(print(a.rotate[0]), 'tilt + offset_001');
+  assert.equal(print(p.params.find((q) => q.name === 'offset_001').expr), '30');
   // translations do not wrap
   M.nudge(p, a.id, 'translate.x', 400);
   assert.equal(print(a.translate[0]), '400');
@@ -632,17 +632,17 @@ test('Customizer: groups, descriptions, sliders and lists', () => {
   const a = M.insert(p, M.makeNode(p, 'cube'));
   a.translate[0] = parse('size');
   M.nudge(p, a.id, 'translate.x', 3);
-  p.params[2].expr = parse('size - offset001'); // a parameter that uses an offset
+  p.params[2].expr = parse('size - offset_001'); // a parameter that uses an offset
   const { text } = generate(p);
   assert.ok(text.includes([
     '/* [Offsets] */',
-    'offset001 = 3;',
+    'offset_001 = 3;',
     '',
     '/* [Parameters] */',
     '// Edge of the cube',
     'size = 20; // [10:0.5:25]',
     'holes = 4; // [2:Two, 4:Four, 6]',
-    'inner = size - offset001;',
+    'inner = size - offset_001;',
     '',
     '/* [Quality] */',
     '$fn = 64;',
@@ -1042,10 +1042,10 @@ test('copy and paste between projects: parameters shared or renamed, shapes carr
   M.addParam(b, 'w', num(20));
   M.addParam(b, 'h', num(99));
   const r = M.pasteClip(b, clip, b.root);
-  assert.deepEqual(r.renamed, [['h', 'h_2']]);
+  assert.deepEqual(r.renamed, [['h', 'h2']]);
   const pasted = M.find(b, r.ids[0]).node;
-  assert.equal(pasted.size.map(print).join(','), 'w,w,h_2');
-  assert.deepEqual(b.params.map((q) => `${q.name}=${print(q.expr)}`), ['w=20', 'h=99', 'h_2=w / 2']);
+  assert.equal(pasted.size.map(print).join(','), 'w,w,h2');
+  assert.deepEqual(b.params.map((q) => `${q.name}=${print(q.expr)}`), ['w=20', 'h=99', 'h2=w / 2']);
   // into the same project: a new object, parameters shared
   const r2 = M.pasteClip(a, clip, a.root);
   assert.equal(a.params.length, 2);

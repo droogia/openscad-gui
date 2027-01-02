@@ -103,11 +103,19 @@ export function dependents(params, name) {
 }
 
 /**
- * The beginning of a name that groups it with others (v004.3): its lowercase letters up to
- * the first capital, digit or `_` — boxWidth, box_depth, box2 and box → box. Null for a
- * name that starts with anything else (M3).
+ * The group of a name (v005.1): what comes before its last `_` — clip_dX, clip_dY → clip;
+ * base_plate_dX → base_plate. Null for a name without one: it is not in a group (dX, M3).
  */
-export const namePrefix = (name) => /^[a-z]+/.exec(name)?.[0] ?? null;
+export function namePrefix(name) {
+  const g = name.slice(0, Math.max(name.lastIndexOf('_'), 0));
+  return /[A-Za-z0-9]/.test(g) ? g : null;
+}
+
+/** A measure as one word, so that it stays after the last `_`: from_top → fromTop. */
+export const oneWord = (t) => t.replace(/(.)_+([A-Za-z0-9])/g, (m, a, b) => a + b.toUpperCase());
+
+/** The k-th of several equal names, in the same group: clip_dX, clip_dX2; box_r1, box_r1v2. */
+export const numbered = (name, k) => `${name}${/\d$/.test(name) ? 'v' : ''}${k}`;
 
 /**
  * The parameters in sections (v004.3): per Customizer group, first the ones alone, then
@@ -174,7 +182,7 @@ function orderOnce(params) {
 
 /** The divider above a section in the .scad: the name of its prefix, or a plain line. */
 export const sectionDivider = (prefix) => `//${prefix ? `${'-'.repeat(13)} ${prefix} ${'-'.repeat(13)}` : '-'.repeat(28)}`;
-export const isSectionDivider = (text) => /^(\/\/)?\s*-{13} [a-z]+ -{13}$/.test(text.trim());
+export const isSectionDivider = (text) => /^(\/\/)?\s*-{13} \w+ -{13}$/.test(text.trim());
 
 /**
  * Parameters gathered by prefix, for display: [{ prefix, params }] in the order of the
