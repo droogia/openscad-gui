@@ -730,7 +730,15 @@ function drawOffer(C, font) {
   const [w, hh] = size();
   ctx.save();
   ctx.strokeStyle = C('--amber'); ctx.lineWidth = 1.5; ctx.setLineDash([2, 5]);
-  if (o.mode === 'cuts') [0, 1].forEach((k) => { if (o.on[k]) for (const c of g.cuts[k].at) { const [x, y] = toScreen([c, c]); ctx.beginPath(); if (k) { ctx.moveTo(0, y); ctx.lineTo(w, y); } else { ctx.moveTo(x, 0); ctx.lineTo(x, hh); } ctx.stroke(); } });
+  // the cuts: across the whole profile, or the rectangle only
+  if (o.mode === 'cuts') [0, 1].forEach((k) => {
+    if (!o.on[k]) return;
+    const all = [[-1e6, 1e6]];
+    for (const { c, spans } of partOf(o, k) ? g.cuts[k].part : g.cuts[k].at.map((v) => ({ c: v, spans: all }))) for (const [lo, hi] of spans) {
+      const p = toScreen(k ? [lo, c] : [c, lo]), q = toScreen(k ? [hi, c] : [c, hi]), in_ = ([x, y]) => [Math.min(Math.max(x, 0), w), Math.min(Math.max(y, 0), hh)];
+      ctx.beginPath(); ctx.moveTo(...in_(p)); ctx.lineTo(...in_(q)); ctx.stroke();
+    }
+  });
   ctx.strokeStyle = PURPLE; ctx.lineWidth = 2; ctx.setLineDash([9, 5]);
   for (const P of g.paths) { ctx.beginPath(); P.map(toScreen).forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke(); }
   ctx.font = `bold ${Math.round(font * 0.9)}px ${C('--sans')}`;
@@ -753,7 +761,7 @@ function offerName(t, base) {
 function openOffer(t, mode) {
   const old = st.offer && st.offer.key === imageKey(t) ? st.offer : null;
   st.offer = { key: imageKey(t), mode, on: [true, true], names: old?.names || [offerName(t, 'deltaX'), offerName(t, 'deltaY'), offerName(t, 'deltaR')],
-    side: old?.side || ['up', 'up'], times: ['1', '1', '1'], radius: false, slanted: true, rounds: old?.rounds || false, trial: app.prefs.profileTrial || 5, ghost: null };
+    side: old?.side || ['up', 'up'], times: ['1', '1', '1'], radius: false, slanted: true, rounds: old?.rounds || false, part: [false, false], trial: [...(app.prefs.profileTrials || [5, 5, 5])], ghost: null };
   if (mode === 'points') st.offer.on = [true, false];
 }
 
@@ -768,6 +776,9 @@ function cutsNow(t) {
   return [0, 1].map((k) => ST.cutsOf(st.rects, V, paths, k));
 }
 
+/** Does axis k open only the lines inside the rectangles? (only when there are others, and it can) */
+const partOf = (o, k) => o.part[k] && o.cuts[k].outside > 0 && o.cuts[k].part.length > 0;
+
 /** Do what the card says in project `p`. Returns what stretch() does, or a count of values. */
 function doOffer(p, t, o) {
   if (o.mode === 'points') {
@@ -775,7 +786,7 @@ function doOffer(p, t, o) {
     return { count: ST.addToPoints(p, listIn(p, t), selection(), { x: at(0), y: at(1), r: o.radius ? { name: o.names[2], times: app.ev(parse(o.times[2])) } : null }) };
   }
   const pr = t.kind === 'profile' ? M.findProfile(p, t.name) : M.find(p, t.id).node;
-  return ST.stretch(p, pr, st.rects, [0, 1].map((k) => (o.on[k] && o.cuts[k].at.length ? { name: o.names[k], side: o.side[k] } : null)), { slanted: o.slanted, rounds: o.rounds });
+  return ST.stretch(p, pr, st.rects, [0, 1].map((k) => (o.on[k] && o.cuts[k].at.length ? { name: o.names[k], side: o.side[k], part: partOf(o, k) } : null)), { slanted: o.slanted, rounds: o.rounds });
 }
 
 /** Why the card cannot be applied, or ''. */
@@ -803,8 +814,10 @@ function makeGhost(t, o) {
     const lists = allLists(p, t), ev0 = M.evaluator(p);
     const at0 = lists.map((l) => values(l, ev0));
     o.ghost.marks = lists.flatMap((l, j) => l.map((pt, i) => [pt, ...(at0[j][i] || [0, 0]), before[j].includes(JSON.stringify(pt))])).filter((x) => !x[3]);
-    const names = new Set([0, 1, 2].filter((i) => (i < 2 ? o.on[i] : o.mode === 'points' && o.radius)).map((i) => o.names[i]));
-    for (const q of p.params) if (names.has(q.name)) q.expr = num(round6(ev0({ t: 'var', name: q.name }) + o.trial));
+    // (one name on two rows: the first value that is not 0)
+    const trial = new Map();
+    for (const i of [0, 1, 2]) if ((i < 2 ? o.on[i] && (o.mode === 'points' || o.cuts[i].at.length) : o.mode === 'points' && o.radius) && !trial.get(o.names[i])) trial.set(o.names[i], o.trial[i]);
+    for (const q of p.params) if (trial.has(q.name)) q.expr = num(round6(ev0({ t: 'var', name: q.name }) + trial.get(q.name)));
     const ev = M.evaluator(p), pr = t.kind === 'profile' ? M.findProfile(p, t.name) : { points: listIn(p, t) };
     o.ghost.paths = M.profilePaths(pr, ev);
     const size = (ps) => [0, 1].map((k) => { const v = ps.flat().map((q) => q[k]); return fmt(Math.max(...v) - Math.min(...v)); }).join(' × ');
@@ -856,11 +869,16 @@ function offerCard(t) {
     if (q) { try { now = `exists, = ${fmt(app.ev({ t: 'var', name: q.name }))}`; } catch { now = 'exists'; } }
     return [inp, h('small', { text: on ? now : '' })];
   };
+  const trialOf = (i) => {
+    const inp = h('input', { type: 'text', class: 'pe-times', value: String(o.trial[i]), title: 'Only for the dashed outline (0: not shown); the parameter itself does not change' });
+    inp.addEventListener('change', () => { const v = Number(inp.value.replace(',', '.')); if (Number.isFinite(v)) { o.trial[i] = v; setPref('profileTrials', o.trial.map((x) => x || 5)); } again(); });
+    return h('span', { class: 'pe-trial' }, 'preview', inp, 'mm');
+  };
   const row = (k) => {
     const cuts = o.cuts[k], can = points || cuts.at.length > 0, on = can && o.on[k], A = 'XY'[k];
     const tick = h('input', { type: 'checkbox', checked: on ? true : null, disabled: can ? null : true });
     tick.addEventListener('change', () => { o.on[k] = tick.checked; again(); });
-    let how;
+    let how, only = null;
     if (points) {
       how = h('input', { type: 'text', class: 'pe-times', value: o.times[k], disabled: on ? null : true, title: 'How many times it is added: 1, 2, 1/2, -1…' });
       how.addEventListener('change', () => { o.times[k] = how.value.trim() || '1'; again(); });
@@ -869,13 +887,26 @@ function offerCard(t) {
       how = h('select', { disabled: on ? null : true, title: 'Which side moves; the other stays where it is' },
         [['up', far], ['down', near], ['both', 'both ways']].map(([v, l]) => h('option', { value: v, selected: o.side[k] === v ? 'selected' : null }, l)));
       how.addEventListener('change', () => { o.side[k] = how.value; again(); });
+      const able = on && cuts.outside > 0 && cuts.part.length > 0;
+      const c = h('input', { type: 'checkbox', checked: partOf(o, k) ? true : null, disabled: able ? null : true });
+      c.addEventListener('change', () => {
+        o.part[k] = c.checked;
+        // an arm of its own: its own parameter, and the smaller part moves
+        if (c.checked && app.project.params.some((q) => q.name === o.names[k])) { o.whole = { ...o.whole, [k]: o.names[k] }; o.names[k] = M.freeName(app.project, o.names[k]); } else if (!c.checked) o.names[k] = o.whole?.[k] || o.names[k];
+        o.side[k] = c.checked ? ST.smallerSide(cuts.part, allLists(app.project, t).map((l) => values(l, evOf(t))), k) : 'up';
+        again();
+      });
+      only = h('label', { class: `pe-tick pe-only${able ? '' : ' off'}`, title: able ? 'The other lines at the same height or width stay as they are: the part beyond the rectangle moves in one piece'
+        : !cuts.outside ? 'The rectangle crosses all the lines there are at that place' : 'The rectangle must cross both sides of an arm: one line alone cannot get longer in a closed outline' }, c, 'only the lines in the rectangle');
       if (two) how.title += `. ${cuts.at.length} cuts: each one opens by the parameter`;
     }
     const text = points ? `to ${A}` : `longer in ${A}`;
     return h('div', { class: `pe-offer-row${can ? '' : ' off'}` },
       h('label', { class: 'pe-tick', title: can ? '' : `No line of the outline is cut ${k ? 'from below or above' : 'from the left or the right'}` }, tick, text),
-      ...(points && !on ? [] : can ? [points ? null : how, ...nameOf(k, on), points ? h('span', { text: '×' }) : null, points ? how : null] : [h('small', { text: 'no cut' })]),
-      !points && can && cuts.outside ? h('div', { class: 'note', text: `The cut goes on beyond the rectangle: ${cuts.outside} more line${cuts.outside > 1 ? 's get' : ' gets'} longer with it.` }) : null);
+      ...(points && !on ? [] : can ? [points ? null : how, ...nameOf(k, on), points ? h('span', { text: '×' }) : null, points ? how : null, on ? trialOf(k) : null] : [h('small', { text: 'no cut' })]),
+      can ? only : null,
+      !points && on && partOf(o, k) && cuts.bad ? h('div', { class: 'note', text: `${cuts.bad} cut${cuts.bad > 1 ? 's' : ''} left out: one side of an arm alone.` }) : null,
+      !points && on && cuts.outside && !partOf(o, k) ? h('div', { class: 'note', text: `The cut goes on beyond the rectangle: ${cuts.outside} more line${cuts.outside > 1 ? 's get' : ' gets'} longer with it.` }) : null);
   };
   const box = h('div', { class: 'pe-offer' });
   box.addEventListener('pointerdown', () => { st.pressed = true; window.addEventListener('pointerup', () => { st.pressed = false; }, { once: true }); }, true);
@@ -891,15 +922,13 @@ function offerCard(t) {
     tick.addEventListener('change', () => { o.radius = tick.checked; again(); });
     const tm = h('input', { type: 'text', class: 'pe-times', value: o.times[2], disabled: o.radius ? null : true, title: 'How many times it is added to the radius' });
     tm.addEventListener('change', () => { o.times[2] = tm.value.trim() || '1'; again(); });
-    box.append(h('div', { class: `pe-offer-row${round ? '' : ' off'}` }, h('label', { class: 'pe-tick' }, tick, 'to the radius'), ...(o.radius ? [...nameOf(2, true), h('span', { text: '×' }), tm] : round ? [] : [h('small', { text: 'no round point' })])));
+    box.append(h('div', { class: `pe-offer-row${round ? '' : ' off'}` }, h('label', { class: 'pe-tick' }, tick, 'to the radius'), ...(o.radius ? [...nameOf(2, true), h('span', { text: '×' }), tm, trialOf(2)] : round ? [] : [h('small', { text: 'no round point' })])));
   } else {
     const opt = (key, label, title, off) => { const c = h('input', { type: 'checkbox', checked: o[key] && !off ? true : null, disabled: off ? true : null }); c.addEventListener('change', () => { o[key] = c.checked; again(); }); return h('label', { class: `pe-tick${off ? ' off' : ''}`, title }, c, label); };
     box.append(h('div', { class: 'pe-offer-row' }, opt('rounds', 'keep round ends round', 'Where two arcs meet, as at the end of a slot, their radius grows with the width; without it, a straight piece opens between them', !g.did?.full)),
       h('div', { class: 'pe-offer-row' }, opt('slanted', 'slanted lines keep their slope', 'Two points are added where a slanted line is cut, and a straight piece opens between them; without them the line changes slope', !(g.did?.added || (!o.slanted && !g.error)))));
   }
-  const trial = h('input', { type: 'text', class: 'pe-times', value: String(o.trial), title: 'Only for the dashed outline: the parameter itself starts at 0' });
-  trial.addEventListener('change', () => { const v = Number(trial.value); if (Number.isFinite(v)) { o.trial = v; setPref('profileTrial', v || 5); } again(); });
-  box.append(h('div', { class: 'pe-offer-row' }, h('span', { text: 'Preview with' }), trial, h('span', { text: 'mm' }), h('small', { text: g.error ? '' : `dashed: ${g.size} mm` })));
+  box.append(h('div', { class: 'pe-offer-row' }, h('small', { text: g.error ? '' : `dashed: ${g.size} mm` })));
   if (g.error) box.append(h('div', { class: 'note bad', text: g.error }));
   const other = points ? null : h('button', { disabled: n ? null : true, title: 'Add a parameter to the selected points instead, without cuts', onclick: () => { openOffer(t, 'points'); again(); } }, `Selected points (${n})…`);
   box.append(h('div', { class: 'pe-offer-row pe-offer-end' }, h('button', { class: 'primary', disabled: g.error ? true : null, onclick: () => applyOffer(t) }, points ? 'Add' : 'Stretch'), close, other));

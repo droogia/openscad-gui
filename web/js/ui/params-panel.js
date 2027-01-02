@@ -402,10 +402,12 @@ function paramRow(app, q, ev) {
   if (q.custom && q.custom.type === 'range' && shown.t === 'num') {
     const c = q.custom;
     const slider = h('input', { type: 'range', min: c.min, max: c.max, step: c.step || 1, value: shown.v, class: 'pslider' });
+    // where 0 is, when the range has both signs (v005.1); the knob is 16 px wide
+    const zero = c.min < 0 && c.max > 0 ? h('span', { class: 'pslider-0', title: '0', style: `left: calc(8px + (100% - 16px) * ${-c.min / (c.max - c.min)})` }) : null;
     const show = h('span', { class: 'pslider-v', text: formatNumber(shown.v) });
     slider.addEventListener('input', () => { show.textContent = formatNumber(Number(slider.value)); });
     slider.addEventListener('change', () => setValueExprDirect(app, q, num(Number(slider.value))));
-    rows.push(h('tr', { class: 'srow' }, h('td'), h('td', { class: 'ty', text: customizerComment(q) }), h('td', { colspan: 2 }, slider), h('td', { colspan: 4 }, show)));
+    rows.push(h('tr', { class: 'srow' }, h('td'), h('td', { class: 'ty', text: customizerComment(q) }), h('td', { colspan: 2 }, h('div', { class: 'pslider-box' }, zero, slider)), h('td', { colspan: 4 }, show)));
   }
   // a drop-down list (numbers or texts), as the Customizer shows it
   if (q.custom && q.custom.type === 'list' && (shown.t === 'num' || shown.t === 'str')) {

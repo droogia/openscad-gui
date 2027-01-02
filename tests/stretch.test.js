@@ -6,7 +6,7 @@ import * as CV from '../web/js/core/curves.js';
 import { num, parse, print } from '../web/js/core/expr.js';
 import { generate } from '../web/js/core/codegen.js';
 import { importScad } from '../web/js/core/scadimport.js';
-import { addTerm, addToPoints, cutsOf, stretch } from '../web/js/core/stretch.js';
+import { addTerm, addToPoints, cutsOf, smallerSide, stretch } from '../web/js/core/stretch.js';
 
 // a clip: an S of two rounded loops, 42 × 14 (x, y, radius)
 const CLIP = [[0, 0, 7], [17, 0, 1], [17, 2, 1], [2, 2, 5], [2, 12, 5], [20, 12, 2], [20, 0, 4], [42, 0, 7], [42, 14, 7], [25, 14, 1], [25, 12, 1], [40, 12, 5], [40, 2, 5], [22, 2, 2], [22, 14, 4], [0, 14, 7]];
@@ -143,4 +143,65 @@ test('a parameter of a curved profile is renamed, counted, and blocks a library'
   assert.equal(print(prof(p).points[8][1]), '14 + tall');
   const needs = M.moduleNeeds(p, p.root[0]);
   assert.match(JSON.stringify(needs), /curves with parameters/);
+});
+
+test('uneven: only the lines in the rectangle; the rest stays', () => {
+  const V = [CLIP.map(([x, y]) => [x, y])], rect = [[[25, 3.4], [50, 19]]];
+  const p = project(), before = shape(p), drawn = M.profilePaths(prof(p), M.evaluator(p));
+  const c = cutsOf(rect, V, drawn, 1);
+  assert.deepEqual([c.at.length, c.outside, c.part.length, c.bad], [1, 4, 1, 0]);
+  stretch(p, prof(p), rect, [null, { ...Y, part: true }]);
+  assert.deepEqual(prof(p).points.map((q, i) => (M.isParametric(q) ? i + 1 : 0)).filter(Boolean), [9, 10, 11, 12]);
+  assert.deepEqual(shape(p), before);
+  set(p, 'deltaY', 6);
+  assert.deepEqual(shape(p).slice(0, 2), [42, 20]);
+  assert.ok(Math.abs(shape(p)[2] - before[2] - 12) < 0.01);  // an arm 2 wide, 6 longer
+  // moved the other way: all but that arm goes down
+  const q = project();
+  stretch(q, prof(q), rect, [null, { ...Y, side: 'down', part: true }]);
+  assert.equal(prof(q).points.filter(M.isParametric).length, 12);
+  assert.equal(smallerSide(c.part, V, 1), 'up');
+});
+
+test('uneven: a comb, with holes; what cannot open alone', () => {
+  // two teeth, 10 wide, on a bar; a hole in each, and a rectangle around the right one only
+  const comb = [[0, 0], [40, 0], [40, 30], [30, 30], [30, 10], [10, 10], [10, 30], [0, 30]];
+  const hole = (x, y) => [[x, y], [x + 4, y], [x + 4, y + 4], [x, y + 4]];
+  const p = project(comb, [hole(33, 22), hole(3, 22), hole(33, 3)]), rect = [[[25, 15], [45, 40]]];
+  stretch(p, prof(p), rect, [null, { ...Y, part: true }]);
+  const moved = (l) => l.filter(M.isParametric).length;
+  assert.equal(moved(prof(p).points), 2);
+  assert.deepEqual(prof(p).holes.map((h) => moved(h.points)), [4, 0, 0]);   // the hole in the tooth goes with it
+  set(p, 'deltaY', 5);
+  assert.deepEqual(shape(p), [40, 35, 850]);
+  // both teeth, one rectangle each: the same as all the lines
+  const both = cutsOf([...rect, [[-5, 15], [15, 40]]], [comb], [comb], 1);
+  assert.deepEqual([both.at.length, both.outside, both.part[0].edges.size], [1, 0, 4]);
+  // one line of a tooth cannot get longer alone
+  const one = cutsOf([[[35, 15], [45, 40]]], [comb], [comb], 1);
+  assert.deepEqual([one.at.length, one.outside, one.part.length, one.bad], [1, 3, 0, 1]);
+  // a hole alone: a longer slot in the same outline
+  const s = project([[0, 0], [40, 0], [40, 30], [0, 30]], [[[10, 10], [20, 10], [20, 20], [10, 20]]]);
+  stretch(s, prof(s), [[[5, 15], [25, 25]]], [null, { ...Y, part: true }]);
+  assert.deepEqual([moved(prof(s).points), moved(prof(s).holes[0].points)], [0, 2]);
+});
+
+test('uneven: a slanted arm keeps its slope', () => {
+  const p = project([[0, 0], [40, 0], [50, 30], [40, 30], [30, 10], [10, 10], [10, 30], [0, 30]]);
+  const r = stretch(p, prof(p), [[[22, 20], [60, 40]]], [null, { ...Y, part: true }]);
+  assert.equal(r.added, 4);
+  const before = shape(p);
+  set(p, 'deltaY', 5);
+  assert.equal(shape(p)[1], 35);
+  assert.ok(shape(p)[2] > before[2]);
+  assert.deepEqual(prof(p).points.slice(-2).map((q) => print(q[1])), ['30', '30']);
+});
+
+test('stretch: both directions at once, with two new parameters', () => {
+  const p = project(), before = shape(p);
+  stretch(p, prof(p), [[[-3, -8], [30, 8.7]]], [X, Y]);
+  assert.deepEqual(p.params.map((q) => q.name), ['deltaX', 'deltaY']);
+  assert.deepEqual(shape(p), before);
+  set(p, 'deltaX', 5); set(p, 'deltaY', 4);
+  assert.deepEqual(shape(p).slice(0, 2), [47, 18]);
 });

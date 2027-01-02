@@ -330,7 +330,9 @@ textarea.manual::selection { background: rgba(121, 192, 255, .35); color: transp
 
 .ptable button.x.on { color: var(--acid); border-color: var(--acid-dim); }
 .ptable tr.srow td { padding-top: 0; }
-.ptable .pslider { width: 100%; accent-color: var(--acid); }
+.pslider-box { position: relative; display: flex; align-items: center; }
+.pslider-0 { position: absolute; top: 50%; width: 2px; height: 20px; transform: translate(-1px, -50%); background: var(--dim); opacity: .75; pointer-events: none; }
+.ptable .pslider { position: relative; margin: 2px 0; width: 100%; accent-color: var(--acid); }
 .ptable .pslider-v { font-family: var(--mono); font-size: .85em; color: var(--acid); }
 .ptable .plist { width: 100%; }
 
@@ -605,6 +607,8 @@ button.small { padding: 1px 8px; margin-left: 6px; }
 .pe-offer-row.off, .pe-tick.off { opacity: .5; }
 .pe-offer-row .note { flex-basis: 100%; margin: 0; }
 .pe-offer-row small { color: var(--dim); }
+.pe-only { flex-basis: 100%; }
+.pe-trial { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); }
 .pe-tick { display: inline-flex; align-items: center; gap: 6px; }
 .pe-r.wide { flex: 1 1 11em; color: var(--cyan); }
 .pe-offer input.pe-name { width: 8.5em; font-family: var(--mono); }
