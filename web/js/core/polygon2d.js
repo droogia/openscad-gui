@@ -22,15 +22,18 @@ export function segmentsCross(a, b, c, d, eps = 1e-9) {
 
 /**
  * Edges of a closed outline that cross each other: [[i, j], …] where edge i runs from
- * point i to point i + 1. Neighbouring edges (sharing a point) are not compared.
+ * point i to point i + 1. Neighbouring edges (sharing a point) are not compared, also when
+ * several points are at that place (a stretch that is at 0).
  */
-export function crossings(pts) {
-  const n = pts.length, out = [];
+export function crossings(all) {
+  const far = (a, b) => Math.abs(a[0] - b[0]) > 1e-9 || Math.abs(a[1] - b[1]) > 1e-9;
+  const at = all.map((_, i) => i).filter((i) => far(all[i], all[(i + 1) % all.length])); // the last of them
+  const pts = at.map((i) => all[i]), n = pts.length, out = [];
   if (n < 4) return out;
   for (let i = 0; i < n; i++) {
     for (let j = i + 2; j < n; j++) {
       if (i === 0 && j === n - 1) continue; // they share point 0
-      if (segmentsCross(pts[i], pts[(i + 1) % n], pts[j], pts[(j + 1) % n])) out.push([i, j]);
+      if (segmentsCross(pts[i], pts[(i + 1) % n], pts[j], pts[(j + 1) % n])) out.push([at[i], at[j]]);
     }
   }
   return out;

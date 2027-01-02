@@ -1,5 +1,5 @@
-// The box that opens over a value field of Properties and the Customizer while it is edited
-// (v005.1). The field itself stays as it is: the box gives it the new text and tells it that
+// The box that opens over a value field while it is edited (v005.1): in Properties, the
+// Customizer, the panel of the Profile tab and the dialogs. The field itself stays as it is: the box gives it the new text and tells it that
 // it changed, so everything that happened on a change still does.
 //   short text: in the place of the field; longer: up to the right side of the panel, then as
 //   wide as the panel, on several lines
@@ -12,10 +12,10 @@ import * as M from '../core/model.js';
 import { h } from './dom.js';
 import { app } from './state.js';
 
-const PANELS = ['props', 'params'];
-const FIELDS = PANELS.map((p) => `#${p} input[list="param-names"]:not(:disabled), #${p} input[data-insert]:not(:disabled)`).join(', ');
+const PANELS = ['#props', '#params', '.pe-side', '.modal'];
+const FIELDS = PANELS.map((p) => `${p} input[list="param-names"]:not(:disabled), ${p} input[data-insert]:not(:disabled)`).join(', ');
 
-/** What the box must know of a field: { ev, scope, own, check }, see checkExpr. */
+/** What the box must know of a field: { ev, scope, own, check }, see checkExpr; label; enter(): when it opens. */
 export const valueField = (input, info) => { input.ve = info; return input; };
 
 const show = (v) => (typeof v === 'number' ? String(+v.toFixed(4)) : typeof v === 'boolean' ? String(v) : typeof v === 'string' ? `"${v}"` : Array.isArray(v) ? `[${v.map(show).join(', ')}]` : String(v));
@@ -64,7 +64,7 @@ export function suggest(names, word) {
 
 let S = null; // { input, panel, old, text: the textarea, foot, list, names: shown, at: chosen }
 
-const panelOf = (input) => input.closest(PANELS.map((p) => `#${p}`).join(', '));
+const panelOf = (input) => input.closest(PANELS.join(', '));
 const fieldsOf = (panel) => [...panel.querySelectorAll(FIELDS)];
 const checkOf = (text) => {
   const { input } = S, i = input.ve || {};
@@ -77,17 +77,18 @@ const checkOf = (text) => {
 function open(input, caret = null) {
   if (S) close(true);
   if (!input.isConnected) return;
+  input.ve?.enter?.();
   const panel = panelOf(input);
   const text = h('textarea', { class: 've-text', rows: '1', spellcheck: 'false', wrap: 'soft', 'data-panel': panel.id });
   for (const k of ['param', 'key']) if (input.dataset[k]) text.dataset[k] = input.dataset[k];
   text.value = input.value;
-  const label = input.dataset.param || input.closest('.prop')?.querySelector('label')?.textContent || input.closest('tr')?.querySelector('.ty')?.textContent || '';
+  const label = input.ve?.label || input.dataset.param || input.closest('.prop')?.querySelector('label')?.textContent || input.closest('tr')?.querySelector('.ty')?.textContent || (input.previousElementSibling?.tagName === 'LABEL' ? input.previousElementSibling.textContent : '');
   const S_ = { input, panel, index: fieldsOf(panel).indexOf(input), owner: app.primary, old: input.value, text, label, names: [], at: -1,
     out: h('span', { class: 've-out' }), list: h('div', { class: 've-list', hidden: true }) };
   S_.box = h('div', { class: 've-box' }, text, h('div', { class: 've-foot' }, h('span', { class: 've-label', text: label }), S_.out), S_.list);
   S = S_;
   document.body.append(S.box);
-  text.addEventListener('input', () => { if (/\n/.test(text.value)) { const k = text.selectionStart; text.value = text.value.replace(/\s*\n\s*/g, ' '); text.setSelectionRange(k, k); } names(); update(); });
+  text.addEventListener('input', () => { if (/\n/.test(text.value)) { const k = text.selectionStart; text.value = text.value.replace(/\s*\n\s*/g, ' '); text.setSelectionRange(k, k); } names(); update(); live(text.value); });
   text.addEventListener('keydown', onKey);
   text.addEventListener('blur', () => { if (S === S_ && document.hasFocus()) close(true); }); // (not when another window comes in front)
   S.box.addEventListener('mousedown', (e) => { if (e.target !== text) e.preventDefault(); });
@@ -167,8 +168,24 @@ function onKey(e) {
   }
   if (k === ' ' && e.ctrlKey) { stop(); names(true); return; }
   if ((k === 'Enter' || k === 'Tab') && S.at >= 0) { stop(); take(); return; }
-  if (k === 'Enter') { stop(); if (!S.bad) close(true); return; }
+  if (k === 'Enter') {
+    stop();
+    if (S.bad) return;
+    const { input, panel } = S;
+    close(true);
+    // in a dialog Enter is its OK too; when it is not accepted, the field stays open
+    if (panel.matches('.modal') && input.isConnected) { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); if (input.isConnected) open(input); }
+    return;
+  }
   if (k === 'Tab') { stop(); if (!S.bad) next(e.shiftKey ? -1 : 1); }
+}
+
+/** A dialog shows what comes out while one types: its field gets the text at once. */
+function live(t) {
+  const { input, panel } = S;
+  if (!panel.matches('.modal')) return;
+  input.value = t;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 /** Apply, then the field after (or before) this one. */
@@ -177,7 +194,7 @@ async function next(d) {
   close(true);
   // (a name that is not defined yet opens a question first)
   await new Promise((r) => setTimeout(r, 0));
-  if (document.querySelector('.modal-bg') || app.primary !== owner) return;
+  if ((!panel.matches('.modal') && document.querySelector('.modal-bg')) || app.primary !== owner) return;
   const to = fieldsOf(panel)[index + d];
   if (to) { to.scrollIntoView({ block: 'nearest' }); open(to); }
 }
@@ -186,6 +203,7 @@ async function next(d) {
 export function close(apply) {
   if (!S) return false;
   const { input, old, text, box } = S, now = text.value.trim();
+  if (!apply) live(old);
   S = null; // (what follows may draw the panels again)
   box.remove();
   if (apply && now !== old.trim() && input.isConnected) {
@@ -199,7 +217,7 @@ export function close(apply) {
 export function valueAfterRefresh() {
   if (!S || S.input.isConnected) return;
   const at = S.input.dataset, same = fieldsOf(S.panel), now = at.param ? same.find((x) => x.dataset.param === at.param) : S.owner === app.primary || S.panel.id === 'params' ? same[S.index] : null;
-  if (!now || now.dataset.key !== at.key) { close(false); return; }
+  if (!now || now.dataset.key !== at.key || now.dataset.i !== at.i) { close(false); return; }
   S.input = now;
   update();
 }

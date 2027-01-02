@@ -85,11 +85,11 @@ app.refresh = function refresh() {
   renderTree($('tree'), app);
   renderProps($('props'), app);
   renderParams($('params'), app);
-  valueAfterRefresh();
   renderSource($('source'), app);
   renderMessages();
   if ($('deps-page').classList.contains('active')) renderDeps($('deps-page'), app);
   if ($('profile-page').classList.contains('active')) renderProfileEditor();
+  valueAfterRefresh();
   app.viewport.update(app.scene, app.selection, gizmoTarget());
   measuresAfterChange();
   rebuildAfterChange();

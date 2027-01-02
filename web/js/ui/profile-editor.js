@@ -26,6 +26,7 @@ import { namePrefix } from '../core/params.js';
 import { shellProfile } from '../core/shell.js';
 import { $, app } from './state.js';
 import { resizer, setPref } from './layout.js';
+import { checkExpr, valueField } from './value-editor.js';
 import { changed } from './tools.js';
 import { scheduleAutoWrite } from './files.js';
 import { dirName } from '../core/project.js';
@@ -639,7 +640,7 @@ function tableBox(t, list, vals) {
     const box1 = (k, text, expr, value, change, more = {}) => {
       // (its place is fixed: an expression being edited covers the other values of its line)
       const inp = h('input', { type: 'text', value: text, list: 'param-names', 'data-i': String(i), class: `c${k}${wasThere(expr)}`, style: `grid-row: ${line + 2}`, title: expr && expr.t !== 'num' ? `${print(expr)} = ${value}` : null, ...more });
-      inp.addEventListener('focus', () => { if (st.sel !== i) { clickPoint(i, false); draw(); markRow(); } });
+      valueField(inp, { ev, scope: scopeOf(t), label: `Point ${i + 1} ${['X', 'Y', 'radius'][k]}`, enter: () => { if (st.sel !== i) { clickPoint(i, false); draw(); markRow(); } }, check: k < 2 ? null : radiusCheck(t) });
       inp.addEventListener('change', () => change(inp, inp.value.trim()));
       return inp;
     };
@@ -860,6 +861,8 @@ function makeGhost(t, o) {
     o.ghost.paths = M.profilePaths(pr, ev);
     const size = (ps) => [0, 1].map((k) => { const v = ps.flat().map((q) => q[k]); return fmt(Math.max(...v) - Math.min(...v)); }).join(' × ');
     o.ghost.size = size(o.ghost.paths);
+    const wrong = (ps) => ps.some((q, i) => P2.crossings(q).length || ps.slice(i + 1).some((w) => P2.pathsCross(q, w)));
+    o.ghost.crossed = wrong(o.ghost.paths);
   } catch (e) { o.ghost.error = e.message; }
 }
 
@@ -947,11 +950,18 @@ function offerCard(t) {
       check(o.rounds && !noRound, noRound, 'Where two arcs meet, as at the end of a slot, their radius grows with the width; without it, a straight piece opens between them', 'keep round ends round', (v) => { o.rounds = v; }),
       check(o.slanted && !noSlant, noSlant, 'Two points are added where a slanted line is cut, and a straight piece opens between them; without them the line changes slope', 'slanted lines keep their slope', (v) => { o.slanted = v; })));
   }
-  box.append(h('div', { class: `pe-state${g.error ? ' bad' : ''}`, title: g.error || '' }, g.error || `dashed: ${g.size} mm`));
+  box.append(h('div', { class: `pe-state${g.error ? ' bad' : g.crossed ? ' note' : ''}`, title: g.error || (g.crossed ? 'With these preview values the lines cross each other. Try other values, or another place for the rectangle.' : '') }, g.error || `dashed: ${g.size} mm${g.crossed ? ' — its lines cross' : ''}`));
   const other = points ? null : h('button', { disabled: n ? null : true, title: 'Add a parameter to the selected points instead, without cuts', onclick: () => { openOffer(t, 'points'); again(); } }, `Points (${n})…`);
   box.append(h('div', { class: 'pe-offer-end' }, h('button', { class: 'primary', disabled: g.error ? true : null, onclick: () => applyOffer(t) }, points ? 'Add' : 'Stretch'), close, other));
   return box;
 }
+
+/** What a text in a radius field gives. */
+const radiusCheck = (t) => (text) => {
+  if (/^(0|s|smooth)$/i.test(text)) return { info: text === '0' ? 'a corner' : 'smooth' };
+  const c = checkExpr(app.project, text, { ev: evOf(t), scope: scopeOf(t) });
+  return c.value !== undefined && !(Number(c.value) > 0) ? { error: 'a radius is greater than 0' } : c;
+};
 
 /** Give the selected points a round whose radius is a number or an expression. */
 function setRadius(t, text, points = selection()) {
@@ -1980,6 +1990,7 @@ function curveSection(t, list) {
     kinds.size > 1 ? h('option', { value: '-', selected: 'selected', disabled: true }, 'mixed') : null,
     [['', 'corner'], ['s', 'smooth'], ['r', 'round']].map(([v, l]) => h('option', { value: v, selected: kinds.size === 1 && kinds.has(v) ? 'selected' : null }, l)));
   const rad = h('input', { type: 'text', value: radii.size === 1 ? String([...radii][0]) : '', placeholder: 'r', class: [...radii].some((x) => typeof x === 'string') ? 'pe-r wide' : 'pe-r', list: 'param-names', title: 'Radius of the rounded corner (mm): a number or an expression', disabled: sel.length ? null : true });
+  valueField(rad, { ev: evOf(t), scope: scopeOf(t), label: 'Radius', check: radiusCheck(t) });
   const apply = () => {
     let v = kind.value;
     if (v === '-') return;

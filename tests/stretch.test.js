@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as M from '../web/js/core/model.js';
+import { crossings } from '../web/js/core/polygon2d.js';
 import * as CV from '../web/js/core/curves.js';
 import { num, parse, print } from '../web/js/core/expr.js';
 import { generate } from '../web/js/core/codegen.js';
@@ -233,4 +234,53 @@ test('the parameters of a profile follow its name', () => {
   assert.deepEqual(own, ['a_dY']);
   M.renameProfile(p, 'a', 'clip'); M.renamePrefix(p, own, 'a', 'clip');
   assert.equal(M.findProfile(p, 'clip').points[0][2], 'r=7 + clip_dY / 2');
+});
+
+// a slanted bar between two tips (v005.1-dev9)
+const BAR = [[0, 0], [3, 2.5], [8, 7.5], [10, 10], [7, 7.5], [2, 2.5]], ACROSS = [[[3.11, 3.04], [7.95, 6.52]]];
+const outline = (p) => M.profilePaths(prof(p), M.evaluator(p))[0];
+
+test('a slanted bar cut in X and Y opens once, and stays a bar', () => {
+  const p = project(BAR), r = stretch(p, prof(p), ACROSS, [X, Y]);
+  assert.equal(r.added, 4);
+  assert.deepEqual(shape(p), [10, 10, 7.5]);
+  assert.equal(crossings(outline(p)).length, 0);           // two points at one place are no crossing
+  for (const [x, y] of [[5, 5], [5, 0], [0, 5], [8, 3], [3, 8]]) {
+    set(p, 'deltaX', x); set(p, 'deltaY', y);
+    assert.deepEqual(shape(p).slice(0, 2), [10 + x, 10 + y]);
+    assert.equal(crossings(outline(p)).length, 0, `${x}, ${y}`);
+  }
+  set(p, 'deltaX', 5); set(p, 'deltaY', 5);
+  assert.equal(shape(p)[2], 12.5);                          // the same width, all along
+});
+
+test('new points follow the parameters that are there already', () => {
+  const p = project(BAR);
+  stretch(p, prof(p), ACROSS, [X, Y]);
+  const r = stretch(p, prof(p), [[[9, 7.6], [9.5, 9.8]]], [{ name: 'e', side: 'up' }, null]);
+  assert.equal(r.added, 4);
+  const fresh = prof(p).points.filter((q) => /^9 /.test(print(q[0])));
+  assert.deepEqual(fresh.map((q) => print(q[0])), ['9 + deltaX', '9 + deltaX + e', '9 + deltaX + e', '9 + deltaX']);
+  assert.ok(fresh.every((q) => /deltaY$/.test(print(q[1]))));
+  set(p, 'deltaX', 4); set(p, 'deltaY', 4); set(p, 'e', 2);
+  assert.deepEqual(shape(p).slice(0, 2), [16, 14]);
+  assert.equal(crossings(outline(p)).length, 0);
+});
+
+test('any outline, any rectangle: with the parameters as they are the shape does not change', () => {
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let t = 0; t < 200; t++) {
+    const n = 4 + Math.floor(rnd() * 7), pts = Array.from({ length: n }, (_, i) => { const a = (i / n) * 2 * Math.PI, r = 5 + rnd() * 10; return [Math.round(r * Math.cos(a) * 10) / 10, Math.round(r * Math.sin(a) * 10) / 10]; });
+    const p = project(pts), side = () => ['up', 'down', 'both'][Math.floor(rnd() * 3)];
+    const rect = () => [[[rnd() * 24 - 12, rnd() * 24 - 12], [rnd() * 24 - 12, rnd() * 24 - 12]]];
+    const before = shape(p);
+    for (let k = 0; k < 2; k++) {
+      stretch(p, prof(p), rect(), [{ name: 'deltaX', side: side(), part: rnd() < 0.3 }, { name: 'deltaY', side: side() }]);
+      const now = shape(p);
+      assert.ok(now.every((v, i) => Math.abs(v - (k ? last[i] : before[i])) < 0.02), `${t}: ${now}`);
+      for (const q of p.params) q.expr = num(Math.round(rnd() * 6));
+      var last = shape(p);
+    }
+  }
 });

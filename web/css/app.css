@@ -623,7 +623,6 @@ button.small { padding: 1px 8px; margin-left: 6px; }
 .pe-points button { padding: 0; }
 .pe-points button.sel { visibility: hidden; } /* the buttons below the table do it; its place stays */
 .pe-points input { width: 100%; box-sizing: border-box; text-overflow: ellipsis; }
-.pe-points input.expr-val:focus { grid-column: 2 / -1; z-index: 2; }
 .pe-acts { display: flex; gap: 6px; margin: 6px 0; }
 .pe-acts button { min-width: 2.4em; white-space: nowrap; }
 .pe-acts button[disabled] { opacity: .4; }
@@ -639,6 +638,7 @@ button.small { padding: 1px 8px; margin-left: 6px; }
 .pe-opts { display: flex; flex-direction: column; gap: 5px; padding: 6px 0; border-top: 1px solid var(--line); }
 .pe-state { height: 1.5em; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pe-state.bad { color: var(--red); }
+.pe-state.note { color: var(--amber); margin: 0; font-size: 1em; }
 .pe-offer-end { display: flex; gap: 8px; margin-top: 4px; white-space: nowrap; }
 .pe-tick { display: inline-flex; align-items: center; gap: 6px; }
 .pe-r.wide { color: var(--cyan); }
@@ -783,13 +783,13 @@ body.busy #viewport canvas { cursor: progress !important; }
 .tip-lines { margin-top: 4px; white-space: pre-wrap; font: .9em/1.4 var(--mono); max-height: 22em; overflow: hidden; }
 
 /* ---------------------------------------------------------------- the box of a value being edited (v005.1) */
-:is(#props, #params) input[list="param-names"] { text-overflow: ellipsis; }
+:is(#props, #params, .pe-side, .modal) input[list="param-names"] { text-overflow: ellipsis; }
 .psets-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prop .wide:has(> .val) { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .prop .wide > .val { flex: 0 0 8em; }
 .prop .wide:has(> .val) > input { flex: 1; min-width: 0; font-family: var(--mono); }
 .prop .wide > button[disabled] { opacity: .4; }
-.ve-box { position: fixed; z-index: 50; }
+.ve-box { position: fixed; z-index: 58; } /* (over a dialog) */
 .ve-text { display: block; width: 100%; box-sizing: border-box; margin: 0; padding: 2px 6px; resize: none; overflow: hidden; border: 1px solid var(--acid); border-radius: 3px 3px 0 0; outline: none; background: #0d120f; color: var(--text); font-family: var(--mono); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ve-foot { display: flex; gap: 10px; min-width: 15em; width: max-content; max-width: 100%; box-sizing: border-box; padding: 2px 7px; border: 1px solid var(--acid); border-top: none; border-radius: 0 0 4px 4px; background: #16201a; font: .92em/1.5 var(--mono); white-space: nowrap; box-shadow: 0 5px 14px rgba(0, 0, 0, .55); }
 .ve-box:not(.wide) .ve-foot { max-width: 30em; }
@@ -804,4 +804,4 @@ body.busy #viewport canvas { cursor: progress !important; }
 .ve-name b { font-weight: normal; color: var(--cyan); }
 .ve-name span { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ve-name:hover, .ve-name.on { background: #24402a; }
-:is(#props, #params) input[list="param-names"]::-webkit-calendar-picker-indicator { display: none !important; } /* (the box has its own list) */
+:is(#props, #params, .pe-side, .modal) input[list="param-names"]::-webkit-calendar-picker-indicator { display: none !important; } /* (the box has its own list) */

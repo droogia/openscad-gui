@@ -4,7 +4,7 @@
 // outline is the same. Rounds keep their radius: the straight piece opens where their arcs
 // meet. Also: a parameter added to chosen points. No DOM.
 
-import { bin, isNum, num, print, variable } from './expr.js';
+import { bin, isNum, num, print, references, variable } from './expr.js';
 import { kindRadius, parseKind, roundKind, roundings } from './curves.js';
 import * as M from './model.js';
 
@@ -178,6 +178,32 @@ function valueNow(p, name, make) {
 /** The paths of a target: a profile's outline and holes, or the one list of an object. */
 const pathsOf = (pr) => [pr.points, ...(pr.holes || []).map((x) => x.points)];
 
+/** What a value holds beside its number, f times: as a sum, or null for nothing. */
+function partOf(e, f = 1) {
+  let out = null;
+  for (const [s, x] of terms(e)) {
+    if (isNum(x)) continue;
+    const name = [...references(x)].find((n) => times(x, n) !== null);
+    if (name) out = addTerm(out || num(0), name, r6(s * f * times(x, name)));
+    else { const y = f === 1 ? x : bin('*', x, num(r6(f))); out = out ? bin(s < 0 ? '-' : '+', out, y) : s < 0 ? { t: 'neg', a: y } : y; }
+  }
+  return out;
+}
+
+/**
+ * The coordinate of a new point, `f` (0…1) of the way from one point to the next, which is at
+ * `value` now: it follows what moves the two (v005.1-dev9: it was a plain number, and stayed
+ * behind when its neighbours moved).
+ */
+function between(a, b, f, value, ev) {
+  const A = partOf(a), B = partOf(b), same = (A ? print(A) : '') === (B ? print(B) : '');
+  let rest = A;
+  if (!same) { const x = partOf(a, 1 - f), y = partOf(b, f); rest = x && y ? bin('+', x, y) : x || y; if (rest) rest = partOf(rest); }
+  if (!rest || isNum(rest)) return num(r6(value));
+  const n = r6(value - ev(rest));
+  return n ? M.addExpr(num(n), rest) : rest;
+}
+
 /**
  * Stretch `pr` ({ points, holes?, res? }, in project `p`: changed in place) at the cuts of
  * `rects`. axes: [x, y], each null or { name, side: 'up' | 'down' | 'both', part };
@@ -185,49 +211,69 @@ const pathsOf = (pr) => [pr.points, ...(pr.holes || []).map((x) => x.points)];
  * straight piece opens in slanted lines too (else they only change slope); rounds: ends that
  * are fully round stay so. Returns { moved: [[path, point, axis, times]], added, full }.
  * The shape does not change, whatever the parameters are now.
+ *
+ * A slanted line cut in X and in Y opens once, in both directions together (v005.1-dev9), half
+ * way between its two cuts: the two sides of a slanted bar open at the same height of the bar,
+ * which gets longer and stays a bar. Opened twice, once per direction, it would become steps.
  */
 export function stretch(p, pr, rects, axes, { slanted = true, rounds = false } = {}) {
   let ev = M.evaluator(p);
-  const out = { moved: [], added: 0, full: 0 };
-  const now = (list) => list.map((pt) => [ev(pt[0]), ev(pt[1])]);
-  const cuts = [0, 1].map((k) => { const x = cutsOf(rects, pathsOf(pr).map(now), M.profilePaths(pr, ev), k); return axes[k]?.part ? x.part : x.at.map((c) => ({ c })); });
-  for (const k of [0, 1]) {
-    if (!axes[k] || !cuts[k].length) continue;
-    const { name, side } = axes[k], C = cuts[k], cur = valueNow(p, name, true);
-    ev = M.evaluator(p); // (with the parameter just added)
-    const move = (e, m) => (m ? addTerm(e, name, m, -m * cur) : e);
-    const byCut = C.map((c) => levelsAt(c, pathsOf(pr).map(now), k)), most = byCut.reduce((v, l) => v + Math.max(...l.flat()), 0);
-    pathsOf(pr).forEach((list, path) => {
-      const V = now(list), n = list.length, level = V.map((_, i) => byCut.reduce((v, l) => v + l[path][i], 0)), T = roundings(M.controlNumbers(list, ev)), next = [], grow = new Map();
-      for (let i = 0; i < n; i++) {
-        const j = (i + 1) % n, a = V[i], b = V[j], L = Math.hypot(b[0] - a[0], b[1] - a[1]), ta = T.fillet[i]?.t || 0, tb = T.fillet[j]?.t || 0;
-        const pt = [...list[i]];
-        const m = share(level[i], most, side);
-        pt[k] = move(pt[k], m);
-        if (m) out.moved.push([path, next.length, k, m]);
-        next.push(pt);
-        pt.was = i;
-        if (level[i] === level[j]) continue;
+  const out = { moved: [], added: 0, full: 0 }, lists = pathsOf(pr), V = lists.map((l) => l.map((pt) => [ev(pt[0]), ev(pt[1])]));
+  const drawn = M.profilePaths(pr, ev);
+  // per direction: the cuts, how many times each point goes past them, and what that does to a value
+  const A = [0, 1].map((k) => {
+    if (!axes[k]) return null;
+    const x = cutsOf(rects, V, drawn, k), C = axes[k].part ? x.part : x.at.map((c) => ({ c }));
+    if (!C.length) return null;
+    const { name, side } = axes[k], cur = valueNow(p, name, true), byCut = C.map((c) => levelsAt(c, V, k));
+    return { C, name, cur, most: byCut.reduce((v, l) => v + Math.max(...l.flat()), 0), side, level: V.map((l, path) => l.map((_, i) => byCut.reduce((v, b) => v + b[path][i], 0))) };
+  });
+  ev = M.evaluator(p); // (with the parameters just added)
+  const both = [0, 1].filter((k) => A[k]);
+  /** Move a point that went past the cuts at[k] times, and note it. */
+  const move = (pt, at, path, i) => {
+    for (const k of both) {
+      const m = share(at[k], A[k].most, A[k].side);
+      if (m) { pt[k] = addTerm(pt[k], A[k].name, m, -m * A[k].cur); out.moved.push([path, i, k, m]); }
+    }
+    return pt;
+  };
+  lists.forEach((list, path) => {
+    const P = V[path], n = list.length, T = roundings(M.controlNumbers(list, ev)), next = [], grow = new Map();
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, a = P[i], b = P[j], L = Math.hypot(b[0] - a[0], b[1] - a[1]), ta = T.fillet[i]?.t || 0, tb = T.fillet[j]?.t || 0;
+      const at = [0, 1].map((k) => (A[k] ? A[k].level[path][i] : 0));
+      next.push({ was: i, pt: move([...list[i]], at, path, next.length) });
+      const opens = []; // where the line opens: { s: how far along it (0…1), d: [in X, in Y] }
+      const found = [0, 1].map((k) => {
+        if (!A[k]) return [];
+        const change = A[k].level[path][j] - at[k];
         if (Math.abs(a[1 - k] - b[1 - k]) < 1e-6) {
           // along the stretch: it just gets longer. Two arcs that meet there leave a straight
           // piece between them; to stay fully round they grow by half of it
-          if (ta && tb && ta + tb > L - 0.02) for (const q of [i, j]) { out.full++; if (!grow.has(q)) grow.set(q, (Math.abs(level[i] - level[j]) / 2) * (T.fillet[q].r / T.fillet[q].t)); }
-          continue;
+          if (change && ta && tb && ta + tb > L - 0.02) for (const q of [i, j]) { out.full++; if (!grow.has(q)) grow.set(q, [k, (Math.abs(change) / 2) * (T.fillet[q].r / T.fillet[q].t)]); }
+          return [];
         }
-        if (!slanted || T.curved(i)) continue;
-        // a slanted line: two points where it is cut, one on each side, so that it keeps its slope
-        let under = level[i];
-        for (const { c, edges } of a[k] < b[k] ? C : [...C].reverse()) {
-          if ((a[k] > c) === (b[k] > c) || (edges && !edges.has(edge(path, i)))) continue;
-          const s = Math.min(Math.max(((c - a[k]) / (b[k] - a[k])) * L, ta), Math.max(L - tb, ta)) / L, q = [0, 1].map((w) => num(r6(a[w] + (b[w] - a[w]) * s)));
-          const pair = [under, under += a[k] < b[k] ? 1 : -1];
-          for (const l of pair) { const x = [...q], m = share(l, most, side); x[k] = move(x[k], m); if (m) out.moved.push([path, next.length, k, m]); next.push(x); out.added++; }
-        }
+        if (!slanted || T.curved(i)) return [];
+        const up = a[k] < b[k];
+        return (up ? A[k].C : [...A[k].C].reverse()).filter(({ c, edges }) => (a[k] > c) !== (b[k] > c) && (!edges || edges.has(edge(path, i))))
+          .map(({ c }) => ({ s: Math.min(Math.max(((c - a[k]) / (b[k] - a[k])) * L, ta), Math.max(L - tb, ta)) / L, d: k ? [0, up ? 1 : -1] : [up ? 1 : -1, 0] }));
+      });
+      const pairs = Math.min(found[0].length, found[1].length);
+      for (let q = 0; q < pairs; q++) opens.push({ s: (found[0][q].s + found[1][q].s) / 2, d: [found[0][q].d[0], found[1][q].d[1]] });
+      opens.push(...found[0].slice(pairs), ...found[1].slice(pairs));
+      // two points at each place, one for each side of it: the line keeps its slope
+      for (const { s, d } of opens.sort((x, y) => x.s - y.s)) {
+        const pt = () => [0, 1].map((w) => between(list[i][w], list[j][w], s, a[w] + (b[w] - a[w]) * s, ev));
+        next.push({ pt: move(pt(), at, path, next.length) });
+        at[0] += d[0]; at[1] += d[1];
+        next.push({ pt: move(pt(), at, path, next.length) });
+        out.added += 2;
       }
-      for (const x of next) { if (rounds && grow.has(x.was)) x[2] = roundKind(addTerm(kindRadius(x[2]), name, r6(grow.get(x.was)), -r6(grow.get(x.was)) * cur)); delete x.was; }
-      list.splice(0, n, ...next);
-    });
-  }
+    }
+    if (rounds) for (const x of next) { const g = grow.get(x.was); if (g) x.pt[2] = roundKind(addTerm(kindRadius(x.pt[2]), A[g[0]].name, r6(g[1]), -r6(g[1]) * A[g[0]].cur)); }
+    list.splice(0, n, ...next.map((x) => x.pt));
+  });
   return out;
 }
 
