@@ -2,7 +2,7 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v005.1-dev7';
+export const APP_VERSION = 'v005.1-dev8';
 export const DEFAULT_PREFS = {
   ghostColor: '#ff4040',  // the transparent parts a difference subtracts
   ghostOff: false,        // hidden for now (G), keeping the slider's value
@@ -58,7 +58,7 @@ export const DEFAULT_PREFS = {
   rebuildLoops: true,     // … the round holes found: equal ones as loops
   templateOpacity: 0.3,   // how visible an STL template is
   loopOrder: 'zyx',       // nested loops: the outermost first — z, y, x (k, j, i) or x, y, z (i, j, k)
-  layouts: {}, // per tab (viewport, deps, profile, profile3d): left, right (columns), tree, msg, params (heights), pe, check, split (Profile tab)
+  layouts: {}, // per tab, and with -window for a window that is not maximized (viewport, deps, profile, profile3d): left, right (columns), tree, msg, params (heights), pe, check, split (Profile tab)
 };
 export const $ = (id) => document.getElementById(id);
 export const app = {

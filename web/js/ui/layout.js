@@ -70,12 +70,14 @@ function layoutKey() {
   const tab = document.querySelector('.tab.active')?.dataset.tab;
   return tab === 'deps' ? 'deps' : tab === 'profile' ? (app.prefs.profileSplit ? 'profile3d' : 'profile') : 'viewport';
 }
-const sizes = () => app.prefs.layouts?.[layoutKey()] || app.prefs.layout || {};
+// (a window that is not maximized has sizes of its own; until one is set, those of the other)
+const sizeKey = () => `${layoutKey()}${app.windowed ? '-window' : ''}`;
+const sizes = () => app.prefs.layouts?.[sizeKey()] || app.prefs.layouts?.[layoutKey()] || app.prefs.layout || {};
 /** Set one size of the tab shown (null: the default again). */
 export function setSize(key, v, keep = true) {
   const L = { ...sizes() };
   if (v == null) delete L[key]; else L[key] = Math.round(v);
-  app.prefs.layouts = { ...(app.prefs.layouts || {}), [layoutKey()]: L };
+  app.prefs.layouts = { ...(app.prefs.layouts || {}), [sizeKey()]: L };
   applyLayout();
   if (keep) saveSizes();
 }

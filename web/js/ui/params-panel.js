@@ -13,6 +13,7 @@ import { scheduleFoldsWrite } from './files.js';
 import { customizerComment, parseListItems, profileLines } from '../core/codegen.js';
 import { formatNumber } from '../core/expr.js';
 import { app } from './state.js';
+import { checkExpr, valueField } from './value-editor.js';
 
 const fmt = (v) => (typeof v === 'number' ? String(+v.toFixed(6)) : typeof v === 'string' ? `"${v}"` : String(v));
 const kindOf = (v) => (typeof v === 'string' ? 'text' : typeof v === 'boolean' ? 'true/false' : 'number');
@@ -57,6 +58,14 @@ function topCommas(text) {
   return false;
 }
 
+/** A parameter may hold a number, a text, true or false. */
+const anyValue = (e) => M.valueOf(app.project, e);
+
+/** What a value typed for a parameter set gives. */
+function setCheck(app, q, text) {
+  try { const e = setInput(q, text); return { value: `${print(e)}, in this set` }; } catch (err) { return { error: err.message }; }
+}
+
 /** Change a parameter's value: in the selected set, or its default (the .scad). */
 function changeValue(app, q, text) {
   const set = M.activeSet(app.project);
@@ -75,6 +84,10 @@ function setValueExprDirect(app, q, e) {
   else app.commit(`Change ${q.name}`, (p) => { p.params.find((x) => x.name === q.name).expr = e; });
 }
 
+/** The widths of the columns: fixed, so that no text moves them (v005.1). */
+const COLS = { p: [2.4, '28%', null, 4.6, 3.9, 4.4, 2.2, 2.2], q: ['31%', null, 4.6, 3.9, 4.4, 2.2, 2.2], f: ['36%', null, 4.6, 2.5, 2.5, 2.5] };
+const cols = (k) => h('colgroup', {}, COLS[k].map((w) => h('col', { style: w ? `width: ${typeof w === 'number' ? `${w}em` : w}` : null })));
+
 export function renderParams(el, app) {
   const { project, scene } = app;
   const ev = scene.evaluated;
@@ -84,7 +97,7 @@ export function renderParams(el, app) {
   // v004.0: the Customizer — Quality (folded), then the parameters, then the profiles
   const qtable = h('table', { class: 'ptable quality' });
   const qbody = h('tbody');
-  qtable.append(qbody);
+  qtable.append(cols('q'), qbody);
   // global $fn, $fa, $fs
   // (v004.0: folded by default — set at the start of a project, then left alone)
   const qOpen = !!app.prefs.qualityOpen;
@@ -97,6 +110,7 @@ export function renderParams(el, app) {
     const eff = M.effectiveGlobal(project, k);
     const inSet = !!(set && `$${k}` in set.values);
     const input = h('input', { type: 'text', value: eff ? print(eff) : '', placeholder: 'OpenSCAD default', list: 'param-names', class: inSet ? 'setval' : null });
+    valueField(input, inSet ? { check: (t) => setCheck(app, null, t) } : { ev: app.ev });
     input.addEventListener('change', () => {
       const t = input.value.trim();
       if (inSet) {
@@ -119,6 +133,7 @@ export function renderParams(el, app) {
 
   const folders = []; // the foldable groups of this table: (fold) => …
   const table = h('table', { class: `ptable${app.prefs.paramWrap === false ? ' oneline' : ''}` },
+    cols('p'),
     h('thead', {}, h('tr', {}, ['', 'Name', 'Value or expression', '=', 'Type', 'Used', '', ''].map((t) => h('th', { text: t })))));
   const body = h('tbody');
   table.append(body);
@@ -160,6 +175,7 @@ export function renderParams(el, app) {
   // add row
   const name = h('input', { type: 'text', placeholder: 'new_name' });
   const value = h('input', { type: 'text', placeholder: 'value or expression', list: 'param-names' });
+  valueField(value, { ev: app.ev, check: (t) => (topCommas(t) ? { info: 'a list of values to choose from; the first one is the value now' } : checkExpr(app.project, quoteText(app, t), { ev: anyValue })) });
   const add = () => {
     const nm = name.value.trim(), vt = quoteText(app, value.value) || '0';
     const err = validateName(nm, M.varList(project));
@@ -245,6 +261,7 @@ function profilesSection(app) {
   const profiles = project.profiles || [];
   const wrap = h('div', { class: 'profiles' });
   const table = h('table', { class: 'ptable' },
+    cols('f'),
     h('thead', {}, h('tr', {}, ['Profile', 'Points', 'Used', '', '', ''].map((t) => h('th', { text: t })))));
   const body = h('tbody');
   table.append(body);
@@ -371,8 +388,9 @@ function setBar(app) {
     h('button', { title: 'A new set with the values shown now (saved in the project’s .json, which OpenSCAD’s Customizer reads too)', onclick: newSet }, '+ New…'),
     h('button', { title: 'Rename the selected set', disabled: set ? null : true, onclick: renameSet }, 'Rename…'),
     h('button', { title: 'Delete the selected set', disabled: set ? null : true, onclick: deleteSet }, 'Delete'));
-  if (!set) return bar;
-  return h('div', {}, bar, h('div', { class: 'note psets-note', text: `Values of the set “${set.name}” (highlighted): changing them changes the set; the .scad keeps its own defaults. Saving writes the sets to ${app.file.name}.json, as OpenSCAD does.` }));
+  // (always there, one line: the list below does not move)
+  return h('div', {}, bar, h('div', { class: 'note psets-note', text: set ? `Values of “${set.name}” (highlighted); the .scad keeps its own` : 'The values written in the .scad',
+    title: set ? `Values of the set “${set.name}” (highlighted). Changing them changes the set; the .scad keeps its own defaults. Saving writes the sets to ${app.file.name}.json, as OpenSCAD does.` : 'The file defaults. Choose a set, or make one, to keep other values beside them.' }));
 }
 
 function paramRow(app, q, ev) {
@@ -389,10 +407,12 @@ function paramRow(app, q, ev) {
   });
   const expr = h('input', { type: 'text', 'data-param': q.name, value: print(shown), list: 'param-names', class: inSet ? 'setval' : null,
     title: inSet ? `In the set “${set.name}”; the file's default: ${print(q.expr)}` : null });
+  const plainSet = !!set && M.isPlainValue(q.expr);
+  valueField(expr, { ev: anyValue, own: q.name, check: (t) => (plainSet ? setCheck(app, q, t) : checkExpr(app.project, quoteText(app, t, q.expr.t === 'str'), { ev: anyValue, own: q.name })) });
   expr.addEventListener('change', () => changeValue(app, q, expr.value.trim()));
   const bad = ev.errors.has(q.name);
   const v = ev.values.get(q.name);
-  const value = h('td', { class: `v${bad ? ' bad' : ''}`, text: bad ? 'error' : fmt(v), title: bad ? ev.errors.get(q.name) : null });
+  const value = h('td', { class: `v${bad ? ' bad' : ''}`, text: bad ? 'error' : fmt(v), title: bad ? ev.errors.get(q.name) : String(fmt(v)) });
   const users = [...u.nodes.map((x) => `${x.node.name} (${x.keys.join(', ')})`), ...u.params.map((p) => `parameter ${p}`), ...(u.global ? ['global $fn / $fa / $fs'] : [])];
   const usedBtn = h('button', {
     class: 'used', title: users.length ? `Used by:\n${users.join('\n')}\nClick to select these objects.` : 'Not used',

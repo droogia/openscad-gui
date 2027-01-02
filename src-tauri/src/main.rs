@@ -9,6 +9,7 @@
 mod openscad;
 mod fonts;
 mod slicers;
+mod window;
 
 use base64::Engine;
 use std::path::PathBuf;
@@ -211,12 +212,19 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         // the main window closed: the program ends (also the cheatsheet window)
         .on_window_event(|window, event| {
+            if window.label() == "main" {
+                window::on_event(window, event);
+            }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 window.app_handle().exit(0);
             }
         })
         .manage(openscad::Jobs::default())
+        .manage(window::State::default())
         .setup(|app| {
+            if let Some(w) = app.get_webview_window("main") {
+                window::restore(&w);
+            }
             if let Ok(path) = std::env::var("OPENSCAD_GUI_SELFTEST") {
                 let script = std::fs::read_to_string(&path)?;
                 let window = app.get_webview_window("main").expect("main window");

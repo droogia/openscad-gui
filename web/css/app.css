@@ -159,8 +159,9 @@ body.resizing, body.resizing * { user-select: none !important; }
 .props h4 small { text-transform: none; letter-spacing: 0; color: var(--dim); }
 .props h4:first-child { margin-top: 2px; }
 .prop { display: grid; grid-template-columns: 4.6em 1fr auto; align-items: center; gap: 5px; margin: 4px 0; }
+.prop:has(> .val) { grid-template-columns: 4.6em minmax(0, 1fr) 5.4em; }
 .prop > label { color: var(--dim); }
-.prop .val { font-family: var(--mono); font-size: .85em; color: var(--dim); min-width: 3.5em; text-align: right; }
+.prop .val { font-family: var(--mono); font-size: .85em; color: var(--dim); min-width: 3.5em; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prop .val.bad { color: var(--red); }
 .prop.flags { grid-template-columns: 4.6em 1fr; }
 .prop.flags span { display: flex; flex-wrap: wrap; gap: 4px 14px; }
@@ -204,11 +205,12 @@ body.resizing, body.resizing * { user-select: none !important; }
 .msg.link { cursor: pointer; text-decoration: underline dotted; }
 
 /* ---------------------------------------------------------------- parameters */
-.ptable { width: 100%; border-collapse: collapse; }
+.ptable { width: 100%; border-collapse: collapse; table-layout: fixed; }
+#props, #params { scrollbar-gutter: stable; }
 .ptable th { text-align: left; font-weight: normal; color: var(--dim); font-size: .85em; padding: 2px 3px; }
 .ptable td { padding: 2px 3px; vertical-align: middle; }
 .ptable input { width: 100%; font-family: var(--mono); }
-.ptable td.v { font-family: var(--mono); font-size: .85em; color: var(--dim); text-align: right; white-space: nowrap; }
+.ptable td.v { font-family: var(--mono); font-size: .85em; color: var(--dim); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ptable td.v.bad { color: var(--red); }
 .ptable td.ty { color: var(--dim); font-size: .8em; }
 .ptable tr.unused input.pname { color: var(--dim); font-style: italic; }
@@ -779,3 +781,27 @@ body.busy #viewport canvas { cursor: progress !important; }
 .tip li { margin: 2px 0; }
 .tip li::marker { color: var(--acid-dim); }
 .tip-lines { margin-top: 4px; white-space: pre-wrap; font: .9em/1.4 var(--mono); max-height: 22em; overflow: hidden; }
+
+/* ---------------------------------------------------------------- the box of a value being edited (v005.1) */
+:is(#props, #params) input[list="param-names"] { text-overflow: ellipsis; }
+.psets-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prop .wide:has(> .val) { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.prop .wide > .val { flex: 0 0 8em; }
+.prop .wide:has(> .val) > input { flex: 1; min-width: 0; font-family: var(--mono); }
+.prop .wide > button[disabled] { opacity: .4; }
+.ve-box { position: fixed; z-index: 50; }
+.ve-text { display: block; width: 100%; box-sizing: border-box; margin: 0; padding: 2px 6px; resize: none; overflow: hidden; border: 1px solid var(--acid); border-radius: 3px 3px 0 0; outline: none; background: #0d120f; color: var(--text); font-family: var(--mono); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ve-foot { display: flex; gap: 10px; min-width: 15em; width: max-content; max-width: 100%; box-sizing: border-box; padding: 2px 7px; border: 1px solid var(--acid); border-top: none; border-radius: 0 0 4px 4px; background: #16201a; font: .92em/1.5 var(--mono); white-space: nowrap; box-shadow: 0 5px 14px rgba(0, 0, 0, .55); }
+.ve-box:not(.wide) .ve-foot { max-width: 30em; }
+.ve-label { color: var(--dim); }
+.ve-label:empty { display: none; }
+.ve-out { color: var(--acid); overflow: hidden; text-overflow: ellipsis; }
+.ve-box.bad .ve-text, .ve-box.bad .ve-foot { border-color: var(--red); }
+.ve-box.bad .ve-out { color: var(--red); white-space: normal; }
+.ve-list { margin-top: 3px; min-width: 18em; width: max-content; max-width: 34em; max-height: 15em; overflow: auto; border: 1px solid var(--acid-dim); border-radius: 4px; background: #161c18; box-shadow: 0 5px 14px rgba(0, 0, 0, .55); font-family: var(--mono); }
+.ve-list[hidden] { display: none; }
+.ve-name { display: flex; justify-content: space-between; gap: 2em; padding: 2px 9px; cursor: pointer; }
+.ve-name b { font-weight: normal; color: var(--cyan); }
+.ve-name span { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ve-name:hover, .ve-name.on { background: #24402a; }
+:is(#props, #params) input[list="param-names"]::-webkit-calendar-picker-indicator { display: none !important; } /* (the box has its own list) */

@@ -1,5 +1,6 @@
 // Properties of the selected object (spec §5.2, §9.2).
 
+import { checkExpr, commaParts, valueField } from './value-editor.js';
 import { h, formDialog, promptText } from './dom.js';
 import { parseScad, ScadSyntaxError } from '../core/scadparse.js';
 import { print, num, parse, truthy } from '../core/expr.js';
@@ -140,6 +141,7 @@ export function renderProps(el, app) {
     // a condition: if (…) around the object, e.g. part == "lid"
     const cond = h('input', { type: 'text', value: n.condition ? print(n.condition) : '', list: 'param-names', spellcheck: 'false',
       placeholder: 'always — e.g. part == "lid"', title: 'OpenSCAD if (…): the object is in the model only when this is true (parameters, == != < > && || !). Empty: always.' });
+    valueField(cond, { ev: (e) => M.valueOf(app.project, e, app.scene.nodes.get(n.id)?.scope || null), scope: M.scopeOf(app.project, n.id, 'condition') });
     cond.addEventListener('change', () => {
       const t = cond.value.trim();
       if (!t) { if (n.condition) app.commit('No condition', () => { delete n.condition; }); return; }
@@ -151,8 +153,8 @@ export function renderProps(el, app) {
       catch (e) { state = `error: ${e.message}`; }
     }
     const off = app.scene.nodes.get(n.id)?.inactive;
-    box.append(row('Show when', h('span', { class: 'wide' }, cond, state ? h('span', { class: 'val', text: ` ${state}` }) : null,
-      off ? h('button', { class: 'small', text: 'Show it', title: 'Show this branch: set the parameters its condition needs (also right-click in the tree)', onclick: () => app.run('showBranch', { id: n.id }) }) : null)));
+    box.append(row('Show when', h('span', { class: 'wide' }, cond, h('span', { class: 'val', text: state, title: state || null }),
+      h('button', { class: 'small', text: 'Show it', disabled: off ? null : true, title: off ? 'Show this branch: set the parameters its condition needs (also right-click in the tree)' : 'The object is in the model already', onclick: () => app.run('showBranch', { id: n.id }) }))));
     // OpenSCAD's # (highlight) and % (background) modifiers
     const md = h('select', { title: 'OpenSCAD modifier: # shows the object highlighted in OpenSCAD’s preview; % shows it as a background ghost and leaves it out of the model' },
       [['', 'none'], ['#', '#  highlight'], ['%', '%  background (not in the model)']].map(([v, t]) => h('option', { value: v, selected: (n.modifier || '') === v ? 'selected' : null }, t)));
@@ -432,10 +434,11 @@ function arrowTitle(kind, axis, sign, step) {
 function exprRow(app, n, label, key, get, set, opts = {}) {
   const cur = get();
   const input = h('input', { type: 'text', 'data-key': key, value: cur ? print(cur) : '', list: 'param-names', placeholder: opts.placeholder || '', title: opts.title || null, disabled: opts.readOnly ? true : null });
+  if (!opts.readOnly) valueField(input, { ev: app.evFor(n), scope: M.scopeOf(app.project, n.id, key) });
   const val = h('span', { class: 'val' });
   let curValue = null;
   if (cur) {
-    try { curValue = app.evFor(n)(cur); val.textContent = `= ${fmt(curValue)}`; } catch (e) { val.textContent = 'error'; val.title = e.message; val.classList.add('bad'); input.classList.add('bad'); }
+    try { curValue = app.evFor(n)(cur); val.textContent = `= ${fmt(curValue)}`; val.title = val.textContent; } catch (e) { val.textContent = 'error'; val.title = e.message; val.classList.add('bad'); input.classList.add('bad'); }
   }
   const commit = () => {
     const text = input.value.trim();
@@ -474,7 +477,7 @@ function exprRow(app, n, label, key, get, set, opts = {}) {
         e.preventDefault();
         // a value being typed in another field is committed first
         const active = document.activeElement;
-        if (active && active.tagName === 'INPUT' && active.closest('#props')) { active.blur(); return; }
+        if (active && (active.matches('.ve-text') || (active.tagName === 'INPUT' && active.closest('#props')))) { active.blur(); return; }
         app.nudge(n.id, key, delta(e), true);
       });
       b.addEventListener('click', (e) => { if (e.detail === 0) app.nudge(n.id, key, delta(e), false); }); // keyboard
@@ -529,17 +532,11 @@ function loopSection(box, app, n) {
   if (n.mode === 'list') {
     const inp = h('input', { type: 'text', value: (n.values || []).map(print).join(', '), list: 'param-names',
       title: 'Numbers or expressions separated by commas (parameters can be used)' });
+    const info = { ev: app.evFor(n, true), scope: M.scopeOf(app.project, n.id) };
+    valueField(inp, { ...info, check: (t) => { const all = commaParts(t).map((x) => checkExpr(app.project, x, info)), no = all.find((x) => x.error || x.info); return no || { value: `${all.length} value${all.length > 1 ? 's' : ''}: ${all.map((x) => x.value).join(', ')}` }; } });
     inp.addEventListener('change', () => {
-      const parts = [];
-      let depth = 0, cur = '';
-      for (const ch of inp.value) {
-        if (ch === '(' || ch === '[') depth++;
-        if (ch === ')' || ch === ']') depth--;
-        if (ch === ',' && depth === 0) { parts.push(cur); cur = ''; } else cur += ch;
-      }
-      parts.push(cur);
       let values;
-      try { values = parts.map((x) => x.trim()).filter(Boolean).map((x) => parse(x)); } catch (e) { inp.classList.add('bad'); inp.title = e.message; return; }
+      try { values = commaParts(inp.value).map((x) => parse(x)); } catch (e) { inp.classList.add('bad'); inp.title = e.message; return; }
       if (!values.length) { inp.value = (n.values || []).map(print).join(', '); return; }
       app.commit('Loop values', () => { n.values = values; });
     });
@@ -652,7 +649,7 @@ function pointsGrid(box, app, list, what, locate, scope, ev) {
   const grid = h('div', { class: 'points' }, h('span'), h('span', { class: 'hd', text: 'X' }), h('span', { class: 'hd', text: 'Y' }), h('span'), h('span'));
   list.forEach((pt, i) => {
     const cell = (k) => {
-      const inp = h('input', { type: 'text', value: print(pt[k]), list: 'param-names' });
+      const inp = valueField(h('input', { type: 'text', value: print(pt[k]), list: 'param-names' }), { ev, scope });
       inp.addEventListener('change', () => {
         const t = inp.value.trim();
         if (!t || t === print(pt[k])) { inp.value = print(pt[k]); return; }

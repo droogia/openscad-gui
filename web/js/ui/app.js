@@ -19,11 +19,12 @@ import { checkDisk, confirmDiscard, reopenLast, scheduleAutoWrite } from './file
 import { moveAll } from './objects.js';
 import { desktopDialog, showBanner } from './desktop-info.js';
 import { gizmoTarget, importMesh, loadImports, fileData, loadFiles } from './imports.js';
-import { applyPrefs, bindGutters, renderMessages, updateButtons, updateTitle } from './layout.js';
+import { applyLayout, applyPrefs, bindGutters, renderMessages, updateButtons, updateTitle } from './layout.js';
 import { libIncludes, libMesh } from './libraries.js';
 import { autoRender, detectOpenscad, scheduleCheck } from './openscad.js';
 import { $, APP_VERSION, DEFAULT_PREFS, app } from './state.js';
 import { setupTooltips } from './tooltips.js';
+import { setupValueEditor, valueAfterRefresh } from './value-editor.js';
 import { measuresAfterChange, setupMeasures } from './measure.js';
 import { rebuildAfterChange, setupRebuild } from './rebuild.js';
 import { relateAfterChange, relatePick, relatePicking } from './relate.js';
@@ -84,6 +85,7 @@ app.refresh = function refresh() {
   renderTree($('tree'), app);
   renderProps($('props'), app);
   renderParams($('params'), app);
+  valueAfterRefresh();
   renderSource($('source'), app);
   renderMessages();
   if ($('deps-page').classList.contains('active')) renderDeps($('deps-page'), app);
@@ -239,10 +241,12 @@ export async function start() {
   app.sceneSources = () => ({ importMesh, libMesh, wasm: app.manifold, fileData });
   bindUi();
   setupTooltips();
+  setupValueEditor();
   bindGutters();
   app.menubar = new MenuBar($('menus'), menus, { run: (cmd, item) => app.run(cmd, item), enabled: (cmd) => app.enabled(cmd), desktop: B.isDesktop, desktopOnly: (what) => desktopDialog(what) });
   B.onCloseRequested(async () => confirmDiscard());
   try { app.prefs = { ...DEFAULT_PREFS, ...(await B.loadPrefs()) }; } catch (e) { app.message('error', `Preferences: ${e.message || e}`); }
+  await B.watchMaximized((m) => { app.windowed = !m; applyLayout(); app.viewport.resize(); });
   applyPrefs();
   app.refresh();
   loadManifold();

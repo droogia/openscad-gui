@@ -117,6 +117,16 @@ export function onCloseRequested(handler) {
   });
 }
 
+/** Desktop: changed(is the window maximized) now and each time it changes. */
+export async function watchMaximized(changed) {
+  const win = isDesktop ? T.window.getCurrentWindow() : null;
+  if (!win?.isMaximized) return;
+  let was = null;
+  const look = async () => { try { const m = await win.isMaximized(); if (m !== was) { was = m; changed(m); } } catch { /* as it was */ } };
+  await look();
+  await win.onResized(look);
+}
+
 export const prefsLocation = () => invoke('prefs_location');
 
 export const listFonts = () => invoke('list_fonts');

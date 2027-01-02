@@ -96,13 +96,17 @@ export class ViewCube {
         down.x = e.clientX; down.y = e.clientY;
         return;
       }
-      const h = hit(e);
-      const dir = h ? partOf(h.point) : null;
+      this.mouse = ndc(e);
+      this.render();
+    });
+    this.look = () => {
+      let dir = null;
+      if (this.mouse && !down) { this.raycaster.setFromCamera(this.mouse, this.camera); const h = this.raycaster.intersectObject(this.cube, false)[0]; if (h) dir = partOf(h.point); }
       this.setHover(dir);
       const title = !dir ? '' : this.turns(dir) ? 'Turn this view a quarter clockwise. Drag: turn the view freely.' : `Look from the ${nameOf(dir)}. Drag: turn the view freely.`;
       if (title !== this.title) this.canvas.title = this.title = title;
       this.canvas.style.cursor = dir ? 'pointer' : 'default';
-    });
+    };
     this.canvas.addEventListener('pointerup', (e) => {
       const d = down;
       down = null;
@@ -112,7 +116,7 @@ export class ViewCube {
       const dir = partOf(h.point);
       if (this.turns(dir)) this.vp.quarterTurn(); else this.vp.setViewDir(dir);
     });
-    this.canvas.addEventListener('pointerleave', () => { if (!down) this.setHover(null); });
+    this.canvas.addEventListener('pointerleave', () => { this.mouse = null; if (!down) this.render(); });
   }
 
   /** The middle of TOP or BOTTOM while looking straight at it: a click turns the view. */
@@ -129,7 +133,6 @@ export class ViewCube {
       this.lit.position.set(...lo.map((v, k) => (v + hi[k]) / 2));
       this.lit.scale.set(...lo.map((v, k) => hi[k] - v));
     }
-    this.render();
   }
 
   /** Turn the main camera around its target, like dragging in the viewport. */
@@ -154,6 +157,7 @@ export class ViewCube {
     this.camera.position.copy(dir).multiplyScalar(8);
     this.camera.quaternion.copy(c.quaternion);
     this.camera.updateMatrixWorld();
+    this.look(); // what is under the pointer now, also when the cube turned below it
     this.renderer.render(this.scene, this.camera);
   }
 }

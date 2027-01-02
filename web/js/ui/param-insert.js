@@ -5,7 +5,7 @@ import { h } from './dom.js';
 import { dependents } from '../core/params.js';
 import * as M from '../core/model.js';
 
-const FIELDS = 'input[list="param-names"], input[data-insert], textarea.manual';
+const FIELDS = 'input[list="param-names"], input[data-insert], textarea.manual, textarea.ve-text';
 
 /** The value field being edited, if any. */
 function field() {
@@ -70,7 +70,7 @@ export function loopButtons(app, node) {
 /** Can the field being edited use this loop variable? */
 function loopOk(app, f, b) {
   if (!f) return true;
-  if (!f.closest('#props')) return false;
+  if (!f.closest('#props') && f.dataset.panel !== 'props') return false;
   return M.scopeOf(app.project, Number(b.dataset.loop), f.dataset.key || 'value').includes(b.dataset.name);
 }
 
