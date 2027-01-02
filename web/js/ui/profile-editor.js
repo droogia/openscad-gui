@@ -25,7 +25,7 @@ import * as B from './backend.js';
 import { namePrefix } from '../core/params.js';
 import { shellProfile } from '../core/shell.js';
 import { $, app } from './state.js';
-import { setPref } from './layout.js';
+import { resizer, setPref } from './layout.js';
 import { changed } from './tools.js';
 import { scheduleAutoWrite } from './files.js';
 import { dirName } from '../core/project.js';
@@ -224,18 +224,13 @@ function build() {
   side = h('div', { class: 'pe-side' });
   // v005.1: what a tool offers is docked below the panel, so the lists above never move
   dock = h('div', { class: 'pe-dock', hidden: true });
-  const grip = h('div', { class: 'pe-grip', title: 'Drag: the width of this panel' });
+  const grip = h('div', { class: 'pe-grip', title: 'Drag to resize (double-click: default)' });
   panel = h('div', { class: 'pe-panel' }, grip, side, dock);
-  panel.style.width = `${app.prefs.profilePanel || 352}px`;
-  grip.addEventListener('pointerdown', (e) => {
-    e.preventDefault(); grip.setPointerCapture(e.pointerId);
-    const right = panel.getBoundingClientRect().right;
-    const move = (ev) => { panel.style.width = `${Math.round(Math.min(Math.max(right - ev.clientX, 300), panel.parentElement.clientWidth * 0.7))}px`; };
-    grip.addEventListener('pointermove', move);
-    const end = () => { grip.removeEventListener('pointermove', move); setPref('profilePanel', panel.offsetWidth); };
-    grip.addEventListener('pointerup', end, { once: true });
-    grip.addEventListener('pointercancel', end, { once: true });
-  });
+  resizer(grip, 'pe', () => { const box = panel.getBoundingClientRect(), all = panel.parentElement.clientWidth; return (ev) => Math.min(Math.max(box.right - ev.clientX, 300), all * 0.7); });
+  // between the editor and the 3D view beside it
+  const split = h('div', { class: 'split-grip', title: 'Drag to resize (double-click: default)' }), body = document.querySelector('.view-body');
+  body.append(split);
+  resizer(split, 'split', () => { const r = body.getBoundingClientRect(); return (ev) => { requestAnimationFrame(() => app.viewport.resize()); return Math.min(Math.max(((ev.clientX - r.left) / r.width) * 100, 30), 80); }; });
   page.append(bar, h('div', { class: 'pe-main' }, h('div', { class: 'pe-draw' }, canvas, status), panel));
   ctx = canvas.getContext('2d');
   new ResizeObserver(() => { if (page.classList.contains('active')) draw(); }).observe(canvas);
@@ -293,6 +288,7 @@ function renderBar(t) {
   bar.replaceChildren(
     h('span', { class: 'tb-label', text: 'Edit' }), sel,
     h('button', { title: 'Start a new profile here: a name, then a square or a copy of the one shown', onclick: () => newProfileDialog() }, '＋ New profile…'),
+    h('button', { title: t && t.kind === 'profile' ? 'Rename this profile. Every object that uses it follows. Its parameters can follow too.' : 'These points belong to the object and have no name. Make profile… (under Exchange) gives them one.', disabled: t && t.kind === 'profile' ? null : true, onclick: () => renameDialog(t) }, '✎ Rename…'),
     deleteButton(t),
     h('span', { class: 'tgroup' },
       h('button', { title: 'Fit the outline and the picture in the view (F)', onclick: () => { st.fitPending = true; draw(); } }, 'Fit'),
@@ -351,9 +347,13 @@ function fillSide(t) {
   // the checks, in one status line (the details on hover; problems in full, in red)
   const issues = checks(t, list, vals);
   const bad = issues.filter((x) => x.bad), notes = issues.filter((x) => x.note);
-  // (always two lines high: the rest is on hover, or scrolled)
+  // (its height does not follow the text: drag the line below it)
   side.append(h('div', { tabindex: '-1', class: `pe-checkline${bad.length ? ' bad' : notes.length ? ' note' : ''}`, title: issues.map((x) => `${x.bad ? '✕' : x.note ? '↓' : '✓'} ${x.text}`).join('\n') },
-    [...bad.map((x) => `✕ ${x.text}`), ...notes.map((x) => `↓ ${x.text}`), ...(bad.length ? [] : [`✓ ${issues.filter((x) => !x.note).map((x) => x.text).join(' · ')}`])].join(' · ')));
+    bad.map((x) => h('div', { class: 'bad', text: `✕ ${x.text}` })), notes.map((x) => h('div', { class: 'note', text: `↓ ${x.text}` })),
+    h('div', { text: `${bad.length ? '' : '✓ '}${issues.filter((x) => !x.note && !x.bad).map((x) => x.text).join(' · ')}` })));
+  const grip = h('div', { class: 'pe-check-grip', title: 'Drag to resize (double-click: default)' });
+  resizer(grip, 'check', () => { const top_ = side.querySelector('.pe-checkline').getBoundingClientRect().top; return (ev) => Math.min(Math.max(ev.clientY - top_ - 4, 26), side.clientHeight * 0.7); });
+  side.append(grip);
 
   // v005.1: what the rectangle across the outline, or “P”, offers
   renderDock(t);
@@ -1392,15 +1392,20 @@ function deleteShown(t) {
   app.commit(`Delete profile ${t.name}`, (p) => M.deleteProfile(p, t.name));
 }
 
+async function renameDialog(t) {
+  const v = await promptText('Rename the profile', 'Name', t.name, (x) => (x.trim() === t.name ? null : M.validateProfileName(app.project, x.trim(), t.name)));
+  if (v && v.trim() !== t.name) await app.renameProfile(t.name, v.trim());
+}
+/** A profile got another name: what is edited stays the same. */
+export function profileRenamed(from, to) { if (st.target && st.target.kind === 'profile' && st.target.name === from) st.target = { kind: 'profile', name: to }; }
+
 /** A new profile, started from the editor (v003.0): a square, or a copy of the one shown. */
 async function newProfileDialog() {
   const t = target();
   const cur = t ? listIn(app.project, t) : null;
   const whole = t && t.kind === 'profile' && st.path === 0; // (a copy of a hole is its points only)
-  let k = 1;
-  while (M.validateProfileName(app.project, `profile${k}`)) k++;
   const r = await formDialog('New profile', (form) => {
-    const name = h('input', { type: 'text', value: `profile${k}` });
+    const name = h('input', { type: 'text', value: M.freeName(app.project, 'Profile', 2) });
     const start = h('select', {},
       h('option', { value: 'square' }, 'a 10 × 10 square at x ≥ 0'),
       h('option', { value: 'drawing' }, 'a drawing (SVG / DXF)…'),
@@ -1948,8 +1953,7 @@ async function replaceDialog(t) {
 async function makeProfile(t) {
   const n = M.find(app.project, t.id)?.node;
   if (!n) return;
-  const slug = n.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-  const name = await promptText('Make profile', 'Name of the profile (an OpenSCAD variable holding the list of points)', M.freeName(app.project, /^[a-z_]/.test(slug) ? `${slug}_profile` : 'profile'),
+  const name = await promptText('Make profile', 'Name of the profile (an OpenSCAD variable holding the list of points)', M.freeName(app.project, 'Profile', 2),
     (v) => M.validateProfileName(app.project, v.trim()));
   if (!name) return;
   st.target = { kind: 'profile', name: name.trim() };

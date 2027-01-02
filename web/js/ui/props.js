@@ -683,9 +683,7 @@ function pointsGrid(box, app, list, what, locate, scope, ev) {
 
 /** Name the inline points of an object as a profile. */
 async function makeProfileDialog(app, n) {
-  const slug = n.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-  const base = /^[a-z_]/.test(slug) ? `${slug}_profile` : 'profile';
-  const name = await promptText('Make profile', 'Name of the profile (an OpenSCAD variable holding the list of points)', M.freeName(app.project, base),
+  const name = await promptText('Make profile', 'Name of the profile (an OpenSCAD variable holding the list of points)', M.freeName(app.project, 'Profile', 2),
     (v) => M.validateProfileName(app.project, v.trim()));
   if (!name) return;
   app.commit(`Profile ${name.trim()}`, (q) => M.makeProfile(q, n.id, name.trim()));

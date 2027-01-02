@@ -14,7 +14,7 @@ export function applyPrefs() {
   const p = app.prefs;
   document.documentElement.style.setProperty('--ui', `${p.uiSize}px`);
   if (app.viewport) {
-    app.viewport.setGridSize(p.gridSize);
+    app.viewport.setGridUnit(p.gridUnit);
     app.viewport.setSnap({ on: p.snap, move: p.translateStep, rotate: p.rotateStep });
     app.viewport.setGizmoMode(p.gizmo);
   }
@@ -61,8 +61,55 @@ export const SPLITS = {
   params: { panel: 'params-panel', axis: 'y', min: 90 },
 };
 
+/**
+ * The sizes are kept per tab (v005.1): the Viewport and the OpenSCAD render share theirs, so
+ * that the two pictures fall on the same place; the Profile tab has one with 3D beside and one
+ * without.
+ */
+function layoutKey() {
+  const tab = document.querySelector('.tab.active')?.dataset.tab;
+  return tab === 'deps' ? 'deps' : tab === 'profile' ? (app.prefs.profileSplit ? 'profile3d' : 'profile') : 'viewport';
+}
+const sizes = () => app.prefs.layouts?.[layoutKey()] || app.prefs.layout || {};
+/** Set one size of the tab shown (null: the default again). */
+export function setSize(key, v, keep = true) {
+  const L = { ...sizes() };
+  if (v == null) delete L[key]; else L[key] = Math.round(v);
+  app.prefs.layouts = { ...(app.prefs.layouts || {}), [layoutKey()]: L };
+  applyLayout();
+  if (keep) saveSizes();
+}
+const saveSizes = () => B.savePrefs(app.prefs).catch(() => {});
+
+/** `el` resizes something: value(event) gives the size of `key` while it is dragged; a double click: the default. */
+export function resizer(el, key, value) {
+  el.addEventListener('dblclick', () => setSize(key, null));
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    el.classList.add('dragging');
+    document.body.classList.add('resizing');
+    const get = value(e);
+    const move = (ev) => setSize(key, get(ev), false);
+    const end = () => {
+      el.removeEventListener('pointermove', move);
+      el.classList.remove('dragging');
+      document.body.classList.remove('resizing');
+      saveSizes();
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', end, { once: true });
+    el.addEventListener('pointercancel', end, { once: true });
+  });
+}
+
+// inside the Profile tab: the width of its panel, the height of the checks, the place of the 3D view
+const INNER = { pe: ['--pe-w', 'px'], check: ['--pe-check', 'px'], split: ['--pe-split', '%'] };
+
 export function applyLayout() {
-  const L = app.prefs.layout || {};
+  const L = sizes();
+  for (const [k, [css, unit]] of Object.entries(INNER)) { if (L[k]) $('main').style.setProperty(css, `${L[k]}${unit}`); else $('main').style.removeProperty(css); }
   const main = $('main');
   for (const [k, sp] of Object.entries(SPLITS)) {
     if (sp.css) {
@@ -77,41 +124,16 @@ export function applyLayout() {
 export function bindGutters() {
   for (const g of document.querySelectorAll('.gutter')) {
     const key = g.dataset.split, sp = SPLITS[key];
-    g.addEventListener('dblclick', () => {
-      const L = { ...(app.prefs.layout || {}) };
-      delete L[key];
-      setPref('layout', L);
-    });
-    g.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
-      e.preventDefault();
-      g.setPointerCapture(e.pointerId);
-      g.classList.add('dragging');
-      document.body.classList.add('resizing');
-      const main = $('main').getBoundingClientRect();
-      const panel = sp.panel ? $(sp.panel) : null;
-      const col = panel ? panel.parentElement.getBoundingClientRect() : null;
-      const move = (ev) => {
-        let v;
+    resizer(g, key, () => {
+      const main = $('main').getBoundingClientRect(), panel = sp.panel ? $(sp.panel) : null, col = panel ? panel.parentElement.getBoundingClientRect() : null;
+      return (ev) => {
         if (sp.axis === 'x') {
-          v = sp.from === 'left' ? ev.clientX - main.left - 6 : main.right - ev.clientX - 6;
-          v = Math.max(sp.min, Math.min(v, main.width * sp.max));
-        } else {
-          v = sp.below ? col.bottom - ev.clientY - 3 : ev.clientY - panel.getBoundingClientRect().top - 3;
-          v = Math.max(sp.min, Math.min(v, col.height - 140));
+          const v = sp.from === 'left' ? ev.clientX - main.left - 6 : main.right - ev.clientX - 6;
+          return Math.max(sp.min, Math.min(v, main.width * sp.max));
         }
-        app.prefs.layout = { ...(app.prefs.layout || {}), [key]: Math.round(v) };
-        applyLayout();
+        const v = sp.below ? col.bottom - ev.clientY - 3 : ev.clientY - panel.getBoundingClientRect().top - 3;
+        return Math.max(sp.min, Math.min(v, col.height - 140));
       };
-      const up = () => {
-        g.removeEventListener('pointermove', move);
-        g.removeEventListener('pointerup', up);
-        g.classList.remove('dragging');
-        document.body.classList.remove('resizing');
-        B.savePrefs(app.prefs).catch(() => {});
-      };
-      g.addEventListener('pointermove', move);
-      g.addEventListener('pointerup', up);
     });
   }
 }
@@ -138,7 +160,7 @@ export async function preferences() {
     const [cura, curaRow] = program(p.curaPath, 'Cura executable', () => B.findSlicer('cura'));
     const [bambu, bambuRow] = program(p.bambuPath, 'Bambu Studio executable', () => B.findSlicer('bambu'));
     const num = (v, step) => h('input', { type: 'number', value: v, step, min: 0 });
-    const tStep = num(p.translateStep, 0.1), rStep = num(p.rotateStep, 1), ui = num(p.uiSize, 1), grid = num(p.gridSize, 1), tol = num(p.snapTolerance, 0.5);
+    const tStep = num(p.translateStep, 0.1), rStep = num(p.rotateStep, 1), ui = num(p.uiSize, 1), tol = num(p.snapTolerance, 0.5);
     const cb = (v) => h('input', { type: 'checkbox', checked: v });
     const autoCheck = cb(p.autoCheck), autoWrite = cb(p.autoWrite), bin = cb(p.binaryStl), param = cb(p.parametricSnap);
     const bed = p.bed || DEFAULT_PREFS.bed;
@@ -191,7 +213,6 @@ export async function preferences() {
     row('Nested loops', lorder, 'The order of the variables of Combine → Loop ×2 and ×3, the outermost loop first.');
     part('View');
     row('Text size (px)', ui, 'Of the whole window.');
-    row('Grid spacing', grid, 'Only the drawn grid, not the snap. A stronger line every 10 cells.');
     row('Real booleans', csg, 'Show differences and intersections as OpenSCAD makes them');
     row('Transparent solids', gcolRow, 'The colour of the parts a difference subtracts. How transparent: the slider above the viewport (G hides and shows them).');
     row('Show overhangs', ovShow, 'Tint the faces that would need supports (also View → Overhangs)');
@@ -212,7 +233,6 @@ export async function preferences() {
       translateStep: Math.max(Number(tStep.value) || 1, 0.001),
       rotateStep: Math.max(Number(rStep.value) || 15, 0.001),
       uiSize: Math.min(Math.max(Number(ui.value) || 16, 10), 32),
-      gridSize: Math.max(Number(grid.value) || 5, 0.1),
       snapTolerance: Math.min(Math.max(Number(tol.value) || 3, 0.01), 45),
       autoCheck: autoCheck.checked, autoWrite: autoWrite.checked, binaryStl: bin.checked, parametricSnap: param.checked,
       bed: { show: bshow.checked, x: Math.max(Number(bx.value) || 340, 1), y: Math.max(Number(by.value) || 320, 1), z: Math.max(Number(bz.value) || 340, 1),
@@ -293,6 +313,11 @@ app.enabled = (cmd) => cmdState()[cmd] !== false;
  * Snap only matters for the gizmo and Center only for Face snap: dimmed otherwise.
  */
 export function syncToolButtons() {
+  $('grid-cm').classList.toggle('on', app.prefs.gridUnit !== 'in');
+  $('grid-in').classList.toggle('on', app.prefs.gridUnit === 'in');
+  $('render-auto').checked = app.prefs.autoRender !== false;
+  $('render-btn').disabled = app.prefs.autoRender !== false;
+  $('render-btn').title = app.prefs.autoRender !== false ? 'Not needed with Automatic on. F5 still renders again' : 'Let OpenSCAD render the model (F5)';
   const vp = app.viewport;
   const tool = vp ? (vp.measureState ? (vp.measureState.pick ? 'point' : vp.measureState.tool || 'measure') : vp.snapState ? vp.snapState.mode : null) : null;
   const gz = tool ? 'off' : app.prefs.gizmo;
@@ -365,7 +390,8 @@ export function renderInfo() {
       t ? h('span', { class: 'mi-par', text: t }) : null,
     ].filter(Boolean));
   }
-  $('menu-file').textContent = `${app.file.name}${app.file.dirty ? ' •' : ''}`;
+  $('menu-file').textContent = `${app.file.name}.scad/.json${app.file.dirty ? ' •' : ''}`;
+  $('menu-file').title = `The project: ${app.file.name}.scad and ${app.file.name}.scadgui.json${app.file.dirty ? '. • It has changes that are not saved' : ''}${app.file.scadPath ? `\n${app.file.scadPath}` : ''}`;
 }
 
 export const ICONS = {

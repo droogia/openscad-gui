@@ -6,12 +6,13 @@ import { validateName, external, namePrefix, paramSections } from '../core/param
 
 const safeParse = (t) => { try { return parse(t); } catch { return null; } };
 import * as M from '../core/model.js';
-import { editInTab } from './profile-editor.js';
+import { editInTab, profileRenamed } from './profile-editor.js';
 import { setPref } from './layout.js';
 import { insertButton, markInsert } from './param-insert.js';
 import { scheduleFoldsWrite } from './files.js';
 import { customizerComment, parseListItems, profileLines } from '../core/codegen.js';
 import { formatNumber } from '../core/expr.js';
+import { app } from './state.js';
 
 const fmt = (v) => (typeof v === 'number' ? String(+v.toFixed(6)) : typeof v === 'string' ? `"${v}"` : String(v));
 const kindOf = (v) => (typeof v === 'string' ? 'text' : typeof v === 'boolean' ? 'true/false' : 'number');
@@ -251,21 +252,7 @@ function profilesSection(app) {
   for (const pr of profiles) {
     const u = M.profileUsers(project, pr.name);
     const name = h('input', { type: 'text', class: 'pname', value: pr.name, title: pr.note || null });
-    name.addEventListener('change', async () => {
-      const v = name.value.trim();
-      // v005.1: the parameters of its group may follow
-      const own = v && v !== pr.name && !M.validateProfileName(project, v, pr.name) ? M.profileParams(project, pr.name) : [];
-      let too = false;
-      if (own.length) {
-        const to = own.map((n) => v + n.slice(pr.name.length));
-        too = await ask('Rename profile', `“${pr.name}” becomes “${v}”. Rename its parameters too, everywhere they are used?\n\n${own.map((n, i) => `${n} → ${to[i]}`).slice(0, 12).join('\n')}${own.length > 12 ? '\n…' : ''}`,
-          [{ label: 'Cancel', value: null }, { label: 'Only the profile', value: false }, { label: 'Rename them too', value: true, primary: true }]);
-        if (too === null) { name.value = pr.name; return; }
-      }
-      const was = pr.name; // (the commit changes pr)
-      try { app.commit(`Rename profile ${was}`, (p) => { M.renameProfile(p, was, v); if (too) M.renamePrefix(p, own, was, v); }); }
-      catch (e) { name.value = pr.name; app.message('error', `Rename: ${e.message}`); }
-    });
+    name.addEventListener('change', async () => { const was = pr.name; if (!(await app.renameProfile(was, name.value.trim()))) name.value = was; });
     // the evaluated outline: width × height
     let size = '';
     try {
@@ -299,6 +286,21 @@ function profilesSection(app) {
   wrap.append(h('div', { class: 'padd' }, nm, h('button', { onclick: add, title: 'A new profile: type or paste its points' }, '+ Add profile…')));
   return wrap;
 }
+
+/** Another name for a profile; the parameters of its group (clip_dX) may follow (v005.1). True when done. */
+app.renameProfile = async function renameProfile(was, v) {
+  const err = v === was ? null : M.validateProfileName(app.project, v, was);
+  if (err) { app.message('error', `Rename: ${err}`); return false; }
+  const own = v === was ? [] : M.profileParams(app.project, was);
+  let too = false;
+  if (own.length) {
+    const rows = own.map((n) => `${n} → ${v}${n.slice(was.length)}`);
+    too = await ask('Rename profile', `“${was}” becomes “${v}”. Rename its parameters too, everywhere they are used?\n\n${rows.slice(0, 12).join('\n')}${rows.length > 12 ? '\n…' : ''}`,
+      [{ label: 'Cancel', value: null }, { label: 'Only the profile', value: false }, { label: 'Rename them too', value: true, primary: true }]);
+    if (too === null) return false;
+  }
+  try { return app.commit(`Rename profile ${was}`, (p) => { M.renameProfile(p, was, v); if (too) M.renamePrefix(p, own, was, v); profileRenamed(was, v); }); } catch (e) { app.message('error', `Rename: ${e.message}`); return false; }
+};
 
 /** The points of a profile as text (OpenSCAD or two columns), and its note. `pr` null: a new profile called `newName`. */
 async function profileDialog(app, pr, newName = '') {

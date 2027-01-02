@@ -10,10 +10,10 @@ import { ask, formDialog, h, info } from './dom.js';
 import { renderDeps } from './depview.js';
 import { currentText, redo, toggleManual, undo } from './app.js';
 import { applyManual, newProject, open, openRecent, save } from './files.js';
-import { preferences, renderMessages, setPref } from './layout.js';
+import { applyLayout, preferences, renderMessages, setPref } from './layout.js';
 import { addLibShape, saveAsLibraryShape } from './libraries.js';
 import { addPrimitive, copySelection, pasteClipboard, deleteSelection, dropToBed, duplicateSelection, originToCentre, originAtPoint, makeFitting, keyNudge, moveSelection, regularPrismDialog, unwrapSelection, wrapSelection } from './objects.js';
-import { check, exportModel, exportSelection, launch, render, renderedText, sendTo } from './openscad.js';
+import { autoRender, check, exportModel, exportSelection, launch, render, sendTo } from './openscad.js';
 import { openPalette } from './palette.js';
 import { SHORTCUTS } from './shortcuts.js';
 import { renderTree, renameSelected, treeKey } from './tree.js';
@@ -130,6 +130,7 @@ export function menus() {
       { cmd: 'fit', icon: '⤢', label: 'Fit all', key: 'F' },
       { cmd: 'toggleProj', label: 'Orthographic', check: () => app.viewport.isOrtho },
       { cmd: 'toggleGrid', label: 'Grid', check: () => app.viewport.grid.visible },
+      { cmd: 'toggleInches', label: 'Grid in inches', detail: '1/4, 1/16; else cm, 5 mm, 1 mm', check: () => app.prefs.gridUnit === 'in' },
       { cmd: 'toggleBed', label: 'Printer bed', detail: app.prefs.bed.round ? `⌀ ${app.prefs.bed.d ?? 200} × ${app.prefs.bed.z} mm` : `${app.prefs.bed.x} × ${app.prefs.bed.y} × ${app.prefs.bed.z} mm`, check: () => app.prefs.bed.show },
       { cmd: 'toggleCsg', label: 'Real booleans', detail: 'differences as OpenSCAD makes them', check: () => app.prefs.csgPreview },
       { cmd: 'toggleGhosts', label: 'Transparent solids', key: 'G', detail: 'what the differences subtract', check: () => !p.ghostOff },
@@ -197,19 +198,18 @@ export function aboutDialog() {
   info('About OpenSCAD GUI', `OpenSCAD GUI ${APP_VERSION}\n\nA visual construction tool that writes readable, parametric OpenSCAD code.\n\nhttps://github.com/droogia/openscad-gui\nLive: https://droogia.github.io/openscad-gui/\n\n${B.isDesktop ? `OpenSCAD: ${app.openscad.version || 'not found'}` : 'Browser mode: OpenSCAD features need the desktop application.'}`);
 }
 
-export function showTab(name, autoRender = true) {
-  // coming to the render tab after a change renders again (desktop)
-  if (name === 'render' && autoRender && B.isDesktop && app.openscad.exe && !app.jobRunning?.()) {
-    const source = app.manual ? app.manual.text : app.gen && app.gen.text;
-    if (source && source !== renderedText) setTimeout(() => render(), 0);
-  }
+export function showTab(name, auto = true) {
   for (const t of document.querySelectorAll('.tab')) t.classList.toggle('active', t.dataset.tab === name);
   for (const p of document.querySelectorAll('.tab-page')) p.classList.toggle('active', p.dataset.page === name);
   $('view-tools').style.visibility = name === 'viewport' ? 'visible' : 'hidden';
+  $('render-bar').hidden = name !== 'render';
+  applyLayout(); // (each tab has its own sizes)
   if (name === 'viewport') app.viewport.resize();
   if (name === 'deps') renderDeps($('deps-page'), app);
   if (name === 'profile') renderProfileEditor();
   applySplit();
+  // the render tab: again after a change of the model or of the view
+  if (name === 'render' && auto) autoRender();
 }
 
 // ---------------------------------------------------------------- commands and keys
@@ -222,6 +222,12 @@ async function loop(depth, letters) {
   app.message('info', depth === 1
     ? `Loop created: use its variable in the loop's translation or rotation (e.g. X = ${vars[0]} * 20), or try Pattern….`
     : `${depth} nested loops created (${vars.join(', ')}): the innermost is selected, use the variables in its translation (${xyz.map((v, k) => `${'XYZ'[k]} = ${v} * 20`).join(', ')}).`);
+}
+
+/** The unit of the grid drawn (only the drawing: every measure stays in mm). Choosing one shows the grid. */
+function setGridUnit(u) {
+  setPref('gridUnit', u);
+  if (!app.viewport.grid.visible) COMMANDS.toggleGrid();
 }
 
 export const COMMANDS = {
@@ -267,6 +273,7 @@ export const COMMANDS = {
   makeFit: () => makeFitting(),
   openRecent: (item) => openRecent(item.path),
   toggleReopen: () => setPref('reopenLast', !app.prefs.reopenLast),
+  gridCm: () => setGridUnit('cm'), gridIn: () => setGridUnit('in'), toggleInches: () => setGridUnit(app.prefs.gridUnit === 'in' ? 'cm' : 'in'),
   toggleGrid: () => { const on = !app.viewport.grid.visible; $('grid-btn').classList.toggle('on', on); app.viewport.setGrid(on); },
   gizmoMove: () => gizmoCommand('move'),
   gizmoRotate: () => gizmoCommand('rotate'),
@@ -452,8 +459,9 @@ export function bindUi() {
     }, true);
   }
   $('render-btn').addEventListener('click', () => render());
+  $('render-auto').addEventListener('change', () => { setPref('autoRender', $('render-auto').checked); autoRender(); });
   const VIEW_CMD = {
-    fit: 'fit', proj: 'toggleProj', grid: 'toggleGrid', 'gizmo-move': 'gizmoMove', 'gizmo-rotate': 'gizmoRotate',
+    fit: 'fit', proj: 'toggleProj', grid: 'toggleGrid', 'grid-cm': 'gridCm', 'grid-in': 'gridIn', 'gizmo-move': 'gizmoMove', 'gizmo-rotate': 'gizmoRotate',
     snap: 'toggleSnap', facesnap: 'faceSnap', axissnap: 'axisSnap', measure: 'measure', rebuild: 'rebuild', snapcenter: 'toggleCenter',
   };
   document.addEventListener('click', (e) => {

@@ -421,7 +421,7 @@ export function placement(pr) {
  * or null; `rounded`: use the rounded shapes for the roundings found; `name`: of the
  * profile of an outline (one with the same points is used again).
  */
-export function nodeFrom(p, pr, { lib = () => null, rounded = true, name = 'outline' } = {}) {
+export function nodeFrom(p, pr, { lib = () => null, rounded = true, name = 'Profile01' } = {}) {
   const { r, t } = placement(pr);
   const call = (module, args, name) => {
     const f = lib(module), n = M.makeNode(p, 'libcall');
@@ -513,7 +513,7 @@ function profileFor(p, pr, name) {
   const old = sameProfile(p, pr);
   if (old) return old.name;
   const list = (l) => l.map((q) => [num(q[0]), num(q[1]), ...(q[2] ? [q[2]] : [])]);
-  const x = M.addProfile(p, M.validateProfileName(p, name) ? M.freeName(p, 'outline') : name, list(pr.points));
+  const x = M.addProfile(p, M.validateProfileName(p, name) ? M.freeName(p, 'Profile', 2) : name, list(pr.points));
   if (pr.holes.length) x.holes = pr.holes.map((l) => ({ points: list(l) }));
   if (M.isCurved(x)) x.res = { ...(pr.res || DEFAULT_RES) };
   return x.name;

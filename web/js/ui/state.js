@@ -2,7 +2,7 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v005.1-dev6';
+export const APP_VERSION = 'v005.1-dev7';
 export const DEFAULT_PREFS = {
   ghostColor: '#ff4040',  // the transparent parts a difference subtracts
   ghostOff: false,        // hidden for now (G), keeping the slider's value
@@ -21,7 +21,8 @@ export const DEFAULT_PREFS = {
   autoCheck: true,
   autoWrite: true,
   binaryStl: true,
-  gridSize: 5,
+  gridUnit: 'cm',         // the grid of the viewport: 'cm' (5 mm, 1 mm) or 'in' (1/4, 1/16)
+  autoRender: true,       // the OpenSCAD render tab renders by itself
   snap: true,
   gizmo: 'move',
   snapCenter: false,
@@ -35,7 +36,6 @@ export const DEFAULT_PREFS = {
   profileSnap: 0.5,       // Profile tab: dragged points land on multiples of this (0: no snap)
   profileTrials: [5, 5, 5], // Profile tab: the trial values of a stretch, x, y, radius (mm)
   profileScope: 'own',    // Profile tab: new parameters are of this profile ('own') or 'shared'
-  profilePanel: 352,      // Profile tab: the width of the panel (px)
   profileNumbers: true,   // Profile tab: point numbers
   profileSplit: true,     // Profile tab: the 3D viewport beside the editor
   profileStraighten: 'vertical', // Profile tab: Straighten makes a picture's axis vertical or horizontal
@@ -58,7 +58,7 @@ export const DEFAULT_PREFS = {
   rebuildLoops: true,     // … the round holes found: equal ones as loops
   templateOpacity: 0.3,   // how visible an STL template is
   loopOrder: 'zyx',       // nested loops: the outermost first — z, y, x (k, j, i) or x, y, z (i, j, k)
-  layout: {},  // panel sizes in px: left, right (columns), tree, msg, params (heights)
+  layouts: {}, // per tab (viewport, deps, profile, profile3d): left, right (columns), tree, msg, params (heights), pe, check, split (Profile tab)
 };
 export const $ = (id) => document.getElementById(id);
 export const app = {

@@ -4,7 +4,12 @@
 import * as THREE from 'three';
 
 const LABELS = ['RIGHT', 'LEFT', 'TOP', 'BOTTOM', 'FRONT', 'BACK']; // BoxGeometry order after the X turn below
-const FACE = 0xffffff, FACE_HOVER = 0x8cff70, BG = '#2a342e', TEXT = '#e4eee6', EDGE = 0x6fae5f;
+const FACE = 0xffffff, HOVER = 0x39ff14, IN = 0.55, BG = '#2a342e', TEXT = '#e4eee6', EDGE = 0x6fae5f;
+
+/** Which part of the cube a point is on: every coordinate near ±1 counts. */
+const partOf = (p) => [p.x, p.y, p.z].map((v) => (Math.abs(v) > IN ? Math.sign(v) : 0));
+/** [0, -1, 1] → front, top */
+const nameOf = (d) => [d[1] && (d[1] < 0 ? 'front' : 'back'), d[0] && (d[0] < 0 ? 'left' : 'right'), d[2] && (d[2] < 0 ? 'bottom' : 'top')].filter(Boolean).join(', ');
 
 function labelTexture(text) {
   const c = document.createElement('canvas');
@@ -61,8 +66,13 @@ export class ViewCube {
     axis([-1, 0.6, -1], 0x50e050);
     axis([-1, -1, 0.6], 0x6a9cff);
 
+    // the part under the pointer: the middle of a face, an edge or a corner
+    this.lit = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: HOVER, transparent: true, opacity: 0.55, depthWrite: false }));
+    this.lit.visible = false;
+    this.scene.add(this.lit);
+
     this.raycaster = new THREE.Raycaster();
-    this.hover = -1;
+    this.hover = '';
     let down = null;
     const ndc = (e) => {
       const r = this.canvas.getBoundingClientRect();
@@ -87,8 +97,11 @@ export class ViewCube {
         return;
       }
       const h = hit(e);
-      this.setHover(h ? h.face.materialIndex : -1);
-      this.canvas.title = h ? 'Click: look from here (faces, edges and corners). Drag: turn the view.' : '';
+      const dir = h ? partOf(h.point) : null;
+      this.setHover(dir);
+      const title = !dir ? '' : this.turns(dir) ? 'Turn this view a quarter clockwise. Drag: turn the view freely.' : `Look from the ${nameOf(dir)}. Drag: turn the view freely.`;
+      if (title !== this.title) this.canvas.title = this.title = title;
+      this.canvas.style.cursor = dir ? 'pointer' : 'default';
     });
     this.canvas.addEventListener('pointerup', (e) => {
       const d = down;
@@ -96,18 +109,26 @@ export class ViewCube {
       if (!d || d.moved) return;
       const h = hit(e);
       if (!h) return;
-      // the hit point tells face, edge or corner: every coordinate near ±1 counts
-      const p = h.point;
-      const dir = [p.x, p.y, p.z].map((v) => (Math.abs(v) > 0.55 ? Math.sign(v) : 0));
-      this.vp.setViewDir(dir);
+      const dir = partOf(h.point);
+      if (this.turns(dir)) this.vp.quarterTurn(); else this.vp.setViewDir(dir);
     });
-    this.canvas.addEventListener('pointerleave', () => { if (!down) this.setHover(-1); });
+    this.canvas.addEventListener('pointerleave', () => { if (!down) this.setHover(null); });
   }
 
-  setHover(i) {
-    if (i === this.hover) return;
-    this.hover = i;
-    this.materials.forEach((m, k) => m.color.setHex(k === i ? FACE_HOVER : FACE));
+  /** The middle of TOP or BOTTOM while looking straight at it: a click turns the view. */
+  turns(dir) { return !dir[0] && !dir[1] && dir[2] === this.vp.straight; }
+
+  setHover(dir) {
+    const key = dir ? dir.join() : '';
+    if (key === this.hover) return;
+    this.hover = key;
+    this.lit.visible = !!dir;
+    if (dir) {
+      // from IN to the surface along the sides it touches, the middle along the others
+      const lo = dir.map((v) => (v > 0 ? IN : v < 0 ? -1.02 : -IN)), hi = dir.map((v) => (v > 0 ? 1.02 : v < 0 ? -IN : IN));
+      this.lit.position.set(...lo.map((v, k) => (v + hi[k]) / 2));
+      this.lit.scale.set(...lo.map((v, k) => hi[k] - v));
+    }
     this.render();
   }
 

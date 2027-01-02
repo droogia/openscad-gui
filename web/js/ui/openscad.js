@@ -110,7 +110,25 @@ export async function check(auto = false) {
   }
 }
 
-export let renderedText = null; // the source of the last render: rendered again on return only after changes
+let rendered = null, rendering = false, autoTimer = 0; // what the last render was made from: see renderKey
+
+/** What a render shows: the source, seen from where, in which size. */
+function renderKey() {
+  const source = app.manual ? app.manual.text : app.gen && app.gen.text;
+  return source ? JSON.stringify([source, M.activeSet(app.project)?.name ?? null, renderCamera()], (k, v) => (typeof v === 'number' ? +v.toFixed(3) : v)) : null;
+}
+function renderCamera() {
+  const cam = app.viewport.cameraForOpenscad(), page = $('render-view');
+  // (the tab itself, when it is shown: it has the place and the size of the viewport)
+  return page.clientWidth > 10 ? { ...cam, width: page.clientWidth, height: page.clientHeight } : cam;
+}
+
+/** On the render tab, with Automatic on: render when what it shows is not up to date. */
+export function autoRender(wait = 0) {
+  clearTimeout(autoTimer);
+  if (!app.prefs.autoRender || !B.isDesktop || !app.openscad.exe || !$('render-page').classList.contains('active')) return;
+  autoTimer = setTimeout(() => { if ($('render-page').classList.contains('active') && !rendering && renderKey() !== rendered) render(); }, wait);
+}
 
 export function renderStatus(text, cls = '') {
   const el = $('render-status');
@@ -121,10 +139,13 @@ export function renderStatus(text, cls = '') {
 export async function render() {
   if (!B.isDesktop) { renderStatus('Rendering needs the desktop application (OpenSCAD cannot be started from a web page).', 'bad'); app.desktopDialog?.('Render with OpenSCAD'); return; }
   if (!needOpenscad()) { renderStatus('OpenSCAD was not found: File → Preferences → OpenSCAD executable.', 'bad'); return; }
-  const source = app.manual ? app.manual.text : app.gen.text;
-  renderStatus('OpenSCAD is rendering… (Esc in Messages or the status bar cancels)', 'busy');
+  if (!$('render-page').classList.contains('active')) showTab('render', false);
+  rendered = renderKey(); // (a render that fails is not tried again until something changes)
+  const key = rendered;
+  rendering = true;
+  renderStatus('OpenSCAD is rendering… (Cancel: in the status bar)', 'busy');
   try {
-    const cam = app.viewport.cameraForOpenscad();
+    const cam = renderCamera();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = Math.min(Math.round(cam.width * dpr), 3000), hgt = Math.min(Math.round(cam.height * dpr), 3000);
     const file = await writeTemp('openscad-gui-render.scad');
@@ -135,7 +156,7 @@ export async function render() {
       `--camera=${[...cam.eye, ...cam.center].map(f).join(',')}`,
       `--projection=${cam.ortho ? 'o' : 'p'}`, '--colorscheme=Tomorrow Night', '--view=axes', file,
     ]);
-    if (out.cancelled) { renderStatus('Cancelled.'); return; }
+    if (out.cancelled) { renderStatus('Cancelled.'); if (rendered === key) rendered = null; return; }
     const msgs = parseOutput(out.stderr, 'openscad-gui-render.scad').filter((m) => m.level !== 'info');
     for (const m of msgs) app.message(m.level, `Render: ${m.text}`, m.line);
     if (out.code !== 0) {
@@ -143,17 +164,18 @@ export async function render() {
       renderStatus(`Render failed: ${(msgs.find((m) => m.level === 'error') || {}).text || `exit code ${out.code}`} (see Messages)`, 'bad');
       return;
     }
-    renderedText = source;
     const img = $('render-img');
     img.src = `data:image/png;base64,${await B.readBase64(png)}`;
     img.style.display = 'block';
     $('render-empty').style.display = 'none';
-    showTab('render', false);
-    renderStatus(`Rendered at ${new Date().toLocaleTimeString()}${msgs.length ? ` — ${msgs.length} warning${msgs.length > 1 ? 's' : ''} in Messages` : ''}. Turn the view in the Viewport tab, then render again.`);
+    renderStatus(`Rendered at ${new Date().toLocaleTimeString()}${msgs.length ? ` — ${msgs.length} warning${msgs.length > 1 ? 's' : ''} in Messages` : ''}.`);
     app.message('ok', 'OpenSCAD render ready (OpenSCAD render tab).');
   } catch (e) {
     app.message('error', `Render: ${e.message || e}`);
     renderStatus(`Render: ${e.message || e}`, 'bad');
+  } finally {
+    rendering = false;
+    if (rendered !== null) autoRender(50); // changed meanwhile?
   }
 }
 

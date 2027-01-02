@@ -53,25 +53,38 @@
         <button class="tab" data-tab="deps">Dependencies</button>
         <button class="tab" data-tab="profile" title="Edit the points of a profile, or of the selected prism / revolved profile, on a 2D canvas">Profile</button>
         <span class="head-tools" id="view-tools">
-          <span class="tgroup" title="Gizmo">
-            <button data-view="gizmo-move" id="gz-move" class="on" title="Move gizmo (T)">✥ Move</button>
-            <button data-view="gizmo-rotate" id="gz-rotate" title="Rotate gizmo (R)">⟳ Rotate</button>
-            <button data-view="snap" id="snap-btn" class="on opt" title="Snap gizmo moves to the translation / rotation steps (Preferences)">Snap</button>
+          <span class="tgroup"><i>Gizmo</i>
+            <button data-view="gizmo-move" id="gz-move" class="on" title="Move: drag the arrows of the selected object (T)">✥ Move</button>
+            <button data-view="gizmo-rotate" id="gz-rotate" title="Rotate: drag the rings of the selected object (R)">⟳ Rotate</button>
+            <button data-view="snap" id="snap-btn" class="on opt" title="Snap: Move and Rotate go by steps. The steps are in Preferences.">Snap</button>
           </span>
-          <span class="tgroup" title="Click tools: one at a time; the gizmo comes back when they end">
-            <button data-view="facesnap" id="facesnap-btn" title="Face snap (S): click a face of the selected object, then a face of another object">⧉ Face</button>
-            <button data-view="snapcenter" id="snapcenter-btn" class="opt" title="Face snap also centres the face on the other one">Center</button>
-            <button data-view="axissnap" id="axissnap-btn" title="Axis snap (A): click the selected object (near one of its centre lines, or a round part), then another one, or press X / Y / Z for an axis through the origin">⊙ Axis</button>
-            <button data-view="measure" id="measure-btn" title="Measure (M): distances and angles between corners, edges, surfaces and holes">⟷ Measure</button>
-            <button data-view="rebuild" id="rebuild-btn" title="STL rebuild (U): click the faces and holes of a see-through STL to make primitives over it (Add → Template for STL rebuild…)">⟐ STL</button>
+          <span class="tgroup"><i>Align</i>
+            <button data-view="facesnap" id="facesnap-btn" title="Put a face against another one (S). Click a face of the selected object. Then click a face of another object.">⧉ Faces</button>
+            <button data-view="snapcenter" id="snapcenter-btn" class="opt" title="Faces also centres the first face on the second">Center</button>
+            <button data-view="axissnap" id="axissnap-btn" title="Put an axis on another one (A). Click the selected object, near one of its centre lines or on a round part. Then click another object, or press X, Y or Z for an axis through the origin.">⊙ Axes</button>
           </span>
-          <span class="tgroup" title="View">
-            <button data-view="fit" title="Fit all (F)">Fit</button>
-            <button data-view="proj" id="proj-btn" title="Perspective / orthographic">Persp</button>
-            <button data-view="grid" id="grid-btn" class="on" title="Show grid">Grid</button>
-            <input type="checkbox" id="ghost-on" checked title="Show the transparent solids (the parts a difference subtracts) — G">
-            <input type="range" id="ghost-op" min="0" max="0.9" step="0.01" title="How visible the transparent solids are (the parts a difference subtracts). G: hide / show them; their colour: Preferences">
+          <span class="tgroup">
+            <button data-view="measure" id="measure-btn" title="Measure distances and angles (M). Click corners, edges, surfaces or holes.">⟷ Measure</button>
           </span>
+          <span class="tgroup">
+            <button data-view="rebuild" id="rebuild-btn" title="Rebuild an STL with primitives (U). Click the faces and holes of a see-through STL: primitives are made over them. To add that STL: Add → Template for STL rebuild…">⟐ STL rebuild</button>
+          </span>
+          <span class="tgroup"><i>View</i>
+            <button data-view="fit" title="Show everything (F)">Fit</button>
+            <button data-view="proj" id="proj-btn" title="Perspective or orthographic">Persp</button>
+            <input type="checkbox" id="ghost-on" checked title="Show the transparent solids (G). They are the parts a difference subtracts.">
+            <input type="range" id="ghost-op" min="0" max="0.9" step="0.01" title="How visible the transparent solids are. Their colour is in Preferences.">
+          </span>
+          <span class="tgroup"><i>Grid</i>
+            <button data-view="grid" id="grid-btn" class="on" title="Show the grid">On</button>
+            <button data-view="grid-cm" id="grid-cm" title="Metric grid. 1 cm lines, then 5 mm. 1 mm lines when you zoom in.">cm</button>
+            <button data-view="grid-in" id="grid-in" title="Imperial grid. 1 inch lines, then 1/4. 1/16 lines when you zoom in. It is only drawn: all measures stay in mm.">inch</button>
+          </span>
+        </span>
+        <span id="render-bar" hidden>
+          <label title="Render by itself. When you come to this tab after the model or the view changed. While you are here, when a parameter changes."><input type="checkbox" id="render-auto" checked> Automatic</label>
+          <button id="render-btn" title="Let OpenSCAD render the model (F5)">⟳ Render (F5)</button>
+          <span id="render-status"></span>
         </span>
       </div>
       <div class="panel-body view-body">
@@ -79,12 +92,8 @@
         <div id="deps-page" class="tab-page" data-page="deps"></div>
         <div id="profile-page" class="tab-page" data-page="profile"></div>
         <div id="render-page" class="tab-page" data-page="render">
-          <div id="render-bar">
-            <button id="render-btn" title="Let OpenSCAD render the model (F5)">⟳ Render with OpenSCAD (F5)</button>
-            <span id="render-status"></span>
-          </div>
           <div id="render-view">
-          <div id="render-empty">This tab shows the model as OpenSCAD renders it (real geometry: differences, hulls, library shapes, text), seen from the viewport camera.<br><br>Press <b>⟳ Render with OpenSCAD</b> or <b>F5</b>. It is rendered again when you come back here after a change.</div>
+          <div id="render-empty">This tab shows the model as OpenSCAD renders it (real geometry: differences, hulls, library shapes, text), seen from the viewport camera.<br><br>With <b>Automatic</b> on, it is rendered when you come here after a change; without it, press <b>⟳ Render</b> or <b>F5</b>.</div>
           <img id="render-img" alt="">
           </div>
         </div>

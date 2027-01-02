@@ -21,8 +21,9 @@ import { desktopDialog, showBanner } from './desktop-info.js';
 import { gizmoTarget, importMesh, loadImports, fileData, loadFiles } from './imports.js';
 import { applyPrefs, bindGutters, renderMessages, updateButtons, updateTitle } from './layout.js';
 import { libIncludes, libMesh } from './libraries.js';
-import { detectOpenscad, scheduleCheck } from './openscad.js';
+import { autoRender, detectOpenscad, scheduleCheck } from './openscad.js';
 import { $, APP_VERSION, DEFAULT_PREFS, app } from './state.js';
+import { setupTooltips } from './tooltips.js';
 import { measuresAfterChange, setupMeasures } from './measure.js';
 import { rebuildAfterChange, setupRebuild } from './rebuild.js';
 import { relateAfterChange, relatePick, relatePicking } from './relate.js';
@@ -95,6 +96,7 @@ app.refresh = function refresh() {
   updateButtons();
   updateTitle();
   app.keepSourceScroll = false;
+  autoRender(600);
 };
 
 /** The scene and the 3D view only (a drag in the profile editor): the panels wait for the end of the drag. */
@@ -236,6 +238,7 @@ export async function start() {
   app.viewport.choosing = relatePicking;
   app.sceneSources = () => ({ importMesh, libMesh, wasm: app.manifold, fileData });
   bindUi();
+  setupTooltips();
   bindGutters();
   app.menubar = new MenuBar($('menus'), menus, { run: (cmd, item) => app.run(cmd, item), enabled: (cmd) => app.enabled(cmd), desktop: B.isDesktop, desktopOnly: (what) => desktopDialog(what) });
   B.onCloseRequested(async () => confirmDiscard());

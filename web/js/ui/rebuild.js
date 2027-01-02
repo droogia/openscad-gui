@@ -662,8 +662,8 @@ function card() {
   }
   if (pr.points) {
     const same = Rb.knownProfile(app.project, pr) || (Rb.sameProfile(app.project, pr) && { profile: Rb.sameProfile(app.project, pr), how: '' }), old = same && same.profile;
-    const name = h('input', { type: 'text', value: S.name || M.freeName(app.project, S.kind === 'excess' ? 'excess' : pr.shape === 'revolve' ? 'turned' : 'outline'), spellcheck: 'false', title: 'The name of the new profile; edit its points in the Profile tab',
-      onchange: () => { const v = name.value.trim(), err = M.validateProfileName(app.project, v); if (err) { app.message('warning', `STL rebuild: ${err}.`); name.value = S.name || M.freeName(app.project, 'outline'); } else S.name = v; } });
+    const name = h('input', { type: 'text', value: S.name || (S.kind === 'excess' ? M.freeName(app.project, 'excess') : M.freeName(app.project, 'Profile', 2)), spellcheck: 'false', title: 'The name of the new profile; edit its points in the Profile tab',
+      onchange: () => { const v = name.value.trim(), err = M.validateProfileName(app.project, v); if (err) { app.message('warning', `STL rebuild: ${err}.`); name.value = S.name || M.freeName(app.project, 'Profile', 2); } else S.name = v; } });
     if (!S.name) S.name = name.value;
     box.append(h('div', { class: 'rb-row' }, h('span', { text: 'Profile' }), old ? h('span', { title: 'The same outline is already in the project: changing it changes every object that uses it' }, h('b', { text: old.name }), ` (the same outline${same.how ? `, ${same.how}` : ''}, shared)`) : name));
   }

@@ -150,8 +150,7 @@ export class Viewport {
 
     this.models = new THREE.Group();
     this.scene.add(this.models);
-    this.gridSize = 5;
-    this.grid = makeGrid(this.gridSize);
+    this.grid = makeGrid();
     this.scene.add(this.grid);
     this.scene.add(makeAxes(40));
 
@@ -494,6 +493,34 @@ export class Viewport {
     requestAnimationFrame(step);
   }
 
+  /** 1 or -1 when the view looks straight down or up, else 0. */
+  get straight() {
+    const d = this.camera.position.clone().sub(this.controls.target).normalize();
+    return Math.abs(d.z) > 0.99999 ? Math.sign(d.z) : 0;
+  }
+
+  /** The view from above or below turns a quarter, clockwise on the screen (v005.1). */
+  quarterTurn(ms = 380) {
+    const z = this.straight;
+    if (!z) return;
+    const target = this.controls.target.clone(), dist = this.camera.position.distanceTo(target);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion), a0 = Math.atan2(up.y, up.x), Q = Math.PI / 2;
+    // (to the next side of the model: a view that stood askew is straight again)
+    const a1 = z * (Math.round((z * a0) / Q) * Q + Q);
+    const t0 = performance.now(), id = (this.anim = (this.anim || 0) + 1);
+    const step = (now) => {
+      if (id !== this.anim) return;
+      const t = ms > 0 ? Math.min(1, (now - t0) / ms) : 1, a = a0 + (a1 - a0) * t * t * (3 - 2 * t);
+      // a hair off the axis, on the side that puts this direction up
+      this.camera.position.copy(target).addScaledVector(new THREE.Vector3(-z * 1e-4 * Math.cos(a), -z * 1e-4 * Math.sin(a), z).normalize(), dist);
+      this.camera.lookAt(target);
+      this.controls.update();
+      this.render();
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
   setView(name, dist = null) {
     const dir = new THREE.Vector3(...VIEWS[name]).normalize();
     const box = this.bounds();
@@ -608,15 +635,11 @@ export class Viewport {
     ui.append(label, range, flipBtn, off);
   }
 
-  setGridSize(size) {
-    if (!(size > 0) || size === this.gridSize) return;
-    const visible = this.grid.visible;
-    this.scene.remove(this.grid);
-    this.grid.traverse((x) => { if (x.geometry) x.geometry.dispose(); if (x.material) x.material.dispose(); });
-    this.gridSize = size;
-    this.grid = makeGrid(size);
-    this.grid.visible = visible;
-    this.scene.add(this.grid);
+  /** 'cm' or 'in': only the drawing. */
+  setGridUnit(u) {
+    const steps = GRIDS[u] || GRIDS.cm, now = this.grid.material.uniforms.steps.value;
+    if (now.x === steps[0]) return;
+    now.set(...steps);
     this.render();
   }
 
@@ -1386,14 +1409,35 @@ function toneGizmo(tc) {
   }
 }
 
-function makeGrid(step) {
-  const g = new THREE.Group();
-  const cells = Math.max(10, Math.min(200, Math.round(400 / step / 10) * 10)); // at most 200 lines
-  const size = cells * step;
-  const minor = new THREE.GridHelper(size, cells, 0x26302a, 0x1f2722);
-  const major = new THREE.GridHelper(size, cells / 10, 0x3a4a3e, 0x34433a);
-  for (const x of [minor, major]) { x.rotation.x = Math.PI / 2; x.material.depthWrite = false; g.add(x); }
-  major.position.z = 0.001;
+// the lines of the grid, in mm: far apart (for a view from afar), main, half or quarter, finest
+const GRIDS = { cm: [100, 10, 5, 1], in: [304.8, 25.4, 25.4 / 4, 25.4 / 16] };
+
+/**
+ * The grid (v005.1), drawn by a shader: each line is one pixel wide at any distance, and each
+ * set of lines fades out where they would be too close together on the screen.
+ */
+function makeGrid() {
+  const material = new THREE.ShaderMaterial({
+    uniforms: { steps: { value: new THREE.Vector4(...GRIDS.cm) }, dpr: { value: window.devicePixelRatio || 1 } },
+    vertexShader: 'varying vec2 p; void main() { p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `
+      varying vec2 p; uniform vec4 steps; uniform float dpr;
+      // how much of this pixel lines every s mm cover; they fade between a and b pixels apart
+      float lines(float s, float a, float b) {
+        vec2 c = p / s, w = max(fwidth(c), 1e-9), d = abs(fract(c - 0.5) - 0.5) / w;
+        vec2 l = (1.0 - min(d, 1.0)) * smoothstep(a, b, 1.0 / (w * dpr));
+        return max(l.x, l.y);
+      }
+      void main() {
+        float v = max(max(lines(steps.x, 3.0, 8.0) * 0.62, lines(steps.y, 5.0, 14.0) * 0.5), max(lines(steps.z, 7.0, 18.0) * 0.24, lines(steps.w, 7.0, 16.0) * 0.13));
+        v *= 1.0 - smoothstep(300.0, 500.0, length(p));
+        if (v < 0.004) discard;
+        gl_FragColor = vec4(0.52, 0.74, 0.58, v);
+      }`,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+  });
+  const g = new THREE.Mesh(new THREE.PlaneGeometry(1000, 1000), material);
+  g.renderOrder = -1;
   return g;
 }
 
