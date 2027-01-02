@@ -482,6 +482,14 @@ export function addParam(p, name, expr, kind = 'user') {
   return prm;
 }
 
+/** A parameter's new name in the points of a profile, its holes and the radii. */
+function renameInProfile(pr, from, to) {
+  for (const list of [pr.points, ...(pr.holes || []).map((x) => x.points)]) for (const pt of list) {
+    pt[0] = rename(pt[0], from, to); pt[1] = rename(pt[1], from, to);
+    if (C.parseKind(pt[2])?.expr) pt[2] = C.roundKind(rename(C.kindRadius(pt[2]), from, to));
+  }
+}
+
 export function renameParam(p, from, to) {
   if (from === to) return;
   const err = validateName(to, varList(p), from) || (loopVars(p).includes(to) ? `'${to}' is a loop variable` : null);
@@ -491,7 +499,7 @@ export function renameParam(p, from, to) {
     if (q.name === from) { q.name = to; q.kind = 'user'; }
   }
   for (const k of ['fn', 'fa', 'fs']) if (p[k]) p[k] = rename(p[k], from, to);
-  for (const pr of p.profiles || []) for (const list of [pr.points, ...(pr.holes || []).map((x) => x.points)]) for (const pt of list) { pt[0] = rename(pt[0], from, to); pt[1] = rename(pt[1], from, to); }
+  for (const pr of p.profiles || []) renameInProfile(pr, from, to);
   // the opened file's own definitions, and its modules (unless the name is one of their arguments in use)
   if (p.defs) p.defs = renameRaw(p.defs, from, to);
   if (p.localLib && ![...walk(trees(p))].some(({ node }) => node.type === 'libcall' && from in node.args)) p.localLib = renameRaw(p.localLib, from, to);
@@ -616,11 +624,11 @@ export function writeSetsFile(p) {
 export const findProfile = (p, name) => (p.profiles || []).find((x) => x.name === name) || null;
 
 /** The points of a prism / revolved profile: its own, or its profile's (baked when it has curves; null: missing). */
-export function nodePoints(p, n) {
+export function nodePoints(p, n, ev = evaluator(p)) {
   if (n.profile) {
     const pr = findProfile(p, n.profile);
     if (!pr) return null;
-    if (isCurved(pr)) { try { return bakedProfile(pr).points.map(([x, y]) => [num(x), num(y)]); } catch { return null; } }
+    if (isCurved(pr)) { try { return bakedProfile(pr, ev).points.map(([x, y]) => [num(x), num(y)]); } catch { return null; } }
     return pr.points;
   }
   return n.points || null;
@@ -635,17 +643,34 @@ export const isCurved = (pr) => !!pr && [pr.points, ...(pr.holes || []).map((x) 
 /** The name of hole k (from 0) of a profile in the file. */
 export const holeName = (pr, k) => `${pr.name}_hole${k + 1}`;
 
+const plainValue = (e) => { if (e.t !== 'num') throw new ExprError(`'${print(e)}' is not a plain number`); return e.v; };
+
+/**
+ * The points of a path with curves as numbers, for bake(): [[x, y, kind?], …]. A radius that
+ * comes out as 0 or less leaves the corner sharp (v005.1: they may be expressions).
+ */
+export function controlNumbers(pts, ev = plainValue) {
+  return pts.map((pt, i) => {
+    try {
+      const k = C.parseKind(pt[2]), out = [ev(pt[0]), ev(pt[1])];
+      if (!k) return out;
+      if (k.smooth || !k.expr) return [...out, pt[2]];
+      const r = +ev(parse(k.expr)).toFixed(6);
+      return r > 0 ? [...out, `r${r}`] : out;
+    } catch (e) { throw new ExprError(`point ${i + 1}: ${e.message}`); }
+  });
+}
+
+/** Does a point hold an expression (in its coordinates, or its radius)? */
+export const isParametric = (pt) => pt[0].t !== 'num' || pt[1].t !== 'num' || !!C.parseKind(pt[2])?.expr;
+
 /**
  * Every path of a profile as numbers: [outline, hole1, …], each [[x, y], …] (curves
  * baked). ev: the evaluator for expressions. Throws on a value that cannot be computed.
  */
 export function profilePaths(pr, ev) {
   const one = (pts) => {
-    if (pts.some((pt) => C.parseKind(pt[2]))) {
-      const bad = pts.findIndex((pt) => pt[0].t !== 'num' || pt[1].t !== 'num');
-      if (bad >= 0) throw new ExprError(`point ${bad + 1}: a path with curves holds plain numbers only`);
-      return C.bake(pts.map((pt) => [pt[0].v, pt[1].v, pt[2]]), pr.res || C.DEFAULT_RES).points;
-    }
+    if (pts.some((pt) => C.parseKind(pt[2]))) return C.bake(controlNumbers(pts, ev), pr.res || C.DEFAULT_RES).points;
     return pts.map((pt) => [ev(pt[0]), ev(pt[1])]);
   };
   return [pr.points, ...(pr.holes || []).map((x) => x.points)].map(one);
@@ -653,13 +678,12 @@ export function profilePaths(pr, ev) {
 
 /**
  * The baked outline of a profile with curves: { points: [[x, y]] (numbers), warnings }, or
- * null without curves. Throws ExprError when a control point is not a plain number.
+ * null without curves. ev: the evaluator for expressions. Throws ExprError when a control point
+ * cannot be computed.
  */
-export function bakedProfile(pr) {
+export function bakedProfile(pr, ev = plainValue) {
   if (!isCurved(pr)) return null;
-  const bad = pr.points.findIndex((pt) => pt[0].t !== 'num' || pt[1].t !== 'num');
-  if (bad >= 0) throw new ExprError(`point ${bad + 1}: a profile with curves holds plain numbers only`);
-  return C.bake(pr.points.map((pt) => [pt[0].v, pt[1].v, pt[2]]), pr.res || C.DEFAULT_RES);
+  return C.bake(controlNumbers(pr.points, ev), pr.res || C.DEFAULT_RES);
 }
 
 /** The kind of point i of a profile: null (corner), 's' (smooth), 'r<radius>' (rounded). */
@@ -669,9 +693,8 @@ export function setPointKind(p, name, i, kind, path = 0) {
   const list = pr && (path ? pr.holes && pr.holes[path - 1] && pr.holes[path - 1].points : pr.points);
   if (!list || !list[i]) throw new Error('no such point');
   if (kind) {
-    const bad = list.findIndex((pt) => pt[0].t !== 'num' || pt[1].t !== 'num');
-    if (bad >= 0) throw new ExprError(`point ${bad + 1} holds an expression: a path with curves holds plain numbers only`);
     if (!C.parseKind(kind)) throw new ExprError(`'${kind}' is not a kind of point`);
+    C.kindRadius(kind); // (throws when its expression cannot be read)
     list[i][2] = kind;
   } else list[i].length = 2;
   if (!isCurved(pr)) delete pr.res;
@@ -682,8 +705,8 @@ export function setPointKind(p, name, i, kind, path = 0) {
 export function bakeCurves(p, name) {
   const pr = findProfile(p, name);
   if (!isCurved(pr)) return;
-  const res = pr.res || C.DEFAULT_RES;
-  const bakeList = (pts) => (pts.some((pt) => C.parseKind(pt[2])) ? C.bake(pts.map((pt) => [pt[0].v, pt[1].v, pt[2]]), res).points.map(([x, y]) => [num(x), num(y)]) : pts.map((pt) => pt.slice(0, 2)));
+  const res = pr.res || C.DEFAULT_RES, ev = evaluator(p);
+  const bakeList = (pts) => (pts.some((pt) => C.parseKind(pt[2])) ? C.bake(controlNumbers(pts, ev), res).points.map(([x, y]) => [num(x), num(y)]) : pts.map((pt) => pt.slice(0, 2)));
   pr.points = bakeList(pr.points);
   for (const hole of pr.holes || []) hole.points = bakeList(hole.points);
   delete pr.res;
@@ -692,7 +715,7 @@ export function bakeCurves(p, name) {
 /** The names a profile's points use. */
 export function profileRefs(pr) {
   const out = new Set();
-  for (const l of [pr.points, ...(pr.holes || []).map((x) => x.points)]) for (const pt of l) for (const e of [pt[0], pt[1]]) for (const r of references(e)) out.add(r);
+  for (const l of [pr.points, ...(pr.holes || []).map((x) => x.points)]) for (const pt of l) for (const e of [pt[0], pt[1], C.kindRadius(pt[2])]) if (e) for (const r of references(e)) out.add(r);
   return out;
 }
 
@@ -784,7 +807,7 @@ export function makeInline(p, id) {
   if (pr.holes && pr.holes.length) throw new Error(`the profile ${pr.name} has holes: an object’s own points are one outline, so it stays a profile`);
   delete n.choice;
   // curves: the object gets the baked outline (its own points have no curves)
-  n.points = isCurved(pr) ? bakedProfile(pr).points.map(([x, y]) => [num(x), num(y)]) : JSON.parse(JSON.stringify(pr.points)).map((pt) => pt.slice(0, 2));
+  n.points = isCurved(pr) ? bakedProfile(pr, evaluator(p)).points.map(([x, y]) => [num(x), num(y)]) : JSON.parse(JSON.stringify(pr.points)).map((pt) => pt.slice(0, 2));
   delete n.profile;
 }
 
@@ -1405,7 +1428,7 @@ export function evaluateScene(p, { importMesh = () => null, libMesh = () => null
         else if (prof && isCurved(prof)) {
           // curves: the baked outline (plain numbers)
           try {
-            const b = bakedProfile(prof);
+            const b = bakedProfile(prof, evaluator(p, evaluated));
             for (const w of b.warnings) report(n.id, 'profile', `profile ${prof.name}, ${w}`);
             pts = b.points;
             src = pts;
@@ -1768,6 +1791,10 @@ export function moduleNeeds(p, node) {
       if (!pr) blockers.push(`“${n.name}” uses the profile ${n.profile}, which does not exist`);
       else { profiles.push(n.profile); for (const r of profileRefs(pr)) visit(r); }
     }
+    for (const name of nodeProfiles(n)) {
+      const pr = findProfile(p, name);
+      if (pr && isCurved(pr) && profileRefs(pr).size) blockers.push(`the profile ${name} has curves with parameters: in a library its points would not follow them (Bake curves first)`);
+    }
     for (const name of nodeProfiles(n).slice(1)) {
       if (profiles.includes(name)) continue;
       const pr = findProfile(p, name);
@@ -1828,7 +1855,7 @@ export function pasteClip(p, clip, list, index = list.length) {
   const renames = new Map();
   const applyRename = (from, to) => {
     for (const q of c.params) q.expr = rename(q.expr, from, to);
-    for (const pr of c.profiles) for (const pt of pr.points) { pt[0] = rename(pt[0], from, to); pt[1] = rename(pt[1], from, to); }
+    for (const pr of c.profiles) renameInProfile(pr, from, to);
     for (const tree of [c.nodes, ...c.modules.map((m) => m.children)]) {
       for (const { node } of walk(tree)) {
         for (const sl of slots(node)) sl.set(rename(sl.get(), from, to));

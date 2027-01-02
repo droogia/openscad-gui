@@ -311,11 +311,12 @@ test('curves: written as baked points with a // @gui profile comment, read back 
   assert.equal(M.isCurved(r2.project.profiles[0]), false);
 });
 
-test('curves: plain numbers only; bake; make inline; simplify', () => {
+test('curves: bake; make inline; simplify', () => {
   const p = M.newProject();
   M.addParam(p, 'w', num(20));
   M.addProfile(p, 'a', [[num(0), num(0)], [parse('w'), num(0)], [num(10), num(10)]]);
-  assert.throws(() => M.setPointKind(p, 'a', 2, 's'), /plain numbers only/);
+  M.setPointKind(p, 'a', 2, 's');                 // v005.1: parameters are welcome
+  assert.equal(M.isCurved(M.findProfile(p, 'a')), true);
   M.addProfile(p, 'b', pts([[0, 0], [20, 0], [20, 20], [0, 20]]));
   M.setPointKind(p, 'b', 1, 'r4');
   assert.equal(M.findProfile(p, 'b').res.step, 0.5);

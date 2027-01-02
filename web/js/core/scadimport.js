@@ -17,10 +17,11 @@
 
 import { isSectionDivider } from './params.js';
 import { parseScad, commentLines } from './scadparse.js';
-import { parse, print, references, num, isNum, ExprError } from './expr.js';
+import { evaluate, parse, print, references, num, isNum, ExprError } from './expr.js';
 import { external } from './params.js';
 import * as M from './model.js';
 import { bake, readGuiLines, samePoints } from './curves.js';
+import { evaluateParams, lookupIn } from './params.js';
 import { readPictureLine } from './picref.js';
 import { roundAllArgs } from './codegen.js';
 
@@ -141,14 +142,22 @@ export function importScad(text, { libModules = new Map(), libPaths = [] } = {})
     const bad = [...refs].some((r) => !cand.has(r) && !(ext.has(r) && typeof ext.get(r) === 'number'));
     if (bad || cand.has(name)) { profCand.delete(name); defs.push(c.st); }
   }
+  const values = lookupIn(evaluateParams([...cand].map(([name, c]) => ({ name, expr: c.e })))), ev = (e) => { const v = evaluate(e, values); if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error('not a number'); return v; };
   for (const [name, c] of profCand) {
     const pr = { name, points: c.points };
     // written with curves: the control points come back when the outline is the one they make
     if (c.gui) {
       const plain = c.points.every((pt) => pt[0].t === 'num' && pt[1].t === 'num');
-      if (plain && samePoints(bake(c.gui.ctrl, c.gui.res).points, c.points.map((pt) => [pt[0].v, pt[1].v]))) {
-        pr.points = c.gui.ctrl.map(([x, y, k]) => (k ? [num(x), num(y), k] : [num(x), num(y)]));
+      const ctrl = c.gui.ctrl.map(([x, y, k]) => [typeof x === 'object' ? x : num(x), typeof y === 'object' ? y : num(y), ...(k ? [k] : [])]);
+      // with parameters (v005.1) the comment rules: a value may have been changed in the file
+      const param = ctrl.some(M.isParametric);
+      let made = null;
+      if (plain) { try { made = bake(M.controlNumbers(ctrl, ev), c.gui.res).points; } catch { /* uses something that is not a parameter */ } }
+      const same = made && samePoints(made, c.points.map((pt) => [pt[0].v, pt[1].v]));
+      if (same || (made && param)) {
+        pr.points = ctrl;
         pr.res = c.gui.res;
+        if (!same) report.warnings.push(`Profile ${name}: its points are computed again from the parameters in its // @gui profile comment (a parameter changed in the file?).`);
       } else {
         report.warnings.push(`Profile ${name}: its points no longer match its // @gui profile comment (edited by hand?): it is read as plain points, without curves.`);
       }

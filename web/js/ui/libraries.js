@@ -299,7 +299,7 @@ export function libScad(n, scope) {
   const profiles = (p.profiles || []).filter((pr) => names.has(pr.name));
   for (const pr of profiles) for (const r of M.profileRefs(pr)) visit(r);
   for (const q of dependencyOrder(params)) if (need.has(q.name)) lines.push(`${q.name} = ${print(q.expr)};`);
-  for (const pr of profiles) lines.push(...profileBlock(pr));
+  for (const pr of profiles) lines.push(...profileBlock(pr, '', M.evaluator(p)));
   for (const k of ['fn', 'fa', 'fs']) { const e = M.effectiveGlobal(p, k); if (e) lines.push(`$${k} = ${print(e)};`); }
   if (own) lines.push(absoluteFiles(own));
   if (scope) for (const [k, v] of Object.entries(scope)) if (M.nodeRefs(n).has(k)) lines.push(`${k} = ${v};`);

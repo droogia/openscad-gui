@@ -591,7 +591,7 @@ function pointsSection(box, app, n, title, hint) {
     if (!pr) { box.append(h('div', { class: 'note bad', text: `The profile ${n.profile} does not exist: choose another one, or add it in the Customizer panel.` })); return; }
     const k = M.profileUsers(p, pr.name).nodes.length;
     box.append(h('div', { class: 'note', text: k > 1 ? `Profile ${pr.name}, shared by ${k} objects: changing the points changes all of them.` : `Profile ${pr.name}: written once in the .scad as ${pr.name} = [[x, y], …];` }));
-    if (M.isCurved(pr)) box.append(h('div', { class: 'note', text: 'It has curves (smooth or rounded points: ~ ◠): these are its control points, plain numbers only. The Profile tab shows the curves.' }));
+    if (M.isCurved(pr)) box.append(h('div', { class: 'note', text: 'It has curves (smooth or rounded points: ~ ◠): these are its control points. The Profile tab shows the curves.' }));
     pointsList(box, app, pr.points, () => pointsGrid(box, app, pr.points, `profile ${pr.name}`, (q) => M.findProfile(q, pr.name).points, [], app.ev));
   } else {
     pointsList(box, app, n.points, () => pointsGrid(box, app, n.points, n.name, (q) => M.find(q, n.id).node.points, M.scopeOf(p, n.id, 'pt'), app.evFor(n)));

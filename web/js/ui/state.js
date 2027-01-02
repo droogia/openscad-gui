@@ -2,7 +2,7 @@
 
 import * as M from '../core/model.js';
 
-export const APP_VERSION = 'v005.1-dev3';
+export const APP_VERSION = 'v005.1-dev4';
 export const DEFAULT_PREFS = {
   ghostColor: '#ff4040',  // the transparent parts a difference subtracts
   ghostOff: false,        // hidden for now (G), keeping the slider's value
@@ -33,6 +33,7 @@ export const DEFAULT_PREFS = {
   bed: { show: true, x: 340, y: 320, z: 340, round: false, d: 200 }, // printer build volume, centred on the origin (round: a delta printer, diameter d, height z)
   libraries: [],   // full paths of the include files (OpenSCAD libraries)
   profileSnap: 0.5,       // Profile tab: dragged points land on multiples of this (0: no snap)
+  profileTrial: 5,        // Profile tab: the trial value of a stretch (mm)
   profileNumbers: true,   // Profile tab: point numbers
   profileSplit: true,     // Profile tab: the 3D viewport beside the editor
   profileStraighten: 'vertical', // Profile tab: Straighten makes a picture's axis vertical or horizontal

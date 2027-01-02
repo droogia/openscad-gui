@@ -309,7 +309,6 @@ async function profileDialog(app, pr, newName = '') {
       const known = new Set([...app.project.params.map((q) => q.name), ...external().keys()]);
       for (const pt of pts) for (const e of pt) for (const n of references(e)) if (!known.has(n)) return { error: `unknown parameter '${n}'` };
       if (curved && pts.length === pr.points.length) {
-        if (pts.some((pt) => pt[0].t !== 'num' || pt[1].t !== 'num')) return { error: 'a profile with curves holds plain numbers only' };
         pts.forEach((pt, i) => { if (pr.points[i][2]) pt[2] = pr.points[i][2]; });
       }
       return { pts, note: note.value.trim() };

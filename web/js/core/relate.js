@@ -775,9 +775,9 @@ function countOf(p, L) { try { return M.loopValues(L, (e) => M.valueOf(p, e)).le
 /** The outline of the body follows its size: what is beyond the middle is written from the far side. */
 function stretch(p, body, size, give) {
   const n = body.node, pr = M.findProfile(p, n.profile);
-  if (!pr || pr.holes?.length || M.profileUsers(p, pr.name).nodes.length > 1 || !pr.points.every((q) => isNum(q[0]) && isNum(q[1]))) return;
+  if (!pr || pr.holes?.length || M.profileUsers(p, pr.name).nodes.length > 1 || pr.points.some(M.isParametric)) return;
   let round = null;
-  if (M.isCurved(pr)) { // (a curve has plain numbers only)
+  if (M.isCurved(pr)) { // (with plain numbers: see above)
     const v = pr.points.map((q) => [q[0].v, q[1].v]), r = [...new Set(pr.points.map((q) => q[2] || ''))];
     const square = v.length === 4 && v.every((q, i) => { const b = v[(i + 1) % 4]; return near(q[0], b[0]) !== near(q[1], b[1]); });
     if (square && r.length === 1 && /^r[\d.]+$/.test(r[0])) { round = +r[0].slice(1); pr.points = pr.points.map((q) => [q[0], q[1]]); delete pr.res; } else M.bakeCurves(p, pr.name);

@@ -8,13 +8,15 @@
 // changes. The generator also returns a source map: line number (1-based) → node id.
 
 import { print, isNum, num, references, formatNumber, bin } from './expr.js';
-import { dependencyOrder, sectionOrder, sectionDivider } from './params.js';
+import { dependencyOrder, evaluateParams, sectionOrder, sectionDivider } from './params.js';
 import { bake, guiLines, parseKind, DEFAULT_RES } from './curves.js';
 import { pictureLine } from './picref.js';
-import { choiceExpr } from './model.js';
+import { choiceExpr, controlNumbers, evaluator } from './model.js';
 
 const IND = '    ';
 const CTX = { importPath: (f) => f };
+/** The values of the parameters as the file has them (not those of a selected set). */
+const fileValues = (p) => evaluator(p, evaluateParams(p.params));
 const str = (t) => `"${String(t).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 const WRAP_AT = 90;
 
@@ -136,12 +138,13 @@ export function generate(p, { title = 'untitled', version = '', importPath = (f)
     out('');
     if (lastGroup !== 'Hidden') { out('/* [Hidden] */'); out(''); }
     out('// Profiles');
+    const ev = fileValues(p); // (curves with parameters are baked with the values written above)
     p.profiles.forEach((pr, i) => {
       if (i) out('');
       if (pr.note) for (const l of String(pr.note).split('\n')) out(`// ${l}`.trimEnd());
       const pic = pictureLine((p.pictures || {})[`profile:${pr.name}`]);
       if (pic) out(`// ${pic}`);
-      for (const l of profileBlock(pr)) out(l);
+      for (const l of profileBlock(pr, '', ev)) out(l);
     });
   }
 
@@ -425,16 +428,19 @@ function call(n, ind, lead) {
  *     ];
  */
 /** A profile and its holes (v004.0: name_hole1, … after it), as written in the file. */
-export function profileBlock(pr, ind = '') {
-  return [...profileLines(pr, ind), ...(pr.holes || []).flatMap((hole, k) => profileLines({ name: `${pr.name}_hole${k + 1}`, points: hole.points, res: pr.res }, ind))];
+export function profileBlock(pr, ind = '', ev = undefined) {
+  return [...profileLines(pr, ind, ev), ...(pr.holes || []).flatMap((hole, k) => profileLines({ name: `${pr.name}_hole${k + 1}`, points: hole.points, res: pr.res }, ind, ev))];
 }
 
-export function profileLines(pr, ind = '') {
-  // curves: the control points in a // @gui comment, the baked outline as the value
-  if (pr.points.some((pt) => parseKind(pt[2])) && pr.points.every((pt) => isNum(pt[0]) && isNum(pt[1]))) {
+export function profileLines(pr, ind = '', ev = undefined) {
+  // curves: the control points in a // @gui comment (with their expressions, v005.1), the
+  // baked outline as the value
+  let ctrl = null;
+  if (pr.points.some((pt) => parseKind(pt[2]))) { try { ctrl = controlNumbers(pr.points, ev); } catch { /* a value that cannot be computed: Messages say so */ } }
+  if (ctrl) {
     const res = pr.res || DEFAULT_RES;
-    const baked = bake(pr.points.map((pt) => [pt[0].v, pt[1].v, pt[2]]), res).points;
-    return [...guiLines(pr.points.map((pt) => [pt[0].v, pt[1].v, pt[2]]), res).map((l) => `${ind}// ${l}`),
+    const baked = bake(ctrl, res).points;
+    return [...guiLines(pr.points, res).map((l) => `${ind}// ${l}`),
       ...profileLines({ name: pr.name, points: baked.map(([x, y]) => [num(x), num(y)]) }, ind)];
   }
   const xs = pr.points.map(([x]) => print(x)), ys = pr.points.map(([, y]) => print(y));
@@ -564,7 +570,7 @@ export function moduleSource(p, node, opts) {
   for (const a of opts.args) out(`//  @gui arg    ${a.name.padEnd(w)}  number${a.help ? `  ${a.help}` : ''}`);
   out(`module ${opts.name}(${opts.args.map((a) => `${a.name} = ${formatNumber(a.value)}`).join(', ')}) {`);
   for (const l of opts.locals) out(`${IND}${l.name} = ${print(l.expr)};`);
-  for (const pr of opts.profiles || []) for (const l of profileBlock(pr, IND)) out(l);
+  for (const pr of opts.profiles || []) for (const l of profileBlock(pr, IND, fileValues(p))) out(l);
   if (opts.locals.length || (opts.profiles || []).length) out('');
   const clone = { ...node, translate: [num(0), num(0), num(0)], rotate: [num(0), num(0), num(0)], visible: true };
   emit(clone, IND, (t) => out(t), false);

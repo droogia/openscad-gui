@@ -4,21 +4,30 @@
 // `// @gui profile` comment keeps the control points so that the file can be read back.
 //
 // A kind is stored as the third element of a control point: [x, y] corner, [x, y, 's']
-// smooth, [x, y, 'r2.5'] rounded with radius 2.5. No DOM.
+// smooth, [x, y, 'r2.5'] rounded with radius 2.5, [x, y, 'r=7 + d / 2'] (v005.1) with a radius
+// that is an expression; its coordinates may be expressions too. bake() takes numbers: the
+// expressions are computed before (controlNumbers in model.js). No DOM.
+
+import { num, parse, print } from './expr.js';
 
 export const DEFAULT_RES = { step: 0.5, angle: 10 };
 
-/** 's' → { smooth }, 'r2.5' → { r: 2.5 }, anything else → null (a corner). */
+/** 's' → { smooth }, 'r2.5' → { r: 2.5 }, 'r=a + 1' → { r: true, expr: 'a + 1' }, anything else → null (a corner). */
 export function parseKind(k) {
   if (k === 's') return { smooth: true };
+  if (/^r=./.test(k || '')) return { r: true, expr: k.slice(2) };
   const m = /^r([\d.]+(?:e-?\d+)?)$/.exec(k || '');
   return m && Number(m[1]) > 0 ? { r: Number(m[1]) } : null;
 }
 
 export const kindText = (k) => {
   const p = parseKind(k);
-  return !p ? 'corner' : p.smooth ? 'smooth' : `round ${+p.r.toFixed(6)}`;
+  return !p ? 'corner' : p.smooth ? 'smooth' : p.expr ? `round ${p.expr}` : `round ${+p.r.toFixed(6)}`;
 };
+
+/** The radius of a kind as an expression (null: not round), and the kind for a radius. */
+export const kindRadius = (k) => { const p = parseKind(k); return !p || !p.r ? null : p.expr ? parse(p.expr) : num(p.r); };
+export const roundKind = (e) => (e.t === 'num' ? `r${+e.v.toFixed(6)}` : `r=${print(e)}`);
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
 const add = (a, b) => [a[0] + b[0], a[1] + b[1]];
@@ -38,29 +47,28 @@ function catmullRom(P0, P1, P2, P3, u) {
   return L(B1, B2, t1, t2);
 }
 
-/**
- * Bake a closed outline of control points [[x, y, kind?], …] (numbers) into plain points.
- * res = { step: longest segment (mm), angle: largest turn per segment (degrees) }.
- * Returns { points: [[x, y], …] (3 decimals), warnings: [text] }.
- */
-export function bake(ctrl, res = DEFAULT_RES) {
-  const n = ctrl.length;
-  const P = ctrl.map((c) => [c[0], c[1]]);
-  const K = ctrl.map((c) => parseKind(c[2]));
-  const step = Math.max(Number(res.step) || DEFAULT_RES.step, 0.01);
-  const maxTurn = (Math.min(Math.max(Number(res.angle) || DEFAULT_RES.angle, 0.5), 90) * Math.PI) / 180;
-  const warnings = [];
-  const reduced = []; // rounds too large for their edges: [{ i, r (asked), used }]
-  const smooth = (i) => !!(K[(i + n) % n] && K[(i + n) % n].smooth);
-  const curved = (i) => smooth(i) || smooth(i + 1); // segment i: point i → point i + 1
-  const at = (i) => P[(i + n) % n];
+/** The points drawn so far, without repeating one. */
+function pen() {
   const out = [];
   const push = (q) => {
     const v = [r3(q[0]), r3(q[1])];
     const last = out[out.length - 1];
     if (!last || last[0] !== v[0] || last[1] !== v[1]) out.push(v);
   };
+  return { out, push };
+}
 
+/**
+ * The rounds of control points as they fit: { fillet: [{ r, t (from the corner to where the arc
+ * begins), theta, u, v } | null], smooth(i), curved(i) (is edge i → i + 1 a curve?), at(i) }.
+ */
+export function roundings(ctrl, warnings = [], reduced = []) {
+  const n = ctrl.length;
+  const P = ctrl.map((c) => [c[0], c[1]]);
+  const K = ctrl.map((c) => parseKind(c[2]));
+  const smooth = (i) => !!(K[(i + n) % n] && K[(i + n) % n].smooth);
+  const curved = (i) => smooth(i) || smooth(i + 1); // segment i: point i → point i + 1
+  const at = (i) => P[(i + n) % n];
   // the tangent lengths of rounded corners, limited by the edges they sit on
   const fillet = new Array(n).fill(null);
   for (let i = 0; i < n; i++) {
@@ -88,6 +96,23 @@ export function bake(ctrl, res = DEFAULT_RES) {
     }
     f.t = t;
   }
+  return { fillet, smooth, curved, at };
+}
+
+/**
+ * Bake a closed outline of control points [[x, y, kind?], …] (numbers) into plain points.
+ * res = { step: longest segment (mm), angle: largest turn per segment (degrees) }.
+ * Returns { points: [[x, y], …] (3 decimals), warnings: [text] }.
+ */
+export function bake(ctrl, res = DEFAULT_RES) {
+  const n = ctrl.length;
+  const P = ctrl.map((c) => [c[0], c[1]]);
+  const K = ctrl.map((c) => parseKind(c[2]));
+  const step = Math.max(Number(res.step) || DEFAULT_RES.step, 0.01);
+  const maxTurn = (Math.min(Math.max(Number(res.angle) || DEFAULT_RES.angle, 0.5), 90) * Math.PI) / 180;
+  const warnings = [];
+  const reduced = []; // rounds too large for their edges: [{ i, r (asked), used }]
+  const { fillet, smooth, curved, at, out, push } = { ...roundings(ctrl, warnings, reduced), ...pen() };
 
   for (let i = 0; i < n; i++) {
     const f = fillet[i];
@@ -178,25 +203,26 @@ export function filletCorners(ctrl, idx, d) {
     plan.set(i, { u, v, t, r: t * Math.tan(theta / 2) });
   }
   const r6 = (x) => { const y = +x.toFixed(6); return Object.is(y, -0) ? 0 : y; };
-  const out = [], done = [];
-  const push = (q) => {
+  const out = [], done = [], from = []; // from (v005.1): the point each one comes from
+  const push = (q, i) => {
     const last = out[out.length - 1];
     // two corners cut to half of the edge they share give the same point once
     if (last && last.length === 2 && q.length === 2 && last[0] === q[0] && last[1] === q[1]) return;
     out.push(q);
+    from.push(i);
   };
   for (let i = 0; i < n; i++) {
     const f = plan.get(i), P = ctrl[i];
-    if (!f) { push(P.slice()); continue; }
-    push([r6(P[0] + f.u[0] * f.t), r6(P[1] + f.u[1] * f.t)]);
+    if (!f) { push(P.slice(), i); continue; }
+    push([r6(P[0] + f.u[0] * f.t), r6(P[1] + f.u[1] * f.t)], i);
     done.push(out.length);
-    push([P[0], P[1], `r${r6(f.r)}`]);
-    push([r6(P[0] + f.v[0] * f.t), r6(P[1] + f.v[1] * f.t)]);
+    push([P[0], P[1], `r${r6(f.r)}`], i);
+    push([r6(P[0] + f.v[0] * f.t), r6(P[1] + f.v[1] * f.t)], i);
   }
   // the last point added may be the same as the first
   const f0 = out[0], fl = out[out.length - 1];
-  if (out.length > 3 && f0.length === 2 && fl.length === 2 && f0[0] === fl[0] && f0[1] === fl[1]) { out.pop(); }
-  return { points: out, done, refused, cut };
+  if (out.length > 3 && f0.length === 2 && fl.length === 2 && f0[0] === fl[0] && f0[1] === fl[1]) { out.pop(); from.pop(); }
+  return { points: out, done, refused, cut, from };
 }
 
 /**
@@ -229,13 +255,14 @@ export function simplify(pts, tol, keep = () => false) {
 
 // ---------------------------------------------------------------- the @gui comment
 
-const fmtN = (v) => String(+Number(v).toFixed(6));
+// (v005.1: an expression is written in braces: { 42 + deltaX })
+const fmtN = (v) => (typeof v === 'object' ? (v.t === 'num' ? fmtN(v.v) : `{${print(v)}}`) : String(+Number(v).toFixed(6)));
 
-/** The comment lines that describe a curved profile (without the leading //). */
+/** The comment lines that describe a curved profile (without the leading //). ctrl: numbers or expressions. */
 export function guiLines(ctrl, res = DEFAULT_RES) {
   const items = ctrl.map((c) => {
     const p = parseKind(c[2]);
-    return `${fmtN(c[0])} ${fmtN(c[1])}${!p ? '' : p.smooth ? ' smooth' : ` round ${fmtN(p.r)}`}`;
+    return `${fmtN(c[0])} ${fmtN(c[1])}${!p ? '' : p.smooth ? ' smooth' : ` round ${fmtN(p.expr ? parse(p.expr) : p.r)}`}`;
   });
   const lines = [`@gui profile  step ${fmtN(res.step)}  angle ${fmtN(res.angle)}`];
   let cur = '';
@@ -249,7 +276,7 @@ export function guiLines(ctrl, res = DEFAULT_RES) {
 }
 
 /**
- * The @gui lines of a comment → { res, ctrl: [[x, y, kind?], …] } (numbers), or null
+ * The @gui lines of a comment → { res, ctrl: [[x, y, kind?], …] } (numbers, or expressions), or null
  * when there are none or they cannot be read.
  */
 export function readGuiLines(lines) {
@@ -261,13 +288,19 @@ export function readGuiLines(lines) {
   if (st) res.step = Number(st[1]);
   if (an) res.angle = Number(an[1]);
   const ctrl = [];
-  for (const item of pts.split(',').map((x) => x.trim()).filter(Boolean)) {
-    const m = /^(-?[\d.]+(?:e-?\d+)?)\s+(-?[\d.]+(?:e-?\d+)?)(?:\s+(smooth|round\s+([\d.]+)))?$/.exec(item);
+  const V = String.raw`(-?[\d.]+(?:e-?\d+)?|\{[^{}]*\})`, ITEM = new RegExp(String.raw`^${V}\s+${V}(?:\s+(smooth|round\s+${V}))?$`);
+  const value = (x) => { if (x[0] !== '{') return Number(x); const e = parse(x.slice(1, -1)); return e.t === 'num' ? e.v : e; };
+  // (a comma inside braces belongs to the expression)
+  for (const item of (pts.match(/(?:\{[^{}]*\}|[^,{}])+/g) || []).map((x) => x.trim()).filter(Boolean)) {
+    const m = ITEM.exec(item);
     if (!m) return null;
-    const pt = [Number(m[1]), Number(m[2])];
-    if (m[3] === 'smooth') pt.push('s');
-    else if (m[4]) pt.push(`r${m[4]}`);
-    if (!pt.slice(0, 2).every(Number.isFinite)) return null;
+    let pt;
+    try {
+      pt = [value(m[1]), value(m[2])];
+      if (m[3] === 'smooth') pt.push('s');
+      else if (m[4]) { const r = value(m[4]); pt.push(typeof r === 'object' ? roundKind(r) : `r${m[4]}`); }
+    } catch { return null; }
+    if (!pt.slice(0, 2).every((v) => typeof v === 'object' || Number.isFinite(v))) return null;
     ctrl.push(pt);
   }
   return ctrl.length >= 3 ? { res, ctrl } : null;

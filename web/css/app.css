@@ -595,6 +595,21 @@ button.small { padding: 1px 8px; margin-left: 6px; }
 .view-body.pe-split #profile-page { right: 38%; }
 .pe-kind, .pe-res { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 6px 0; }
 .pe-kind label, .pe-res label { color: var(--dim); }
+/* v005.1: a stretch, or a parameter for points */
+.points.pe-points.wide { grid-template-columns: auto auto 1fr auto; }
+.pe-points .pe-val { color: var(--dim); font-family: var(--mono); white-space: nowrap; }
+.pe-rowbtns { grid-column: 3 / -1; display: flex; gap: 6px; }
+.pe-offer { border: 1px solid var(--amber); border-radius: 5px; padding: 6px 10px 10px; margin-bottom: 12px; }
+.pe-side .pe-offer h4 { margin: 2px 0 6px; }
+.pe-offer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 7px 0; }
+.pe-offer-row.off, .pe-tick.off { opacity: .5; }
+.pe-offer-row .note { flex-basis: 100%; margin: 0; }
+.pe-offer-row small { color: var(--dim); }
+.pe-tick { display: inline-flex; align-items: center; gap: 6px; }
+.pe-r.wide { flex: 1 1 11em; color: var(--cyan); }
+.pe-offer input.pe-name { width: 8.5em; font-family: var(--mono); }
+.pe-offer input.pe-times { width: 4em; font-family: var(--mono); }
+.pe-offer .note.bad { color: var(--red); }
 .pe-r { width: 5em; font-family: var(--mono); }
 .pe-res input[type=range] { flex: 1; min-width: 6em; }
 .pe-status.mode { color: var(--amber); font-weight: bold; }
